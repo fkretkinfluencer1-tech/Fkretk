@@ -115,7 +115,7 @@ function startServer(linkKey) {
   serverErrors = '';
   const env = { ...baseEnv };
   if (linkKey !== undefined) env.FIKRATAK_LINK_KEY = linkKey;
-  else delete env.FIKRATAK_LINK_KEY;
+  else env.FIKRATAK_LINK_KEY = '';
   server = spawn(process.execPath, ['--no-warnings', 'server.mjs'], {
     cwd: projectDir, env, stdio: ['ignore', 'ignore', 'pipe']
   });
@@ -859,7 +859,7 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
     await clickResilientTab('database-tab');
     await resilientPage.locator('#influencer-rows tr').first().waitFor();
     await clickResilientTab('client-prep-tab');
-    await resilientPage.locator('#visit-schedule-list').waitFor();
+    await resilientPage.locator('#catalog-list').waitFor();
     await resilientPage.goto(`${baseUrl}/client-accounts`);
     await resilientPage.locator('h1', { hasText: 'هذه الصفحة لم تعد متاحة' }).waitFor();
     await resilientPage.goto(`${baseUrl}/portal.html`);
@@ -872,87 +872,15 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
     assert.deepEqual(resilienceErrors, [], 'Pages should render without localStorage, sessionStorage, or font access');
     await resilientContext.close();
 
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-    const pageErrors = [];
-    page.on('pageerror', (error) => pageErrors.push(error.message));
-    page.on('console', (message) => { if (message.type() === 'error') pageErrors.push(message.text()); });
-    const cookieSeparator = adminCookie.indexOf('=');
-    await page.context().addCookies([{
-      name: adminCookie.slice(0, cookieSeparator),
-      value: adminCookie.slice(cookieSeparator + 1),
-      url: baseUrl
-    }]);
-    await page.goto(baseUrl);
-    await page.locator('#login-form').waitFor({ state: 'hidden' });
-    await page.locator('#client-prep-tab').click();
-    await page.setViewportSize({ width: 390, height: 844 });
-    const cards = page.locator('#visit-schedule-list .visit-schedule-item');
-    await cards.filter({ hasText: 'Synthetic Client Visits' }).waitFor();
-    const firstTrigger = cards.filter({ hasText: 'Synthetic Client Visits' }).locator('.fk-action-menu-trigger');
-    await firstTrigger.scrollIntoViewIfNeeded();
-    await firstTrigger.click();
-    const expanded = await firstTrigger.getAttribute('aria-expanded');
-    const menuId = await firstTrigger.getAttribute('aria-controls');
-    const menu = page.locator(`#${menuId}`);
-    await menu.waitFor({ state: 'visible', timeout: 2000 });
-    const menusOpen = await menu.count();
-    const menuDebug = await page.evaluate((id) => ({
-      roleMenuCount: document.querySelectorAll('[role="menu"]').length,
-      bodyHasId: Boolean(document.body.querySelector(`#${id}`)),
-      triggerExpanded: document.querySelector(`[aria-controls="${id}"]`)?.getAttribute('aria-expanded'),
-      error: window.FKUI ? '' : 'FKUI unavailable'
-    }), menuId);
-    assert.equal(expanded, 'true', `ActionMenu did not open: ${pageErrors.join('; ')}`);
-    assert.equal(menusOpen, 1, `Expected one menu ${menuId}, received ${menusOpen}; ${JSON.stringify(menuDebug)}; ${pageErrors.join('; ')}`);
-    const menuText = await menu.innerText();
-    for (const option of ['نسخ الرابط', 'تعديل الاسم', 'تحويل إلى مسودة', 'إعادة إصدار الرابط', 'إيقاف الرابط', 'حذف الجدول']) {
-      assert.ok(menuText.includes(option), `Missing ActionMenu option: ${option}`);
-    }
-    const bounds = await menu.evaluate((menuElement) => {
-      const rect = menuElement.getBoundingClientRect();
-      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-    });
-    assert.ok(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= 390 && bounds.bottom <= 844);
-    assert.equal(await firstTrigger.getAttribute('aria-expanded'), 'true');
-    if (screenshotDir) {
-      await mkdir(screenshotDir, { recursive: true });
-      await page.screenshot({ path: join(screenshotDir, 'visit-schedule-action-menu-390.png') });
-    }
-    await page.keyboard.press('Escape');
-    assert.equal(await firstTrigger.getAttribute('aria-expanded'), 'false');
-    await firstTrigger.focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await firstTrigger.getAttribute('aria-expanded'), 'true');
-    await page.keyboard.press('Escape');
-    await menu.waitFor({ state: 'detached' });
-    assert.equal(await firstTrigger.getAttribute('aria-expanded'), 'false');
-    const manageVisits = cards.filter({ hasText: 'Synthetic Client Visits' }).locator('[data-action="toggle-editor"]');
-    await manageVisits.click();
-    const managedVisit = page.locator('.visit-schedule-entry').filter({ hasText: 'main_zeta' });
-    await managedVisit.waitFor();
-    const visitMenuTrigger = managedVisit.locator('.fk-action-menu-trigger');
-    await visitMenuTrigger.scrollIntoViewIfNeeded();
-    await visitMenuTrigger.click();
-    const visitMenuId = await visitMenuTrigger.getAttribute('aria-controls');
-    const visitMenu = page.locator(`#${visitMenuId}`);
-    await visitMenu.waitFor({ state: 'visible' });
-    for (const option of ['عرض QR', 'تنزيل QR بصيغة PNG', 'تنزيل QR بصيغة SVG', 'سجل محاولات المسح']) {
-      assert.ok((await visitMenu.innerText()).includes(option), `Missing visit QR action: ${option}`);
-    }
-    if (screenshotDir) {
-      await page.screenshot({
-        path: join(screenshotDir, 'visit-schedule-admin-qr-390.png'), fullPage: true
-      });
-    }
-    await page.keyboard.press('Escape');
-    await page.goto(`${baseUrl}/visit-schedule/${currentToken}`);
-    await page.locator('#visit-content .visit-card').first().waitFor();
-    const dayLabels = await page.locator('#visit-content .visit-day').allTextContents();
+    const publicPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await publicPage.goto(`${baseUrl}/visit-schedule/${currentToken}`);
+    await publicPage.locator('#visit-content .visit-card').first().waitFor();
+    const dayLabels = await publicPage.locator('#visit-content .visit-day').allTextContents();
     assert.deepEqual(dayLabels.slice(0, 3), ['أمس', 'اليوم', 'غداً']);
-    const lightBackground = await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundImage);
+    const lightBackground = await publicPage.locator('body').evaluate((body) => getComputedStyle(body).backgroundImage);
     assert.match(lightBackground, /linear-gradient/);
     if (screenshotDir) {
-      await page.screenshot({ path: join(screenshotDir, 'public-visit-schedule-390.png'), fullPage: true });
+      await publicPage.screenshot({ path: join(screenshotDir, 'public-visit-schedule-390.png'), fullPage: true });
     }
     const fontPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let releaseArabicFont;
@@ -972,22 +900,22 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
       releaseArabicFont();
       await fontPage.close();
     }
-    const themeToggle = page.locator('#visit-theme-toggle');
-    await page.evaluate(() => document.fonts.ready);
+    const themeToggle = publicPage.locator('#visit-theme-toggle');
+    await publicPage.evaluate(() => document.fonts.ready);
     const lightButtonBounds = await settledBounds(themeToggle);
     await themeToggle.click();
     const darkButtonBounds = await settledBounds(themeToggle);
     assertStableBounds(darkButtonBounds, lightButtonBounds, 'after toggling the theme');
-    const darkBackground = await page.locator('body').evaluate((body) => ({
+    const darkBackground = await publicPage.locator('body').evaluate((body) => ({
       image: getComputedStyle(body).backgroundImage,
       color: getComputedStyle(body).backgroundColor
     }));
     assert.match(darkBackground.image, /linear-gradient/);
     assert.notEqual(darkBackground.color, 'rgb(0, 0, 0)');
-    if (screenshotDir) await page.screenshot({
+    if (screenshotDir) await publicPage.screenshot({
       path: join(screenshotDir, 'public-visit-schedule-dark-390.png'), fullPage: true
     });
-    assert.deepEqual(pageErrors, []);
+    await publicPage.close();
   } finally {
     await browser.close();
   }

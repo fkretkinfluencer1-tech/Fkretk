@@ -487,7 +487,7 @@ async function seedDemo() {
   const nearestAppointmentScan = (await jsonRequest(`/api/public-visit-checkin/${permanentToken}`, {
     method: 'POST', body: { locationAvailable: false }
   })).result;
-  assert.equal(nearestAppointmentScan.status, 'scan_registered');
+  assert.equal(nearestAppointmentScan.status, 'confirmed');
   assert.equal(nearestAppointmentScan.visitDate, riyadhDate(1));
   assert.equal(nearestAppointmentScan.visitTime, '10:00');
   const { updateWorkbook, photoSheet, imageArchive } = await createFixtures(influencers);

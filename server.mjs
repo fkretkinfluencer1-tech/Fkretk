@@ -26,6 +26,21 @@ import { inflateRawSync } from 'node:zlib';
 import { requestAddress as getRequestAddress } from './security/request-address.mjs';
 
 const projectDir = dirname(fileURLToPath(import.meta.url));
+try {
+  const envPath = resolve(projectDir, '.env');
+  const envText = readFileSync(envPath, 'utf8');
+  for (const line of envText.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=(.*)\s*$/);
+    if (!match || process.env[match[1]] !== undefined) continue;
+    let value = match[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    process.env[match[1]] = value;
+  }
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 let appVersion = '0.0.0';
 let appCommit = 'unknown';
 try {
@@ -6360,6 +6375,24 @@ function catalogClientPresentation(catalog) {
   `).all(catalog.id);
   const decisions = database.prepare('SELECT influencer_id, decision FROM client_catalog_decisions WHERE catalog_id = ?').all(catalog.id);
   const decisionMap = new Map(decisions.map((row) => [row.influencer_id, row.decision]));
+  const visitRows = database.prepare(`SELECT influencer_id AS influencerId, visit_date AS visitDate,
+      start_time AS startTime, place_name AS placeName, status_override AS status
+      FROM client_offer_visits WHERE offer_id = ? ORDER BY visit_date, start_time`)
+    .all(catalog.id);
+  const visitsMap = new Map();
+  for (const visit of visitRows) {
+    const list = visitsMap.get(visit.influencerId) || [];
+    list.push(visit);
+    visitsMap.set(visit.influencerId, list);
+  }
+  const deliveryRows = database.prepare(`SELECT coi.influencer_id AS influencerId,
+      cod.recipient_name AS recipientName, cod.contact_phone AS contactPhone,
+      cod.map_url AS mapUrl, cod.national_address AS nationalAddress,
+      cod.street AS street, cod.city AS city, cod.gift AS gift
+      FROM client_offer_influencers coi
+      JOIN client_offer_delivery cod ON cod.offer_influencer_id = coi.id
+      WHERE coi.offer_id = ?`).all(catalog.id);
+  const deliveryMap = new Map(deliveryRows.map((row) => [row.influencerId, row]));
   const companyWorkVideos = catalog.brandId === 'ryfaq' ? [] : catalog.show_company_work
     ? database.prepare(`SELECT v.id, v.youtube_video_id AS videoId, v.video_url AS url, v.title
         FROM client_catalog_work_videos cv
@@ -6371,6 +6404,7 @@ function catalogClientPresentation(catalog) {
     clientName: String(catalog.client_name || ''),
     offerName: catalog.offer_name || catalog.company_name,
     companyName: catalog.company_name,
+    offerType: catalog.offerType || catalog.offer_type || 'prospective',
     brand: getBrandSnapshot(catalog),
     decisionsEnabled: true,
     showCity: Boolean(catalog.show_city !== 0),
@@ -6412,6 +6446,8 @@ function catalogClientPresentation(catalog) {
         bestPlatform: platform ? bestPlatformValue : '',
         mainUsername,
         decision: decisionMap.get(id) || 'pending',
+        visits: visitsMap.get(id) || [],
+        delivery: deliveryMap.get(id) || null,
         instagramUsername: accountVisibility.Instagram === false ? '' : instagram.username,
         instagramFollowers: accountVisibility.Instagram === false ? '' : instagram.followers,
         tiktokUsername: accountVisibility.TikTok === false ? '' : tiktok.username,
@@ -6443,6 +6479,7 @@ function normalizeCatalogExpiry(value) {
 
 function publicCatalog(token, { logAccess = false } = {}) {
   const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status,
+      offer_type AS offerType,
       show_city, show_category, show_details, show_company_work, brand_id AS brandId,
       brand_snapshot_json AS brandSnapshotJson, expires_at AS expiresAt, active,
       link_status AS linkStatus
@@ -9460,6 +9497,7 @@ async function handleApi(request, response, url) {
         json(response, 400, { error: 'اسم العميل والشركة مطلوبان ضمن الحدود المسموحة.' }); return;
       }
       const influencerIds = Array.isArray(body.influencerIds) ? [...new Set(body.influencerIds.filter((id) => typeof id === 'string'))] : [];
+      const details = body.details && typeof body.details === 'object' ? body.details : {};
       if (!influencerIds.length || influencerIds.length > 500) { json(response, 400, { error: 'اختر من مؤثر واحد إلى 500 مؤثر للعرض.' }); return; }
       const fields = Array.isArray(body.fields) ? [...new Set(body.fields.filter((field) => presentationFieldKeys.has(field)))] : [];
       const requiredVisitField = settings.mode === 'visits'
@@ -11333,6 +11371,7 @@ async function handleApi(request, response, url) {
     if (!brand) { json(response, 400, { error: 'اختر هوية تجارية صالحة قبل إنشاء العرض.' }); return; }
     if (!['draft', 'published', 'archived'].includes(offerStatus)) { json(response, 400, { error: 'حالة العرض غير صالحة.' }); return; }
     const influencerIds = Array.isArray(body.influencerIds) ? [...new Set(body.influencerIds.filter((id) => typeof id === 'string'))] : [];
+    const details = body.details && typeof body.details === 'object' ? body.details : {};
     const showCity = asBoolean(body.showCity, true);
     const showCategory = asBoolean(body.showCategory, true);
     const showDetails = asBoolean(body.showDetails, false);
@@ -11383,6 +11422,42 @@ async function handleApi(request, response, url) {
         (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
       influencerIds.forEach((id, position) =>
         insertUnifiedMember.run(`${catalogId}:${id}`, catalogId, id, position, now));
+      if (offerType === 'visits' && Array.isArray(details.visits)) {
+        const insertVisit = database.prepare(`INSERT OR IGNORE INTO client_offer_visits
+          (id,offer_id,influencer_id,visit_date,start_time,end_time,place_name,status_override,
+           confirmed_at,confirmation_source,internal_note,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+        for (const visit of details.visits) {
+          if (!influencerIds.includes(visit.influencerId)) continue;
+          const visitDate = String(visit.visitDate || '').trim();
+          const startTime = String(visit.startTime || '').trim();
+          const placeName = String(visit.placeName || '').trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate)
+            || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) || !placeName) {
+            throw Object.assign(new Error('أكمل تاريخ ووقت ومكان كل زيارة.'), { status: 400 });
+          }
+          insertVisit.run(randomBytes(16).toString('hex'), catalogId, visit.influencerId,
+            visitDate, startTime, null, placeName, null, null, '', '', now, now);
+        }
+      }
+      if (offerType === 'delivery' && Array.isArray(details.delivery)) {
+        const insertDelivery = database.prepare(`INSERT OR REPLACE INTO client_offer_delivery
+          (offer_influencer_id,recipient_name,contact_phone,map_url,national_address,street,city,gift,
+           show_to_client,expires_on,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+        for (const delivery of details.delivery) {
+          if (!influencerIds.includes(delivery.influencerId)) continue;
+          insertDelivery.run(`${catalogId}:${delivery.influencerId}`,
+            String(delivery.recipientName || '').trim(),
+            String(delivery.contactPhone || '').trim(),
+            String(delivery.mapUrl || '').trim(),
+            String(delivery.nationalAddress || '').trim(),
+            String(delivery.street || '').trim(),
+            String(delivery.city || '').trim(),
+            String(delivery.gift || '').trim(),
+            1, expiresAt, now, now);
+        }
+      }
       if (token) {
         database.prepare(`INSERT OR IGNORE INTO client_offer_legacy_links
           (id,legacy_kind,legacy_record_id,legacy_token_hash,offer_id,legacy_path,created_at)

@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 test('m1 keeps a unified offer wizard and all public offer types', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /id="catalog-offer-type"/);
+  assert.match(html, /id="catalog-visit-details"/);
+  assert.match(html, /id="catalog-delivery-details"/);
   assert.match(html, /value="prospective">عميل محتمل/);
   assert.match(html, /value="visits">عميل زيارات/);
   assert.match(html, /value="delivery">عميل توصيل/);

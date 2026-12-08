@@ -137,7 +137,7 @@
     let catalogClientName = '';
     const decisionRequests = new Map();
     let pendingDecision = null;
-    let catalogSettings = { showCity: true, showCategory: true, showDetails: false, decisionsEnabled: true, showCompanyWork: false, companyWorkVideos: [], coverageVideos: [] };
+    let catalogSettings = { showCity: true, showCategory: true, showDetails: false, decisionsEnabled: true, showCompanyWork: false, companyWorkVideos: [], coverageVideos: [], offerType: 'prospective', visits: [], delivery: [] };
     let presentationBrand = null;
     let selectedWorkVideoId = '';
     let selectedWorkPlayer = null;
@@ -1277,6 +1277,18 @@
           : normalizedPlatform.includes('insta') || normalizedPlatform.includes('انست') ? 'instagram'
             : normalizedPlatform.includes('tik') || normalizedPlatform.includes('تيك') ? 'tiktok' : 'default';
         card.dataset.influencerId = influencer.influencerId;
+        const visitDetails = catalogSettings.offerType === 'visits'
+          ? (Array.isArray(influencer.visits) ? influencer.visits : []).map((visit) =>
+              `<div class="offer-detail-line"><strong>${escapeHTML(String(visit.visitDate || ''))}</strong> · ${escapeHTML(String(visit.startTime || ''))} · ${escapeHTML(String(visit.placeName || ''))}</div>`).join('')
+          : '';
+        const delivery = catalogSettings.offerType === 'delivery' ? (influencer.delivery || null) : null;
+        const deliveryText = delivery
+          ? [delivery.recipientName, delivery.contactPhone, delivery.mapUrl, delivery.nationalAddress, delivery.street, delivery.city].filter(Boolean).join('\n')
+          : '';
+        const deliveryDetails = delivery
+          ? `<div class="offer-detail-block"><strong>بيانات التوصيل</strong><div>${escapeHTML(deliveryText).replace(/\n/g, '<br>')}</div><button type="button" class="button button-secondary" data-copy-delivery="${escapeHTML(deliveryText)}">نسخ بيانات التوصيل</button></div>
+             <div class="offer-detail-block"><strong>الهدية الخاصة بالمعلن</strong><div>${escapeHTML(delivery.gift || '')}</div><button type="button" class="button button-secondary" data-copy-gift="${escapeHTML(delivery.gift || '')}">نسخ الهدية</button></div>`
+          : '';
         card.innerHTML = `
           <div class="creator">
             <div class="avatar" aria-label="${escapeHTML(name)}"></div>
@@ -1291,6 +1303,8 @@
             ${socialRow(platformLabel('TikTok'), 'TikTok', influencer.tiktokUsername, influencer.tiktokFollowers, bestPlatform)}
             ${socialRow(platformLabel('Snapchat'), 'Snapchat', influencer.snapchatUsername, influencer.snapchatFollowers, bestPlatform)}
           </div>
+          ${visitDetails ? `<div class="offer-detail-block"><strong>مواعيد الزيارة</strong>${visitDetails}</div>` : ''}
+          ${deliveryDetails}
           <div class="decision-row">
             <span class="decision-pill ${decisionClass}" aria-label="${escapeHTML(decisionLabel)}" title="${escapeHTML(decisionLabel)}">${decisionMark ? `<span aria-hidden="true">${decisionMark}</span>` : ''}${escapeHTML(decisionLabel)}</span>
           </div>
@@ -1314,6 +1328,17 @@
           }
         });
         cards.append(card);
+      });
+      cards.querySelectorAll('[data-copy-delivery], [data-copy-gift]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const value = button.dataset.copyDelivery ?? button.dataset.copyGift ?? '';
+          try {
+            await navigator.clipboard.writeText(value);
+            showNotice(clientLanguage === 'ar' ? 'تم النسخ.' : 'Copied.');
+          } catch {
+            window.prompt(clientLanguage === 'ar' ? 'انسخ النص:' : 'Copy text:', value);
+          }
+        });
       });
       cards.querySelectorAll('[data-action]').forEach((button) => {
         button.addEventListener('click', () => {
@@ -1366,6 +1391,7 @@
           showDetails: result.showDetails === true,
            decisionsEnabled: !previewMode && result.decisionsEnabled !== false,
            showCompanyWork: result.showCompanyWork === true,
+           offerType: result.offerType || 'prospective',
           companyWorkVideos: Array.isArray(result.companyWorkVideos) ? result.companyWorkVideos : [],
           coverageVideos: Array.isArray(result.coverageVideos) ? result.coverageVideos : []
         };

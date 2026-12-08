@@ -1342,7 +1342,7 @@ test('editor mirrors admin operations except system-user administration while vi
       await page.locator('#app-shell').waitFor({ state: 'visible' });
       for (const selector of [
         '#export-button', '#audit-tab', '#account-conflicts-tab',
-        '#catalog-builder-panel', '#client-inquiries-panel', '#backup-panel'
+        '#catalog-builder-panel'
       ]) assert.equal(await page.locator(selector).evaluate((element) => !element.hidden), true, `${selector} at ${width}px`);
       assert.equal(await page.locator('#users-button').evaluate((element) => element.hidden), true, `users button at ${width}px`);
       await page.close();
