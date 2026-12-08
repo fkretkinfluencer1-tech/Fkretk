@@ -83,10 +83,21 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
   assert.equal(catalogResponse.status, 201, catalogText);
   const catalog = JSON.parse(catalogText);
   const token = catalog.url.split('/').at(-1);
+  const secondCatalogResponse = await fetch(`${baseUrl}/api/client-catalogs`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      brandId: 'fkretk', companyName: 'Synthetic Browser Matrix Company',
+      offerName: 'Second synthetic browser link', influencerIds: [influencer.record.id]
+    })
+  });
+  const secondCatalogText = await secondCatalogResponse.text();
+  assert.equal(secondCatalogResponse.status, 201, secondCatalogText);
+  const secondCatalog = JSON.parse(secondCatalogText);
   const browser = await chromium.launch({ headless: true });
 
   try {
-    for (const width of [390, 1440]) {
+    for (const width of [390, 768, 1440]) {
       for (const language of ['ar', 'en']) {
         for (const theme of ['light', 'dark']) {
           const context = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 1000 } });
@@ -116,7 +127,80 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           assert.equal(await page.locator('html').getAttribute('lang'), language);
           assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
 
-          if (width < 500) await page.locator('.mobile-drawer-trigger').click();
+          if (width <= 850) await page.locator('.mobile-drawer-trigger').click();
+          await page.locator('#client-prep-tab').click();
+          await page.locator('#catalog-list').waitFor({ state: 'visible' });
+          if (width <= 850) {
+            await page.locator('#mobile-sidebar-toggle').evaluate((input) => {
+              input.checked = false;
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+          }
+          if (language === 'ar' && theme === 'light') {
+            const menuTriggers = page.locator('.fk-action-menu-trigger');
+            assert.equal(await menuTriggers.count(), 2);
+            await menuTriggers.first().scrollIntoViewIfNeeded();
+            await menuTriggers.first().click();
+            const firstMenuId = await menuTriggers.first().getAttribute('aria-controls');
+            const firstMenu = page.locator(`#${firstMenuId}`);
+            await firstMenu.waitFor({ state: 'visible' });
+            const menuState = await firstMenu.evaluate((menu) => {
+              const rect = menu.getBoundingClientRect();
+              return {
+                role: menu.getAttribute('role'),
+                position: getComputedStyle(menu).position,
+                renderedOnBody: menu.parentElement === document.body,
+                actions: [...menu.querySelectorAll('[data-action]')].map((item) => item.dataset.action),
+                copyDecisions: [...menu.querySelectorAll('[data-action="copy-catalog-users"]')]
+                  .map((item) => item.dataset.decision),
+                deleteIsDanger: menu.querySelector('[data-action="delete-catalog"]')
+                  .classList.contains('button-danger'),
+                bounds: {
+                  left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+                  width: window.innerWidth, height: window.innerHeight
+                }
+              };
+            });
+            assert.equal(menuState.role, 'menu');
+            assert.equal(menuState.position, 'fixed');
+            assert.equal(menuState.renderedOnBody, true);
+            for (const action of ['copy-catalog-users', 'add-catalog-influencers', 'rename-offer',
+              'toggle-offer-status', 'toggle-catalog', 'delete-catalog']) {
+              assert.ok(menuState.actions.includes(action), `Missing menu option ${action}`);
+            }
+            assert.deepEqual(menuState.copyDecisions, ['accepted', 'rejected', 'all-names']);
+            assert.equal(menuState.deleteIsDanger, true);
+            assert.ok(menuState.bounds.left >= 0 && menuState.bounds.top >= 0
+              && menuState.bounds.right <= menuState.bounds.width
+              && menuState.bounds.bottom <= menuState.bounds.height, JSON.stringify(menuState.bounds));
+            await menuTriggers.nth(1).focus();
+            await page.keyboard.press('Enter');
+            await firstMenu.waitFor({ state: 'detached' });
+            assert.equal(await menuTriggers.first().getAttribute('aria-expanded'), 'false');
+            assert.equal(await menuTriggers.nth(1).getAttribute('aria-expanded'), 'true');
+            await page.keyboard.press('Escape');
+            assert.equal(await menuTriggers.nth(1).getAttribute('aria-expanded'), 'false');
+            await menuTriggers.first().focus();
+            await page.keyboard.press('ArrowUp');
+            await firstMenu.waitFor({ state: 'visible' });
+            assert.equal(await firstMenu.locator('[role="menuitem"]').last()
+              .evaluate((item) => item === document.activeElement), true);
+            await page.keyboard.press('Escape');
+            assert.equal(await menuTriggers.first().getAttribute('aria-expanded'), 'false');
+
+            await menuTriggers.first().click();
+            await page.locator('body').click({ position: { x: 1, y: 1 } });
+            await firstMenu.waitFor({ state: 'detached' });
+            await menuTriggers.first().click();
+            await page.evaluate(() => document.dispatchEvent(new Event('scroll', { bubbles: true })));
+            await firstMenu.waitFor({ state: 'detached' });
+            await menuTriggers.first().click();
+            await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+            await firstMenu.waitFor({ state: 'detached' });
+          }
+          if (width <= 850) {
+            await page.locator('.mobile-drawer-trigger').click();
+          }
           await page.locator('#database-tab').click();
           await page.waitForFunction(() => !document.querySelector('#database-section')?.hidden);
           const databaseVisible = await page.locator('#database-section').isVisible();
@@ -127,7 +211,23 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           assert.equal(await page.locator('html').getAttribute('lang'), language);
           assert.equal(await page.locator('html').getAttribute('dir'), language === 'en' ? 'ltr' : 'rtl');
           assert.equal(await page.locator('body').getAttribute('data-theme'), theme);
+          const presentationIdentity = await page.locator('body').evaluate((body) => ({
+            background: getComputedStyle(body).backgroundImage,
+            backgroundColor: getComputedStyle(body).backgroundColor
+          }));
+          assert.match(presentationIdentity.background, /linear-gradient/);
+          assert.notEqual(presentationIdentity.backgroundColor, 'rgb(0, 0, 0)');
+          const faviconHref = await page.locator('#brand-favicon').getAttribute('href');
+          assert.match(faviconHref || '', /fikratak-favicon\.svg/);
+          const faviconResponse = await page.request.get(new URL(faviconHref, baseUrl).href);
+          assert.equal(faviconResponse.status(), 200);
+          assert.match(faviconResponse.headers()['content-type'] || '', /image\/svg\+xml/);
           assert.equal(await page.locator('.card').count(), 1);
+          const columns = await page.locator('#cards').evaluate((element) =>
+            getComputedStyle(element).gridTemplateColumns.split(' ').length);
+          assert.equal(columns, width <= 580 ? 1 : width <= 900 ? 2 : 4, `${width}px grid has ${columns} columns`);
+          assert.equal(await page.locator('.social-tier').count(), 0);
+          assert.equal(await page.locator('#print-catalog, #print-presentation, #client-contact-button').count(), 0);
           const dimensions = await page.evaluate(() => ({
             viewport: document.documentElement.clientWidth,
             content: document.documentElement.scrollWidth
@@ -138,6 +238,134 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
         }
       }
     }
+
+    const visitDate = new Date().toISOString().slice(0, 10);
+    const campaignResponse = await fetch(`${baseUrl}/api/campaigns`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        campaignName: 'Synthetic Campaign Toggle',
+        companyName: 'Synthetic Campaign Toggle Company',
+        campaignType: 'visit', serviceType: 'influencer',
+        startDate: visitDate, endDate: visitDate,
+        targets: [{
+          id: influencer.record.id, visitDate, visitTime: '15:00',
+          visitCity: 'Riyadh', visitBranch: 'Synthetic branch'
+        }]
+      })
+    });
+    const campaignText = await campaignResponse.text();
+    assert.equal(campaignResponse.status, 201, campaignText);
+    const campaign = JSON.parse(campaignText).campaign;
+    const coverageResponse = await fetch(`${baseUrl}/api/coverage`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://youtu.be/QAtest12345',
+        title: 'Synthetic Toggle Coverage',
+        description: 'Synthetic test video',
+        influencerId: influencer.record.id,
+        campaignId: campaign.id
+      })
+    });
+    const coverageText = await coverageResponse.text();
+    assert.equal(coverageResponse.status, 201, coverageText);
+    const coverage = JSON.parse(coverageText).video;
+    const toggleCatalogResponse = await fetch(`${baseUrl}/api/client-catalogs`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        brandId: 'fkretk', clientName: 'Synthetic Toggle Client',
+        companyName: campaign.companyName, offerName: 'Synthetic Toggle Offer',
+        influencerIds: [influencer.record.id]
+      })
+    });
+    const toggleCatalogText = await toggleCatalogResponse.text();
+    assert.equal(toggleCatalogResponse.status, 201, toggleCatalogText);
+    const toggleCatalogData = JSON.parse(toggleCatalogText);
+    const toggleCatalogToken = toggleCatalogData.url.split('/').at(-1);
+    const clientCoverage = async () => fetch(`${baseUrl}/api/client-catalog/${toggleCatalogToken}`).then((response) => response.json());
+    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.id), [coverage.id]);
+
+    const controlsPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await controlsPage.goto(baseUrl);
+    await controlsPage.locator('#login-username').fill('matrix-admin');
+    await controlsPage.locator('#login-password').fill('Matrix-admin-pass-2026!');
+    await controlsPage.locator('#login-form button[type="submit"]').click();
+    await controlsPage.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await controlsPage.locator('#campaigns-tab').click();
+    const campaignCard = controlsPage.locator('#campaign-list .campaign-card').filter({ hasText: campaign.campaignName });
+    await campaignCard.waitFor({ state: 'visible' });
+    let campaignConfirmation = '';
+    controlsPage.once('dialog', async (dialog) => {
+      campaignConfirmation = dialog.message();
+      await dialog.accept();
+    });
+    await campaignCard.getByRole('button', { name: 'إيقاف الحملة' }).click();
+    assert.match(campaignConfirmation, /لا تتأثر صفحة الزيارات المستقلة أو مكتبة الفيديو العامة/);
+    await campaignCard.getByRole('button', { name: 'تفعيل الحملة' }).waitFor({ state: 'visible' });
+    assert.deepEqual((await clientCoverage()).coverageVideos, []);
+    controlsPage.once('dialog', async (dialog) => dialog.accept());
+    await campaignCard.getByRole('button', { name: 'تفعيل الحملة' }).click();
+    await campaignCard.getByRole('button', { name: 'إيقاف الحملة' }).waitFor({ state: 'visible' });
+    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.id), [coverage.id]);
+
+    await controlsPage.locator('#coverage-tab').click();
+    const coverageCard = controlsPage.locator('#coverage-list .coverage-card')
+      .filter({ hasText: coverage.title });
+    await coverageCard.waitFor({ state: 'visible' });
+    controlsPage.once('dialog', async (dialog) => dialog.accept());
+    await coverageCard.getByRole('button', { name: 'إيقاف فيديو التغطية' }).click();
+    await coverageCard.locator('.influencer-status-pill.inactive').waitFor({ state: 'visible' });
+    assert.deepEqual((await clientCoverage()).coverageVideos, []);
+    controlsPage.once('dialog', async (dialog) => dialog.accept());
+    await coverageCard.getByRole('button', { name: 'تفعيل فيديو التغطية' }).click();
+    await coverageCard.locator('.influencer-status-pill.active').waitFor({ state: 'visible' });
+    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.id), [coverage.id]);
+    await controlsPage.close();
+
+    const account = await fetch(`${baseUrl}/api/client-accounts`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'matrix-client', clientName: 'Legacy', companyName: 'Legacy', password: 'Matrix-client-pass-2026!' })
+    });
+    assert.equal(account.status, 410);
+    const retainedOfferResponse = await fetch(`${baseUrl}/api/client-catalogs`, {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        brandId: 'fkretk', clientName: 'Synthetic independent client',
+        companyName: 'Synthetic independent company', offerName: 'Retained synthetic offer',
+        influencerIds: [influencer.record.id]
+      })
+    });
+    const retainedOfferText = await retainedOfferResponse.text();
+    assert.equal(retainedOfferResponse.status, 201, retainedOfferText);
+    const retainedOffer = JSON.parse(retainedOfferText);
+    const accountPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await accountPage.goto(baseUrl);
+    await accountPage.locator('#login-username').fill('matrix-admin');
+    await accountPage.locator('#login-password').fill('Matrix-admin-pass-2026!');
+    await accountPage.locator('#login-form button[type="submit"]').click();
+    await accountPage.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    const legacyResponse = await accountPage.goto(`${baseUrl}/client-accounts`);
+    assert.equal(legacyResponse.status(), 410);
+    await accountPage.locator('h1', { hasText: 'هذه الصفحة لم تعد متاحة' }).waitFor();
+    const offersAfterDelete = await fetch(`${baseUrl}/api/client-catalogs`, { headers: { cookie } }).then((response) => response.json());
+    assert.ok(offersAfterDelete.catalogs.some((offer) => offer.id === retainedOffer.catalog.id));
+    await accountPage.close();
+
+    const decisionPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await decisionPage.goto(`${baseUrl}/client/${secondCatalog.url.split('/').at(-1)}`);
+    await decisionPage.locator('.card').first().waitFor();
+    await decisionPage.locator('.actions button[data-action="accept"]').click();
+    await decisionPage.locator('#send-decisions').click();
+    await decisionPage.waitForFunction(() => {
+      const buttons = [...document.querySelectorAll('.actions button')];
+      return buttons.some((button) => /تغيير القرار|Change decision/.test(button.textContent));
+    });
+    assert.equal(await decisionPage.locator('.actions button[data-action="revert"]').count(), 1);
+    await decisionPage.close();
   } finally {
     await browser.close();
   }

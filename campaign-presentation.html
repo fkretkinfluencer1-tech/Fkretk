@@ -6,8 +6,8 @@
   <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="theme-color" content="#627269">
   <title>عرض الحملة</title>
-  <link rel="stylesheet" href="/assets/presentation.css?v=2.0.1">
-  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.1">
+  <link rel="stylesheet" href="/assets/presentation.css?v=2.0.3">
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.3">
 </head>
 <body>
   <header>
@@ -46,7 +46,7 @@
   </dialog>
   <footer id="footer-label">عرض الحملة</footer>
   <script src="/assets/i18n.js?v=2.0.0"></script>
-  <script src="/assets/ui.js?v=2.0.1"></script>
+  <script src="/assets/ui.js?v=2.0.3"></script>
   <script src="/assets/follower-tiers.js?v=2.0.1"></script>
   <script src="/assets/icons.js?v=2.0.0"></script>
   <script>
@@ -80,9 +80,13 @@
         videoFallback: 'قد يكون الفيديو خاصًا أو لا يسمح بالتضمين. يمكنك فتحه مباشرة على YouTube.',
         openVideo: 'فتح على YouTube', date: 'التاريخ', time: 'الوقت', city: 'المدينة',
         branch: 'الفرع', address: 'العنوان', platform: 'المنصة', username: 'الحساب',
+        status: 'الحالة', upcoming: 'قادمة', completed: 'تمت', cancelled: 'ملغاة',
         followers: 'المتابعون', price: 'التكلفة', serviceInfluencer: 'تعاون مع مؤثرين',
         serviceUGC: 'إنتاج محتوى UGC', serviceMixed: 'تعاون مختلط',
         visitsTitle: 'مواعيد الزيارات', visitsDescription: 'جدول الزيارات حسب اليوم والوقت.',
+        deliveryTitle: 'حملة التوصيل', deliveryDescription: 'بيانات التوصيل والهدايا الخاصة بكل معلن.',
+        deliveryData: 'بيانات التوصيل', gift: 'الهدية الخاصة بالمعلن',
+        copyDelivery: 'نسخ بيانات التوصيل', copyGift: 'نسخ الهدية',
         yesterday: 'أمس', today: 'اليوم', tomorrow: 'بكرة', noScheduledVisits: 'لا توجد زيارات مجدولة لهذا اليوم.',
         timeLater: 'الوقت يُحدد لاحقًا', packageProgress: 'تمّت {completed} من {total} زيارات',
         footer: 'فكرتك الرقمية · إدارة المؤثرين'
@@ -102,9 +106,13 @@
         videoFallback: 'This video may be private or may not allow embedding. You can open it directly on YouTube.',
         openVideo: 'Open on YouTube', date: 'Date', time: 'Time', city: 'City',
         branch: 'Branch', address: 'Address', platform: 'Platform', username: 'Account',
+        status: 'Status', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled',
         followers: 'Followers', price: 'Cost', serviceInfluencer: 'Influencer collaboration',
         serviceUGC: 'UGC content production', serviceMixed: 'Mixed collaboration',
         visitsTitle: 'Visit schedule', visitsDescription: 'Visits grouped by date and time.',
+        deliveryTitle: 'Delivery campaign', deliveryDescription: 'Delivery details and gifts for each creator.',
+        deliveryData: 'Delivery details', gift: 'Creator gift',
+        copyDelivery: 'Copy delivery details', copyGift: 'Copy gift',
         yesterday: 'Yesterday', today: 'Today', tomorrow: 'Tomorrow', noScheduledVisits: 'No visits are scheduled for this day.',
         timeLater: 'Time to be confirmed', packageProgress: '{completed} of {total} visits completed',
         footer: 'Fikratak Digital · Influencer Management'
@@ -420,16 +428,12 @@
       if (brand) {
         document.body.dataset.brand = brand.id;
         const themeToggle = document.querySelector('#theme-toggle');
-        themeToggle.hidden = brand.id !== 'ryfaq';
-        if (brand.id === 'ryfaq') {
-          document.body.dataset.theme = currentTheme;
-          themeToggle.innerHTML = FKIcons.icon(currentTheme === 'dark' ? 'sun' : 'moon');
-          themeToggle.setAttribute('aria-label', currentTheme === 'dark'
-            ? (currentLanguage === 'ar' ? 'الوضع الفاتح' : 'Light mode')
-            : (currentLanguage === 'ar' ? 'الوضع الداكن' : 'Dark mode'));
-        } else {
-          delete document.body.dataset.theme;
-        }
+        themeToggle.hidden = false;
+        document.body.dataset.theme = currentTheme;
+        themeToggle.innerHTML = FKIcons.icon(currentTheme === 'dark' ? 'sun' : 'moon');
+        themeToggle.setAttribute('aria-label', currentTheme === 'dark'
+          ? (currentLanguage === 'ar' ? 'الوضع الفاتح' : 'Light mode')
+          : (currentLanguage === 'ar' ? 'الوضع الداكن' : 'Dark mode'));
         const primary = /^#[0-9a-f]{6}$/i.test(brand.primaryColor || '') ? brand.primaryColor : '#627269';
         document.querySelector('meta[name="theme-color"]').content = primary;
         const logoPath = brand.logoMode === 'image' ? String(brand.logoPath || '') : '';
@@ -444,8 +448,9 @@
       }
       const brandName = currentLanguage === 'en' ? brand?.nameEn : brand?.nameAr;
       document.title = brand ? `${brandName} | ${words.title}` : words.title;
+      const pageLabel = presentationData?.presentation?.mode === 'visits' ? words.visitsTitle : words.title;
       document.querySelector('#header-label').textContent = brand?.id === 'ryfaq'
-        ? `${brand.nameEn} | ${brand.nameAr} · ${words.title}` : words.title;
+        ? `${brand.nameEn} | ${brand.nameAr} · ${pageLabel}` : pageLabel;
       document.querySelector('#footer-label').textContent = words.footer;
       document.querySelector('#language-toggle').textContent = currentLanguage === 'ar' ? 'English' : 'العربية';
       document.querySelector('#language-toggle').setAttribute('aria-label', currentLanguage === 'ar' ? 'Switch language to English' : 'تغيير اللغة إلى العربية');
@@ -560,11 +565,112 @@
               for (const [field, label] of [['platform', words.platform], ['visitCity', words.city], ['visitBranch', words.branch], ['visitAddress', words.address]]) {
                 if (target[field]) addChip(details, label, target[field]);
               }
+              const statusLabel = {
+                pending_confirmation: words.upcoming,
+                confirmed: words.upcoming,
+                completed: words.completed,
+                cancelled: words.cancelled
+              }[target.visitStatus] || words.upcoming;
+              addChip(details, words.status, statusLabel);
               card.append(avatar, identity, details); list.append(card);
             }
             group.append(list); section.append(group);
           }
         }
+        app.append(section);
+      } else if (result.presentation?.mode === 'delivery') {
+        const section = document.createElement('section');
+        section.className = 'section delivery-presentation';
+        const heading = document.createElement('h2');
+        heading.className = 'section-heading';
+        heading.textContent = words.deliveryTitle;
+        const description = document.createElement('p');
+        description.className = 'section-description';
+        description.textContent = words.deliveryDescription;
+        section.append(heading, description);
+        const grid = document.createElement('div');
+        grid.className = 'delivery-card-grid';
+        for (const target of result.targets || []) {
+          const card = document.createElement('article');
+          card.className = 'delivery-card';
+          const avatar = document.createElement('div');
+          avatar.className = 'avatar';
+          const fallback = target.placeholderImage || '/assets/avatars/neutral.svg';
+          const image = document.createElement('img');
+          image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+          image.src = fallback;
+          if (target.profileImage) {
+            try {
+              const imageUrl = new URL(target.profileImage, location.origin);
+              if (imageUrl.protocol === 'https:' || imageUrl.origin === location.origin) image.src = imageUrl.href;
+            } catch {}
+          }
+          image.addEventListener('error', () => { if (image.src !== fallback) image.src = fallback; }, { once: true });
+          avatar.append(image);
+          const identity = document.createElement('div');
+          identity.className = 'identity';
+          if (target.name) { const name = document.createElement('strong'); name.textContent = target.name; identity.append(name); }
+          if (target.username) { const username = document.createElement('small'); username.textContent = `@${String(target.username).replace(/^@+/, '')}`; identity.append(username); }
+          card.append(avatar, identity);
+
+          const deliveryLines = [
+            [words.platform, target.platform],
+            ['المندوب', target.courierContact],
+            ['المستلم', target.recipientName],
+            ['الجوال', target.recipientPhone],
+            ['المنطقة', [target.deliveryCity, target.deliveryDistrict].filter(Boolean).join(' · ')],
+            ['العنوان', target.deliveryAddress],
+            ['الموقع', target.deliveryMapLink],
+            ['تفاصيل الطلب', target.orderDetails]
+          ].filter(([, value]) => String(value || '').trim());
+          if (deliveryLines.length) {
+            const deliveryBox = document.createElement('section');
+            deliveryBox.className = 'delivery-data-box';
+            const deliveryTitle = document.createElement('h3');
+            deliveryTitle.textContent = words.deliveryData;
+            const copyLines = [];
+            const details = document.createElement('dl');
+            for (const [label, value] of deliveryLines) {
+              copyLines.push(`${label}: ${value}`);
+              const row = document.createElement('div');
+              const term = document.createElement('dt'); term.textContent = label;
+              const description = document.createElement('dd');
+              if (label === 'الموقع' || label === 'Location') {
+                const link = document.createElement('a'); link.href = String(value); link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = String(value); link.dir = 'ltr';
+                description.append(link);
+              } else {
+                description.textContent = String(value);
+              }
+              row.append(term, description); details.append(row);
+            }
+            const copy = document.createElement('button');
+            copy.type = 'button'; copy.className = 'delivery-copy-button'; copy.textContent = words.copyDelivery;
+            copy.addEventListener('click', async () => {
+              await navigator.clipboard.writeText(copyLines.join('\n'));
+              copy.textContent = currentLanguage === 'ar' ? 'تم النسخ' : 'Copied';
+            });
+            deliveryBox.append(deliveryTitle, details, copy);
+            card.append(deliveryBox);
+          }
+          if (String(target.giftDetails || '').trim()) {
+            const giftBox = document.createElement('section');
+            giftBox.className = 'delivery-gift-box';
+            const giftTitle = document.createElement('h3');
+            giftTitle.textContent = words.gift;
+            const giftText = document.createElement('p');
+            giftText.textContent = target.giftDetails;
+            const copyGift = document.createElement('button');
+            copyGift.type = 'button'; copyGift.className = 'delivery-copy-button secondary'; copyGift.textContent = words.copyGift;
+            copyGift.addEventListener('click', async () => {
+              await navigator.clipboard.writeText(target.giftDetails);
+              copyGift.textContent = currentLanguage === 'ar' ? 'تم النسخ' : 'Copied';
+            });
+            giftBox.append(giftTitle, giftText, copyGift);
+            card.append(giftBox);
+          }
+          grid.append(card);
+        }
+        section.append(grid);
         app.append(section);
       } else if (!result.targets?.length) {
         const empty = document.createElement('div'); empty.className = 'notice'; empty.textContent = words.noTargets; app.append(empty);
@@ -766,7 +872,7 @@
     document.querySelector('#theme-toggle').addEventListener('click', () => {
       currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
       try { localStorage.setItem(presentationThemeKey, currentTheme); } catch {}
-      if (presentationData?.brand?.id === 'ryfaq') render();
+      if (presentationData?.brand) render();
     });
     document.querySelector('#creator-preview-close').addEventListener('click', () => document.querySelector('#creator-preview-dialog').close());
     document.querySelector('#creator-preview-dialog').addEventListener('click', (event) => {

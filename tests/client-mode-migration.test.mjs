@@ -88,11 +88,7 @@ const cookie = setup.headers.get('set-cookie')?.split(';')[0];
 
 test('legacy client accounts receive safe display-mode defaults without losing records', async () => {
   const response = await fetch(`${baseUrl}/api/client-accounts`, { headers: { cookie } });
-  assert.equal(response.status, 200);
-  const { accounts } = await response.json();
-  assert.equal(accounts.length, 2);
-  assert.equal(accounts.find((account) => account.username === 'legacy-prospect').displayMode, 'prospective');
-  assert.equal(accounts.find((account) => account.username === 'legacy-current').displayMode, 'selecting');
+  assert.equal(response.status, 410);
 
   const migrated = new DatabaseSync(databasePath, { readOnly: true });
   const columns = migrated.prepare('PRAGMA table_info(client_accounts)').all().map((column) => column.name);

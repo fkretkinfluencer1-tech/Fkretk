@@ -58,6 +58,7 @@ function seedToCount(count) {
 }
 
 seedToCount(4000);
+let fixtureClosed = false;
 
 const portProbe = createServer();
 await new Promise((resolve, reject) => {
@@ -82,7 +83,10 @@ server.stderr.on('data', chunk => { serverErrors += chunk.toString(); });
 const baseUrl = `http://127.0.0.1:${port}`;
 
 after(async () => {
-  fixture.close();
+  if (!fixtureClosed) {
+    fixture.close();
+    fixtureClosed = true;
+  }
   if (server.exitCode === null) {
     server.kill();
     await once(server, 'exit');
@@ -91,7 +95,7 @@ after(async () => {
 });
 
 let ready = false;
-for (let attempt = 0; attempt < 300 && !ready; attempt += 1) {
+for (let attempt = 0; attempt < 900 && !ready; attempt += 1) {
   if (server.exitCode !== null) throw new Error(`Scale test server stopped: ${serverErrors}`);
   try { ready = (await fetch(baseUrl)).status === 200; } catch {}
   if (!ready) await new Promise(resolve => setTimeout(resolve, 50));

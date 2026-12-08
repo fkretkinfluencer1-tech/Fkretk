@@ -78,6 +78,19 @@
     .next-step p, .notice { color: #647b8b; font-size: 12px; line-height: 1.8; }
     .notice { padding: 20px; text-align: center; }
     footer { padding: 20px; color: #6b8290; font-size: 12px; text-align: center; }
+    .delivery-card-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,310px),1fr)); gap: 16px; }
+    .delivery-card { display: grid; grid-template-columns: 58px 1fr; align-items: start; gap: 12px; padding: 18px; border: 1px solid #d9e5ed; border-radius: 16px; background: #fff; box-shadow: 0 8px 28px #183b5012; }
+    .delivery-data-box,.delivery-gift-box { grid-column: 1 / -1; margin-top: 4px; padding: 14px; border: 1px solid #d9e5ed; border-radius: 12px; background: #f7fafc; }
+    .delivery-gift-box { border-inline-start: 4px solid #f78e1e; background: #fffaf3; }
+    .delivery-data-box h3,.delivery-gift-box h3 { margin: 0 0 10px; color: #1e5f92; font-size: 15px; }
+    .delivery-data-box dl { display: grid; gap: 8px; margin: 0 0 12px; }
+    .delivery-data-box dl div { display: grid; grid-template-columns: minmax(90px,120px) 1fr; gap: 8px; }
+    .delivery-data-box dt { color: #607989; font-size: 12px; }
+    .delivery-data-box dd { margin: 0; overflow-wrap: anywhere; color: #17384d; font-size: 13px; }
+    .delivery-data-box a { color: #1e5f92; }
+    .delivery-gift-box p { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+    .delivery-copy-button { width: 100%; min-height: 42px; border: 0; color: #fff; background: #f78e1e; font-weight: 800; }
+    .delivery-copy-button.secondary { color: #17384d; border: 1px solid #f78e1e; background: #fff; }
     body[data-brand="ryfaq"] { color: #20352a; background: #fff; }
     body[data-brand="ryfaq"] header { background: #427e60; }
     body[data-brand="ryfaq"] .intro::before { background: #427e60; }
@@ -203,13 +216,13 @@ main { width:min(1520px,calc(100% - 36px)); margin:24px auto; }
 .visit-list { grid-template-columns:repeat(3,minmax(0,1fr)); gap:17px; }
 .visit-list.list-view { grid-template-columns:1fr; }
 .visit-card { position:relative; min-height:190px; grid-template-columns:72px minmax(0,1fr); align-content:start; gap:12px; overflow:hidden; padding:18px; border-radius:23px; box-shadow:0 8px 26px rgba(17,57,79,.07); transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease; cursor:pointer; }
-.visit-card::before { position:absolute; inset:0 0 auto; height:76px; background:radial-gradient(circle at 82% 55%,#f78e1e70,transparent 28%),linear-gradient(115deg,#145b8b,#2d82c4); content:""; }
+.visit-card::before { position:absolute; inset:0 0 auto; height:96px; background:radial-gradient(circle at 82% 55%,#f78e1e70,transparent 28%),linear-gradient(115deg,#145b8b,#2d82c4); content:""; }
 .visit-card:nth-child(3n + 2)::before { background:radial-gradient(circle at 82% 55%,#f78e1e70,transparent 28%),linear-gradient(115deg,#834669,#c05c7e); }
 .visit-card:nth-child(3n)::before { background:radial-gradient(circle at 82% 55%,#f78e1e70,transparent 28%),linear-gradient(115deg,#286451,#4a9b79); }
 .visit-card:hover { transform:translateY(-4px); border-color:#a9cadd; box-shadow:0 19px 42px rgba(17,57,79,.15); }
 .visit-card .avatar { position:relative; z-index:1; width:72px; height:72px; margin-top:18px; border:5px solid white; background:#e8f2fa; box-shadow:0 6px 16px rgba(16,44,61,.19); }
 .visit-card .avatar img { border-radius:50%; object-fit:cover; }
-.identity { position:relative; z-index:1; align-self:center; padding-top:21px; }
+.identity { position:relative; z-index:1; align-self:start; padding-top:8px; }
 .identity strong { color:#fff; font-size:18px; font-weight:800; }
 .identity small { color:#e7f2f8; }
 .details { grid-column:1/-1; margin:8px 0 0; padding-top:10px; border-top:1px solid #edf2f5; }

@@ -22,19 +22,29 @@ const files = [
   'client.html',
   'portal.html',
   'showcase.html',
+  'visit-schedule.html',
+  'visit-checkin.html',
   '.env.example',
+  'DECISIONS.md',
   'DEPLOYMENT.md',
   'docs/DEPLOYMENT_RUNBOOK.md',
   'docs/LOGIN-OPERATIONS.md',
   'start-production.sh',
   'start-production.cmd',
   'scripts/create-first-admin.mjs',
+  'scripts/generate-link-key.mjs',
   'scripts/create-production-admin.mjs',
   'scripts/sqlite-backup.mjs',
   'scripts/backup-offsite.sh',
   'scripts/restore-offsite.sh',
   'data-access/sqlite.mjs',
   'data-access/xlsx-workbook.mjs',
+  'data-access/visit-schedule-state.mjs',
+  'data-access/visit-qr-migration.mjs',
+  'data-access/influencer-collaboration-migration.mjs',
+  'data-access/influencer-qr-migration.mjs',
+  'data-access/qr-code.mjs',
+  'data-access/zip-archive.mjs',
   'security/request-address.mjs',
   'deploy/nginx.conf.example',
   'deploy/fikratak.service.example',
@@ -48,6 +58,7 @@ const files = [
   'assets/country-locations.js',
   'assets/fikratak-design.css',
   'assets/fikratak-digital-logo.png',
+  'assets/fikratak-favicon.svg',
   'assets/flag-saudi-arabia.png',
   'assets/follower-tiers.js',
   'assets/influencer-field-options.js',
@@ -59,6 +70,13 @@ const files = [
   'assets/client.css',
   'assets/portal.css',
   'assets/presentation.css',
+  'assets/visit-schedule.css',
+  'assets/visit-schedule.js',
+  'assets/visit-schedule-admin.css',
+  'assets/visit-schedule-admin.js',
+  'assets/visit-checkin.css',
+  'assets/visit-checkin.js',
+  'assets/visit-schedule-template.csv',
   'assets/ui.js',
   'assets/i18n.js',
   'assets/logo.png',
@@ -76,16 +94,18 @@ const files = [
   'assets/showcase.js'
 ];
 const packageFiles = [...files, 'README.md', 'package.json', markerName];
+const projectPackage = JSON.parse(await readFile(join(projectDir, 'package.json'), 'utf8'));
 const releasePackage = {
   name: 'fikratak-influencer-crm',
-  version: '0.2.0',
+  version: projectPackage.version,
   private: true,
   type: 'module',
   engines: { node: '>=24' },
   scripts: {
     start: 'sh ./start-production.sh',
     'start:windows': 'start-production.cmd',
-    check: 'node --check server.mjs'
+    check: 'node --check server.mjs',
+    'generate-link-key': 'node scripts/generate-link-key.mjs'
   }
 };
 const crcTable = new Uint32Array(256);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -40,7 +41,22 @@ const influencerIds = ['a'.repeat(32), 'b'.repeat(32)];
 let companyWorkPresentationToken = '';
 let companyWorkPresentationVideoIds = [];
 const fixture = new DatabaseSync(databasePath);
-fixture.exec(`CREATE TABLE influencers (id TEXT PRIMARY KEY, record_json TEXT NOT NULL, phone_key TEXT UNIQUE)`);
+fixture.exec(`
+  CREATE TABLE influencers (id TEXT PRIMARY KEY, record_json TEXT NOT NULL, phone_key TEXT UNIQUE);
+  CREATE TABLE campaign_presentations (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    client_account_id TEXT NOT NULL REFERENCES client_accounts(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    fields_json TEXT NOT NULL DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    presentation_mode TEXT NOT NULL DEFAULT 'selecting'
+      CHECK (presentation_mode IN ('selecting', 'visits'))
+  );
+`);
 const insertInfluencer = fixture.prepare('INSERT INTO influencers (id, record_json) VALUES (?, ?)');
 insertInfluencer.run(influencerIds[0], JSON.stringify({
   Name: 'Visit Creator', Main_Username: 'visit_main_username', 'Best Platform': 'Instagram',
@@ -79,6 +95,7 @@ const serverOptions = {
     ...process.env,
     PORT: String(port),
     FIKRATAK_DATA_DIR: dataDir,
+    FIKRATAK_LINK_KEY: randomBytes(32).toString('base64url'),
     FIKRATAK_BACKUP_DIR: join(tempDir, 'backups')
   },
   stdio: ['ignore', 'ignore', 'pipe']
@@ -401,11 +418,6 @@ async function login(username, password, endpoint = '/api/login') {
   assert.equal(result.response.status, 200, JSON.stringify(result.body));
   return result.response.headers.get('set-cookie')?.split(';')[0];
 }
-async function loginClient(email, password) {
-  const result = await call('/api/client-portal/login', { method: 'POST', cookie: '', body: { email, password } });
-  assert.equal(result.response.status, 200, JSON.stringify(result.body));
-  return result.response.headers.get('set-cookie')?.split(';')[0];
-}
 const editorCookie = await login('portal-editor', 'Portal-editor-pass-2026!');
 const viewerCookie = await login('portal-viewer', 'Portal-viewer-pass-2026!');
 
@@ -432,75 +444,40 @@ const deliveryCampaign = (await mustCall('/api/campaigns', {
       courierContact: '5557654321', deliveryCity: 'Riyadh', deliveryDistrict: 'North',
       deliveryAddress: 'Test shipping address', deliveryMapLink: 'https://maps.example.test/place',
       orderDetails: 'Test items',
+      giftDetails: 'هدية اختبارية: عطر × 2',
       shippingStatus: 'in_progress', shippingCarrier: 'Local Courier',
       trackingNumber: 'TRACK-123', deliveryDate: '2026-10-18'
     }]
   }
 })).campaign;
 
-const clientOne = (await mustCall('/api/client-accounts', {
-  method: 'POST',
-  body: {
-    username: 'client-one', email: 'client.one@example.test', internalNotes: 'Internal test note', clientName: 'Client One', companyName: 'Client One Ltd',
-    password: 'Client-one-pass-2026!', campaignIds: [visitCampaign.id],
-    portalConfig: {
-      template: 'visit-schedule', status: 'published', sections: ['requestApproval', 'visitSchedule', 'campaignReport'],
-      fields: {
-        requestApproval: ['name', 'username', 'platform', 'followers', 'decision'],
-        visitSchedule: ['name', 'username', 'visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress', 'visitStatus', 'visitNotes', 'coverageNotes'],
-        deliveryCampaign: [],
-        campaignReport: ['campaignSummary', 'targetCount', 'visitSummary']
-      },
-      actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: true, allowVisitChangeRequest: true, allowShippingFollowUp: false }
-    }
-  }
-})).account;
-const clientTwo = (await mustCall('/api/client-accounts', {
-  method: 'POST',
-  body: {
-    username: 'client-two', email: 'client.two@example.test', clientName: 'Client Two', companyName: 'Client Two Ltd',
-    password: 'Client-two-pass-2026!', campaignIds: [deliveryCampaign.id],
-    portalConfig: {
-      template: 'delivery-campaign', status: 'published', sections: ['requestApproval', 'deliveryCampaign', 'campaignReport'],
-      fields: {
-        requestApproval: ['name', 'username', 'platform', 'followers', 'decision'],
-        visitSchedule: [],
-        deliveryCampaign: ['recipientName', 'recipientPhone', 'courierContact', 'deliveryCity', 'deliveryDistrict', 'deliveryAddress', 'deliveryMapLink', 'orderDetails', 'shippingStatus', 'shippingCarrier', 'trackingNumber', 'deliveryDate'],
-        campaignReport: ['campaignSummary', 'targetCount', 'deliverySummary']
-      },
-      actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: true }
-    }
-  }
-})).account;
-const clientOneCookie = await login('client-one', 'Client-one-pass-2026!', '/api/client-portal/login');
-const clientTwoCookie = await login('client-two', 'Client-two-pass-2026!', '/api/client-portal/login');
-const emailLogin = await call('/api/client-portal/login', {
-  method: 'POST', cookie: '', body: { email: 'CLIENT.ONE@example.test', password: 'Client-one-pass-2026!' }
-});
-assert.equal(emailLogin.response.status, 200);
-const clientOneEmailCookie = emailLogin.response.headers.get('set-cookie')?.split(';')[0];
-const legacyInputLogin = await call('/api/client-portal/login', {
-  method: 'POST', cookie: '', body: { email: 'client-one', password: 'Client-one-pass-2026!' }
-});
-assert.equal(legacyInputLogin.response.status, 200);
-
-test('portal pages and account-password session authentication are available', async () => {
-  const portalPage = await fetch(`${baseUrl}/portal?preview=${clientOne.id}`);
-  assert.equal(portalPage.status, 200);
-  assert.match(await portalPage.text(), /<!doctype html>/i);
-  assert.equal(portalPage.headers.get('x-frame-options'), 'SAMEORIGIN');
-  assert.match(portalPage.headers.get('content-security-policy') || '', /frame-ancestors 'self'/);
+test('removed client portal pages and APIs stay unavailable without affecting public previews', async () => {
+  const portalPage = await fetch(`${baseUrl}/portal`);
+  assert.equal(portalPage.status, 410);
+  assert.match(await portalPage.text(), /هذه الصفحة لم تعد متاحة/);
   const clientPreviewPage = await fetch(`${baseUrl}/client-preview?catalog=${'a'.repeat(32)}`);
   assert.equal(clientPreviewPage.status, 200);
   assert.match(clientPreviewPage.headers.get('content-security-policy') || '', /frame-src https:\/\/www\.youtube-nocookie\.com/);
   assert.match(clientPreviewPage.headers.get('content-security-policy') || '', /img-src 'self' data: https:\/\/i\.ytimg\.com/);
-  const showcasePage = await fetch(`${baseUrl}/showcase`);
-  assert.equal(showcasePage.status, 200);
-  assert.match(await showcasePage.text(), /id="login-form"/);
-  assert.match(showcasePage.headers.get('content-security-policy') || '', /script-src 'self'/);
-  for (const asset of ['/assets/showcase.css', '/assets/showcase.js']) {
-    assert.equal((await fetch(`${baseUrl}${asset}`)).status, 200);
+  for (const page of ['/showcase', '/client-accounts']) {
+    assert.equal((await fetch(`${baseUrl}${page}`)).status, 410);
   }
+  for (const asset of ['/assets/showcase.css', '/assets/showcase.js']) {
+    assert.equal((await fetch(`${baseUrl}${asset}`)).status, 404);
+  }
+  for (const endpoint of [
+    '/api/client-accounts',
+    `/api/client-accounts/${'1'.repeat(32)}/workspace`,
+    '/api/client-portal/session',
+    '/api/client-portal/campaigns',
+    '/api/client-portal/showcases',
+    '/api/client-portal-templates'
+  ]) {
+    assert.equal((await call(endpoint, { cookie: '' })).response.status, 410, endpoint);
+  }
+  assert.equal((await call('/api/client-portal/login', {
+    method: 'POST', cookie: '', body: { username: 'retired', password: 'not-used' }
+  })).response.status, 410);
   for (const [id, avatarPath] of [
     [influencerIds[0], '/assets/avatars/female-hijab.svg'],
     [influencerIds[1], '/assets/avatars/male.svg'],
@@ -513,60 +490,9 @@ test('portal pages and account-password session authentication are available', a
     assert.equal(await imageResponse.text(), await expectedResponse.text());
   }
   assert.equal((await fetch(`${baseUrl}/profile-images/${'d'.repeat(32)}`)).status, 404);
-  const accountPage = await fetch(`${baseUrl}/client-accounts`);
-  assert.equal(accountPage.status, 200);
-  assert.match(await accountPage.text(), /<!doctype html>/i);
-  assert.equal(accountPage.headers.get('x-frame-options'), 'DENY');
-  assert.match(accountPage.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
-  const unauthenticated = await call('/api/client-portal/campaigns', { cookie: '' });
-  assert.equal(unauthenticated.response.status, 401);
-  const wrongPassword = await call('/api/client-portal/login', {
-    method: 'POST', cookie: '', body: { username: 'client-one', password: 'wrong-password' }
-  });
-  assert.equal(wrongPassword.response.status, 401);
-  const status = await mustCall('/api/client-portal/session', { cookie: clientOneCookie });
-  assert.equal(status.account.companyName, 'Client One Ltd');
-  const emailStatus = await mustCall('/api/client-portal/session', { cookie: clientOneEmailCookie });
-  assert.equal(emailStatus.account.email, 'client.one@example.test');
-  const duplicateEmail = await call('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      username: 'different-client', email: 'CLIENT.ONE@example.test', clientName: 'Duplicate', companyName: 'Duplicate Ltd',
-      password: 'Different-client-pass-2026!', campaignIds: []
-    }
-  });
-  assert.equal(duplicateEmail.response.status, 409);
 });
 
-test('client workspace scopes campaigns, visits, internal notes, and decision history to the selected customer', async () => {
-  const workspace = await mustCall(`/api/client-accounts/${clientOne.id}/workspace`);
-  assert.equal(workspace.account.internalNotes, 'Internal test note');
-  assert.deepEqual(workspace.campaigns.map((campaign) => campaign.id), [visitCampaign.id]);
-  assert.equal(workspace.visits.length, 1);
-  assert.equal(workspace.visits[0].branch, 'Test branch');
-  assert.equal(workspace.decisionHistory.length, 0);
-  const customerData = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  assert.doesNotMatch(JSON.stringify(customerData), /Internal test note|client\.one@example\.test|Phone Shared|رقم مشترك/);
-  const editorWorkspace = await mustCall(`/api/client-accounts/${clientOne.id}/workspace`, { cookie: editorCookie });
-  assert.deepEqual(editorWorkspace.campaigns.map((campaign) => campaign.id), [visitCampaign.id]);
-  const otherWorkspace = await mustCall(`/api/client-accounts/${clientTwo.id}/workspace`);
-  assert.deepEqual(otherWorkspace.campaigns.map((campaign) => campaign.id), [deliveryCampaign.id]);
-  const denied = await call(`/api/client-accounts/${clientOne.id}/workspace`, { cookie: viewerCookie });
-  assert.equal(denied.response.status, 403);
-  const missing = await call(`/api/client-accounts/${'f'.repeat(32)}/workspace`);
-  assert.equal(missing.response.status, 404);
-  await mustCall(`/api/campaigns/${visitCampaign.id}/targets/${influencerIds[0]}`, {
-    method: 'PATCH',
-    body: { visitDate: '2026-10-16', visitTime: '16:00', visitBranch: 'Updated branch' }
-  });
-  const updated = await mustCall(`/api/client-accounts/${clientOne.id}/workspace`);
-  assert.equal(updated.visits[0].visitDate, '2026-10-16');
-  assert.equal(updated.visits[0].branch, 'Updated branch');
-  assert.ok(updated.activity.some(entry => entry.eventType === 'visit_updated'));
-  await mustCall(`/api/campaigns/${visitCampaign.id}/targets/${influencerIds[0]}`, {
-    method: 'PATCH', body: { visitDate: '2026-10-14', visitTime: '15:30', visitBranch: 'Test branch' }
-  });
-});
+
 
 test('campaign internal workspace files, operations, and scoped client presentations stay separated', async () => {
   const filteredCandidates = await mustCall('/api/influencers?scope=campaign&platform=Instagram&minFollowers=10000');
@@ -712,7 +638,8 @@ test('campaign internal workspace files, operations, and scoped client presentat
 
   const created = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations`, { method: 'POST', body: {
     brandId: 'fkretk',
-    clientAccountId: clientOne.id,
+    clientName: 'Independent presentation client',
+    clientCompany: 'Independent presentation company',
     influencerIds: [influencerIds[0]],
     fields: ['name', 'platform', 'username', 'visitDate', 'visitTime', 'visitBranch', 'followers', 'price'],
     displayOptions: {
@@ -728,10 +655,6 @@ test('campaign internal workspace files, operations, and scoped client presentat
   } });
   companyWorkPresentationToken = created.token;
   companyWorkPresentationVideoIds = [libraryVideoTwo.id];
-  const wrongCustomer = await call(`/api/campaigns/${visitCampaign.id}/presentations`, { method: 'POST', body: {
-    clientAccountId: clientTwo.id, influencerIds: [influencerIds[0]], fields: ['name', 'visitDate']
-  } });
-  assert.equal(wrongCustomer.response.status, 400);
   assert.match(created.url, /^\/campaign-presentation\/[A-Za-z0-9_-]{40,60}$/);
   const page = await fetch(`${baseUrl}${created.url}`);
   assert.equal(page.status, 200);
@@ -782,7 +705,9 @@ test('campaign internal workspace files, operations, and scoped client presentat
   assert.equal('operationsNotes' in publicData.targets[0], false);
   assert.doesNotMatch(JSON.stringify(publicData), /555123456|staff-only note|Private image note|INTERNAL SELECTED INFLUENCER NOTE|UPDATED INTERNAL SELECTED NOTE/);
   const listedPresentations = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations`);
-  const listedVideos = listedPresentations.presentations.find(item => item.id === created.id).videoReferences;
+  const listedPresentation = listedPresentations.presentations.find(item => item.id === created.id);
+  assert.equal(Object.hasOwn(listedPresentation, 'clientAccountId'), false);
+  const listedVideos = listedPresentation.videoReferences;
   assert.equal(listedVideos.length, 3);
   const reorderedVideos = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations/${created.id}`, {
     method: 'PATCH',
@@ -860,7 +785,7 @@ test('campaign internal workspace files, operations, and scoped client presentat
   });
   assert.equal(unauthenticatedVideoEdit.response.status, 401);
   const noVideoPresentation = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations`, {
-    method: 'POST', body: { brandId: 'fkretk', clientAccountId: clientOne.id, influencerIds: [influencerIds[0]], fields: ['name', 'visitDate'] }
+    method: 'POST', body: { brandId: 'fkretk', influencerIds: [influencerIds[0]], fields: ['name', 'visitDate'] }
   });
   const noVideoPublic = await (await fetch(`${baseUrl}/api/campaign-presentations/${noVideoPresentation.token}`)).json();
   assert.deepEqual(noVideoPublic.videoReferences, []);
@@ -868,7 +793,7 @@ test('campaign internal workspace files, operations, and scoped client presentat
   const ryfaqPresentation = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations`, {
     method: 'POST',
     body: {
-      brandId: 'ryfaq', clientAccountId: clientOne.id, influencerIds: [influencerIds[0]],
+      brandId: 'ryfaq', influencerIds: [influencerIds[0]],
       fields: ['name', 'visitDate'],
       displayOptions: {
         showInfluencerDetails: true, showSocialAccounts: false, showFollowers: false,
@@ -912,10 +837,10 @@ test('campaign internal workspace files, operations, and scoped client presentat
   const libraryAfterPresentationDelete = await mustCall('/api/company-work-videos');
   assert.equal(libraryAfterPresentationDelete.videos.some(video => video.id === libraryVideoTwo.id), true);
   const deliveryPresentation = await call(`/api/campaigns/${deliveryCampaign.id}/presentations`, { method: 'GET' });
-  assert.equal(deliveryPresentation.response.status, 409);
+  assert.equal(deliveryPresentation.response.status, 200);
 });
 
-test('visit-only presentations hide undated visits and amounts and scope client logos to the active link', async () => {
+test('visit-only presentations hide undated visits and amounts and keep branding scoped to each public link', async () => {
   const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(new Date()).map((part) => [part.type, part.value]));
@@ -929,11 +854,6 @@ test('visit-only presentations hide undated visits and amounts and scope client 
       { id: 'c'.repeat(32), visitDate: today, visitTime: '09:00', visitCity: 'Dammam', visitBranch: 'Undated visit' }
     ]
   } })).campaign;
-  const visitClient = (await mustCall('/api/client-accounts', { method: 'POST', body: {
-    username: 'synthetic-visits-client', email: 'synthetic.visits@example.test',
-    clientName: 'Synthetic Logo Client', companyName: 'Synthetic Visits Company',
-    password: 'Synthetic-visits-pass-2026!', campaignIds: [campaign.id]
-  } })).account;
   const readOnlyDb = new DatabaseSync(databasePath);
   for (const id of influencerIds.slice(0, 2)) {
     readOnlyDb.prepare('UPDATE campaign_targets SET campaign_price = ? WHERE campaign_id = ? AND influencer_id = ?')
@@ -946,7 +866,7 @@ test('visit-only presentations hide undated visits and amounts and scope client 
   const path = `/api/campaigns/${campaign.id}/presentations`;
   const logo = { mimeType: 'image/png', dataBase64: createPng(23).toString('base64') };
   const presentationBody = {
-    brandId: 'fkretk', clientAccountId: visitClient.id,
+    brandId: 'fkretk', clientName: 'Synthetic Logo Client', clientCompany: 'Synthetic Visits Company',
     influencerIds: [influencerIds[0], influencerIds[1], 'c'.repeat(32)],
     fields: ['name', 'visitDate', 'visitTime', 'visitCity', 'visitBranch', 'price'],
     presentationMode: 'visits', headerTitle: 'Synthetic visit schedule',
@@ -977,6 +897,18 @@ test('visit-only presentations hide undated visits and amounts and scope client 
   assert.equal(fakePng.response.status, 400);
 
   const created = await mustCall(path, { cookie: editorCookie, method: 'POST', body: { ...presentationBody, clientLogo: logo } });
+  const selectingLink = await mustCall(path, { cookie: editorCookie, method: 'POST', body: {
+    ...presentationBody,
+    presentationMode: 'selecting',
+    fields: ['name', 'visitDate'],
+    packageVisitsCount: null,
+    companyWorkVideoIds: [],
+    videoReferences: [],
+    displayOptions: {
+      showInfluencerDetails: true, showSocialAccounts: true, showFollowers: true,
+      showAdditionalDetails: true, showCompanyWork: false
+    }
+  } });
   const publicResponse = await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`);
   assert.equal(publicResponse.status, 200);
   const publicData = await publicResponse.json();
@@ -986,6 +918,7 @@ test('visit-only presentations hide undated visits and amounts and scope client 
   assert.equal(publicData.presentation.tagline, 'Synthetic client tagline');
   assert.equal(publicData.presentation.packageVisitsCount, 4);
   assert.equal(publicData.presentation.packageVisitsCompleted, 1);
+  assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 200);
   assert.equal(publicData.targets.length, 2);
   assert.equal(publicData.targets.some((target) => target.influencerId === 'c'.repeat(32)), false);
   assert.ok(publicData.targets.some((target) => target.visitTime === ''));
@@ -1006,6 +939,31 @@ test('visit-only presentations hide undated visits and amounts and scope client 
   assert.equal(logoResponse.status, 200);
   assert.equal(logoResponse.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await logoResponse.arrayBuffer()), Buffer.from(logo.dataBase64, 'base64'));
+  const pausedCampaign = await mustCall(`/api/campaigns/${campaign.id}`, {
+    cookie: editorCookie, method: 'PATCH', body: { active: false }
+  });
+  assert.equal(pausedCampaign.campaign.active, false);
+  const unavailableSelectingLink = await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`);
+  assert.equal(unavailableSelectingLink.status, 404);
+  assert.equal((await unavailableSelectingLink.json()).error, 'هذا الرابط غير متاح حالياً');
+  assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}${publicData.presentation.clientLogoUrl}`)).status, 200);
+  const resumedCampaign = await mustCall(`/api/campaigns/${campaign.id}`, {
+    cookie: editorCookie, method: 'PATCH', body: { active: true }
+  });
+  assert.equal(resumedCampaign.campaign.active, true);
+  assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 200);
+  const disabledVisitLink = await mustCall(`/api/campaigns/${campaign.id}/presentations/${created.id}`, {
+    cookie: editorCookie, method: 'PATCH', body: { active: false }
+  });
+  assert.equal(disabledVisitLink.active, false);
+  assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`)).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 200);
+  const enabledVisitLink = await mustCall(`/api/campaigns/${campaign.id}/presentations/${created.id}`, {
+    cookie: editorCookie, method: 'PATCH', body: { active: true }
+  });
+  assert.equal(enabledVisitLink.active, true);
+  assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`)).status, 200);
 
   const listed = await mustCall(path);
   const savedLink = listed.presentations.find((item) => item.id === created.id);
@@ -1077,8 +1035,8 @@ test('visit-only presentations hide undated visits and amounts and scope client 
     await visitsEditorTab.click();
     assert.match(await workspace.locator('[data-presentation-missing-dates]').textContent(), /بلا تاريخ/);
     await workspace.locator('[data-presentation-tab="settings"]').click();
-    await workspace.locator('[data-presentation-account]').selectOption(visitClient.id);
     await workspace.locator('select[data-presentation-mode]').selectOption('visits');
+    await workspace.locator('[data-presentation-client-name]').fill('Synthetic visits client');
     assert.equal(await workspace.locator('[data-presentation-package-label]').isVisible(), true);
     await workspace.locator('[data-presentation-header-title]').fill('UI-created visit schedule');
     await workspace.locator('[data-presentation-header-tagline]').fill('UI-created client tagline');
@@ -1091,8 +1049,30 @@ test('visit-only presentations hide undated visits and amounts and scope client 
     const uiCreatedLink = (await mustCall(path)).presentations.find((item) => item.headerTitle === 'UI-created visit schedule');
     assert.ok(uiCreatedLink);
     assert.equal(uiCreatedLink.presentationMode, 'visits');
+    assert.equal(Object.hasOwn(uiCreatedLink, 'clientAccountId'), false);
+    assert.equal(uiCreatedLink.clientName, 'Synthetic visits client');
     assert.equal(uiCreatedLink.hasClientLogo, true);
     uiCreatedPresentationId = uiCreatedLink.id;
+
+    let campaignConfirmation = '';
+    adminPage.once('dialog', async (dialog) => {
+      campaignConfirmation = dialog.message();
+      await dialog.accept();
+    });
+    await campaignCard.getByRole('button', { name: 'إيقاف الحملة' }).click();
+    assert.match(campaignConfirmation, /لا تتأثر صفحة الزيارات المستقلة أو مكتبة الفيديو العامة/);
+    await campaignCard.getByRole('button', { name: 'تفعيل الحملة' }).waitFor({ state: 'visible' });
+    assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 404);
+    const unavailablePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await unavailablePage.goto(`${baseUrl}${selectingLink.url}`, { waitUntil: 'domcontentloaded' });
+    await unavailablePage.locator('#app .notice').waitFor({ state: 'visible' });
+    assert.equal(await unavailablePage.locator('#app .notice').textContent(), 'هذا الرابط غير متاح حالياً');
+    await unavailablePage.close();
+    adminPage.once('dialog', async (dialog) => dialog.accept());
+    await campaignCard.getByRole('button', { name: 'تفعيل الحملة' }).click();
+    await campaignCard.getByRole('button', { name: 'إيقاف الحملة' }).waitFor({ state: 'visible' });
+    assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 200);
     await adminPage.close();
   } finally {
     await browser.close();
@@ -1121,96 +1101,195 @@ test('visit-only presentations hide undated visits and amounts and scope client 
   }
   await mustCall(`/api/campaigns/${campaign.id}/presentations/${otherLink.id}`, { method: 'DELETE' });
   const cleanupDb = new DatabaseSync(databasePath);
-  cleanupDb.prepare('DELETE FROM client_account_campaigns WHERE account_id = ?').run(visitClient.id);
   cleanupDb.prepare('DELETE FROM campaigns WHERE id = ?').run(campaign.id);
-  cleanupDb.prepare('DELETE FROM client_accounts WHERE id = ?').run(visitClient.id);
   cleanupDb.close();
 });
 
-test('two client accounts only receive their assigned campaigns and sanitized visit/delivery fields', async () => {
-  const first = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  const second = await mustCall('/api/client-portal/campaigns', { cookie: clientTwoCookie });
-  assert.doesNotMatch(JSON.stringify(first), /Phone Shared|رقم مشترك/);
-  assert.doesNotMatch(JSON.stringify(second), /Phone Shared|رقم مشترك/);
-  assert.deepEqual(first.campaigns.map((campaign) => campaign.id), [visitCampaign.id]);
-  assert.deepEqual(second.campaigns.map((campaign) => campaign.id), [deliveryCampaign.id]);
-  const visit = first.campaigns[0];
-  assert.equal(visit.campaignType, 'visit');
-  assert.equal(visit.targets[0].visitDate, undefined);
-  assert.equal(visit.targets[0].visitTime, undefined);
-  assert.equal(visit.targets[0].visitAddress, undefined);
-  assert.equal(visit.targets[0].visitBranch, undefined);
-  assert.equal(visit.targets[0].visitNotes, undefined);
-  assert.equal(visit.targets[0].coverageNotes, undefined);
-  assert.equal(first.portal.template, 'visit-schedule');
-  assert.ok(!visit.sections.includes('visitSchedule'));
-  assert.ok(visit.sections.includes('campaignReport'));
-  assert.equal('shippingStatus' in visit.targets[0], false);
-  const delivery = second.campaigns[0];
-  assert.equal(delivery.campaignType, 'delivery');
-  assert.equal(delivery.targets[0].shippingStatus, 'shipped');
-  assert.equal(delivery.targets[0].recipientName, 'Test Recipient');
-  assert.equal(delivery.targets[0].recipientPhone, '5551234567');
-  assert.equal(delivery.targets[0].courierContact, '5557654321');
-  assert.equal(delivery.targets[0].deliveryCity, 'Riyadh');
-  assert.equal(delivery.targets[0].deliveryDistrict, 'North');
-  assert.equal(delivery.targets[0].deliveryAddress, 'Test shipping address');
-  assert.equal(delivery.targets[0].deliveryMapLink, 'https://maps.example.test/place');
-  assert.equal(delivery.targets[0].orderDetails, 'Test items');
-  assert.equal(delivery.targets[0].shippingCarrier, 'Local Courier');
-  assert.equal(delivery.targets[0].trackingNumber, 'TRACK-123');
-  assert.equal(delivery.targets[0].deliveryDate, '2026-10-18');
-  assert.equal(second.portal.template, 'delivery-campaign');
-  assert.equal(delivery.targets[0].profile.name, 'Delivery Creator');
-  assert.equal('visitDate' in delivery.targets[0], false);
-  for (const payload of [first, second]) {
-    const serialized = JSON.stringify(payload);
-    assert.doesNotMatch(serialized, /555999999|staff-only note|another private note|password_hash|checkinToken|Phone Shared|رقم مشترك/);
+test('delivery campaign client presentations are available and render delivery details', async () => {
+  const browser = await chromium.launch({ headless: true });
+  let presentationId = '';
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await page.locator('#login-username').fill('portal-admin');
+    await page.locator('#login-password').fill('Portal-admin-pass-2026!');
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.locator('#campaigns-tab').waitFor({ state: 'visible' });
+    await page.locator('#campaigns-tab').click();
+
+    const campaignCard = page.locator('#campaign-list .campaign-card').filter({ hasText: 'Delivery campaign' });
+    const workspace = campaignCard.locator('details.campaign-workspace-panel');
+    await workspace.locator('summary').click();
+    const extras = workspace.locator('details.campaign-workspace-extras');
+    await extras.locator('summary').click();
+
+    const mode = workspace.locator('select[data-presentation-mode]');
+    await mode.waitFor();
+    assert.equal(await mode.inputValue(), 'delivery');
+    await workspace.locator('[data-presentation-client-name]').fill('Synthetic delivery client');
+    for (const field of ['name', 'recipientName', 'deliveryAddress', 'giftDetails']) {
+      assert.equal(await workspace.locator(`input[name^="presentation-field-"][value="${field}"]`).isChecked(), true);
+    }
+    await workspace.locator('input[name^="presentation-field-"][value="orderDetails"]').check();
+
+    await workspace.locator('[data-action="create-presentation"]').click();
+    const link = workspace.locator('[data-presentation-link] a').first();
+    await link.waitFor({ timeout: 8000 }).catch(() => {});
+    assert.ok(await link.count(), `Delivery link was not created: ${await page.locator('#toast').innerText()}`);
+    const publicUrl = new URL(await link.getAttribute('href'));
+    assert.match(publicUrl.pathname, /^\/campaign-presentation\/[A-Za-z0-9_-]{40,60}$/);
+
+    const listed = await mustCall(`/api/campaigns/${deliveryCampaign.id}/presentations`);
+    const created = listed.presentations.find((item) => item.presentationMode === 'delivery');
+    assert.ok(created);
+    assert.equal(Object.hasOwn(created, 'clientAccountId'), false);
+    assert.equal(created.clientName, 'Synthetic delivery client');
+    presentationId = created.id;
+
+    await page.goto(publicUrl.href, { waitUntil: 'domcontentloaded' });
+    const deliveryCard = page.locator('.delivery-card');
+    await deliveryCard.waitFor();
+    const deliveryText = await deliveryCard.first().innerText();
+    for (const value of ['Delivery Creator', 'Test Recipient', 'Riyadh', 'Test shipping address', 'Test items', 'هدية اختبارية: عطر × 2']) {
+      assert.ok(deliveryText.includes(value), `Client delivery page is missing ${value}`);
+    }
+    assert.doesNotMatch(deliveryText, /5551234567|5557654321/);
+    await page.close();
+  } finally {
+    await browser.close();
+    if (presentationId) {
+      await mustCall(`/api/campaigns/${deliveryCampaign.id}/presentations/${presentationId}`, { method: 'DELETE' });
+    }
   }
-  const crossClientDecision = await call(
-    `/api/client-portal/campaigns/${deliveryCampaign.id}/targets/${influencerIds[1]}/decision`,
-    { method: 'POST', cookie: clientOneCookie, body: { decision: 'accepted' } }
-  );
-  assert.equal(crossClientDecision.response.status, 404);
 });
 
-test('accept, reject, and revert update only that client decision and preserve audit history', async () => {
-  const decisionPath = `/api/client-portal/campaigns/${visitCampaign.id}/targets/${influencerIds[0]}/decision`;
-  for (const decision of ['accepted', 'rejected', 'reverted']) {
-    const result = await mustCall(decisionPath, { method: 'POST', cookie: clientOneCookie, body: { decision } });
-    assert.equal(result.decision, decision === 'reverted' ? 'pending' : decision);
+test('public offer links work without client accounts and enforce the full link lifecycle', async () => {
+  const createdPresentations = [];
+  let catalogId = '';
+  try {
+    const catalogCreated = await mustCall('/api/client-catalogs', {
+      method: 'POST',
+      body: {
+        brandId: 'fkretk', clientName: 'Lifecycle Prospect', companyName: 'Lifecycle Prospect Co',
+        offerName: 'Lifecycle prospective offer', influencerIds: [influencerIds[0]]
+      }
+    });
+    catalogId = catalogCreated.catalog.id;
+    const catalogToken = new URL(catalogCreated.url, baseUrl).pathname.split('/').pop();
+    assert.match(catalogToken, /^[A-Za-z0-9_-]{40,60}$/);
+
+    const visitCreated = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations`, {
+      method: 'POST',
+      body: {
+        brandId: 'fkretk', clientName: 'Lifecycle Visit Client',
+        presentationMode: 'visits', influencerIds: [influencerIds[0]],
+        fields: ['name', 'visitDate', 'visitTime', 'visitCity', 'visitBranch']
+      }
+    });
+    createdPresentations.push({ campaignId: visitCampaign.id, ...visitCreated });
+    assert.equal(visitCreated.linkStatus, 'active');
+
+    const deliveryCreated = await mustCall(`/api/campaigns/${deliveryCampaign.id}/presentations`, {
+      method: 'POST',
+      body: {
+        brandId: 'fkretk', clientName: 'Lifecycle Delivery Client',
+        presentationMode: 'delivery', influencerIds: [influencerIds[1]],
+        fields: ['name', 'recipientName', 'deliveryAddress', 'giftDetails']
+      }
+    });
+    createdPresentations.push({ campaignId: deliveryCampaign.id, ...deliveryCreated });
+    assert.equal(deliveryCreated.linkStatus, 'active');
+
+    const lifecycleCases = [
+      {
+        name: 'prospective',
+        clientName: 'Lifecycle Prospect',
+        initialUrl: catalogCreated.url,
+        statusPath: `/api/client-catalogs/${catalogId}/link-status`,
+        reissue: () => mustCall(`/api/client-catalogs/${catalogId}/link`, { method: 'POST' }),
+        publicPath: (token) => `/api/client-catalog/${token}`,
+        setStatus: (linkStatus) => mustCall(`/api/client-catalogs/${catalogId}/link-status`, {
+          method: 'PATCH', body: { linkStatus }
+        }),
+        readSummary: async () => (await mustCall('/api/client-catalogs')).catalogs.find((item) => item.id === catalogId)
+      },
+      ...createdPresentations.map((presentation) => ({
+        name: presentation.id === visitCreated.id ? 'visits' : 'delivery',
+        clientName: presentation.id === visitCreated.id ? 'Lifecycle Visit Client' : 'Lifecycle Delivery Client',
+        initialUrl: presentation.url,
+        statusPath: `/api/campaigns/${presentation.campaignId}/presentations/${presentation.id}`,
+        reissue: () => mustCall(`/api/campaigns/${presentation.campaignId}/presentations/${presentation.id}/reissue`, {
+          method: 'POST', body: {}
+        }),
+        publicPath: (token) => `/api/campaign-presentations/${token}`,
+        setStatus: (linkStatus) => mustCall(`/api/campaigns/${presentation.campaignId}/presentations/${presentation.id}`, {
+          method: 'PATCH', body: { linkStatus }
+        }),
+        readSummary: async () => (await mustCall(`/api/campaigns/${presentation.campaignId}/presentations`))
+          .presentations.find((item) => item.id === presentation.id)
+      }))
+    ];
+
+    for (const item of lifecycleCases) {
+      let token = new URL(item.initialUrl, baseUrl).pathname.split('/').pop();
+      const activeResponse = await fetch(`${baseUrl}${item.publicPath(token)}`);
+      assert.equal(activeResponse.status, 200, `${item.name} link should open without a login`);
+      const activeData = await activeResponse.json();
+      if (item.name === 'prospective') {
+        assert.equal(activeData.clientName, item.clientName);
+        assert.equal(activeData.influencers.length, 1);
+      } else {
+        assert.equal(activeData.campaign.clientName, item.clientName);
+        assert.equal(activeData.targets.length, 1);
+      }
+
+      const paused = await item.setStatus('paused');
+      assert.equal(paused.catalog?.linkStatus || paused.linkStatus, 'paused');
+      assert.equal((await fetch(`${baseUrl}${item.publicPath(token)}`)).status, 404, `${item.name} paused link must be inaccessible`);
+
+      const activated = await item.setStatus('active');
+      assert.equal(activated.catalog?.linkStatus || activated.linkStatus, 'active');
+      assert.equal((await fetch(`${baseUrl}${item.publicPath(token)}`)).status, 200);
+
+      const oldToken = token;
+      const reissued = await item.reissue();
+      token = new URL(reissued.url, baseUrl).pathname.split('/').pop();
+      assert.notEqual(token, oldToken);
+      assert.equal((await fetch(`${baseUrl}${item.publicPath(oldToken)}`)).status, 404, `${item.name} old link must be invalid after rotation`);
+      assert.equal((await fetch(`${baseUrl}${item.publicPath(token)}`)).status, 200);
+
+      const cancelled = await item.setStatus('cancelled');
+      assert.equal(cancelled.catalog?.linkStatus || cancelled.linkStatus, 'cancelled');
+      assert.equal((await fetch(`${baseUrl}${item.publicPath(token)}`)).status, 404, `${item.name} cancelled link must be inaccessible`);
+      const retained = await item.readSummary();
+      assert.ok(retained, `${item.name} offer data must remain in management`);
+      assert.equal(retained.linkStatus, 'cancelled');
+      const activateCancelled = await call(item.statusPath, {
+        method: 'PATCH', body: { linkStatus: 'active' }
+      });
+      assert.equal(activateCancelled.response.status, 409);
+
+      const recovered = await item.reissue();
+      const recoveredToken = new URL(recovered.url, baseUrl).pathname.split('/').pop();
+      assert.notEqual(recoveredToken, token);
+      assert.equal((await fetch(`${baseUrl}${item.publicPath(recoveredToken)}`)).status, 200);
+      token = recoveredToken;
+      await item.setStatus('cancelled');
+    }
+  } finally {
+    for (const presentation of createdPresentations) {
+      await mustCall(`/api/campaigns/${presentation.campaignId}/presentations/${presentation.id}`, { method: 'DELETE' });
+    }
+    if (catalogId) await mustCall(`/api/client-catalogs/${catalogId}`, { method: 'DELETE' });
   }
-  const presentation = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  const target = presentation.campaigns[0].targets[0];
-  assert.equal(target.decision, 'pending');
-  assert.deepEqual(target.history.map((event) => event.eventType), ['accepted', 'rejected', 'reverted']);
-  assert.equal(target.history[1].previousDecision, 'accepted');
-  assert.equal(target.history[2].previousDecision, 'rejected');
-  const other = await mustCall('/api/client-portal/campaigns', { cookie: clientTwoCookie });
-  assert.equal(other.campaigns[0].targets[0].decision, 'pending');
-  assert.equal(other.campaigns[0].targets[0].history.length, 0);
-  const invalid = await call(decisionPath, { method: 'POST', cookie: clientOneCookie, body: { decision: 'maybe' } });
-  assert.equal(invalid.response.status, 400);
 });
+
+
 
 test('editor mirrors admin operations except system-user administration while viewers remain read-only', async () => {
-  const accountListForEditor = await mustCall('/api/client-accounts', { cookie: editorCookie });
-  assert.equal(accountListForEditor.accounts.length, 2);
-  const viewerList = await call('/api/client-accounts', { cookie: viewerCookie });
-  assert.equal(viewerList.response.status, 403);
-  const editorCreate = await mustCall('/api/client-accounts', {
-    method: 'POST', cookie: editorCookie,
-    body: {
-      username: 'editor-created-client', email: 'editor.created@example.test',
-      clientName: 'Editor Created Client', companyName: 'Editor Created Company',
-      password: 'Editor-client-pass-2026!', campaignIds: []
-    }
-  });
-  assert.equal(editorCreate.account.username, 'editor-created-client');
   assert.equal((await mustCall('/api/audit', { cookie: editorCookie })).page, 1);
   assert.ok(Array.isArray((await mustCall('/api/account-conflicts', { cookie: editorCookie })).groups));
   assert.ok((await mustCall('/api/backups', { cookie: editorCookie })).directory);
-  assert.ok(Array.isArray((await mustCall('/api/client-portal-templates', { cookie: editorCookie })).templates));
 
   const userManagementRequests = [
     { path: '/api/users', method: 'GET' },
@@ -1252,14 +1331,6 @@ test('editor mirrors admin operations except system-user administration while vi
     method: 'PATCH', cookie: editorCookie, body: { trackingNumber: 'wrong-kind' }
   });
   assert.equal(wrongDeliveryField.response.status, 400);
-  const viewerAccountUpdate = await call(`/api/client-accounts/${clientOne.id}`, {
-    method: 'PATCH', cookie: viewerCookie, body: { active: false }
-  });
-  assert.equal(viewerAccountUpdate.response.status, 403);
-  const cleanup = new DatabaseSync(databasePath);
-  cleanup.prepare('DELETE FROM client_accounts WHERE id = ?').run(editorCreate.account.id);
-  cleanup.close();
-
   const browser = await chromium.launch({ headless: true });
   try {
     for (const width of [390, 1280]) {
@@ -1294,7 +1365,7 @@ test('decision audit remains durable when a campaign target is later replaced', 
   assert.deepEqual(updated.campaign.targets.map((target) => target.id), [influencerIds[1]]);
   const stored = new DatabaseSync(databasePath, { readOnly: true });
   assert.equal(stored.prepare('SELECT COUNT(*) AS count FROM client_decision_history WHERE campaign_id = ? AND influencer_id = ?')
-    .get(visitCampaign.id, influencerIds[0]).count, 3);
+    .get(visitCampaign.id, influencerIds[0]).count, 0);
   stored.close();
 });
 
@@ -1329,10 +1400,7 @@ test('schema migration preserves existing influencer data and legacy catalog wor
   const stored = new DatabaseSync(databasePath, { readOnly: true });
   assert.equal(stored.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, 3);
   assert.equal(stored.prepare('PRAGMA quick_check').get().quick_check, 'ok');
-  assert.equal(stored.prepare('SELECT COUNT(*) AS count FROM client_accounts').get().count, 2);
-  const passwordHash = stored.prepare('SELECT password_hash FROM client_accounts WHERE id = ?').get(clientOne.id).password_hash;
-  assert.notEqual(passwordHash, 'Client-one-pass-2026!');
-  assert.match(passwordHash, /^[a-f0-9]{128}$/);
+  assert.equal(stored.prepare('SELECT COUNT(*) AS count FROM client_accounts').get().count, 0);
   assert.deepEqual(
     stored.prepare('PRAGMA table_info(campaign_targets)').all().map((column) => column.name).filter((name) => ['visit_time', 'visit_location', 'shipping_carrier', 'tracking_number', 'delivery_date'].includes(name)).sort(),
     ['delivery_date', 'shipping_carrier', 'tracking_number', 'visit_location', 'visit_time']
@@ -1525,7 +1593,7 @@ test('client showcase stays readable across languages, themes, and screen sizes 
   }
 });
 
-test('independent client catalogs publish only their selected company work videos', async () => {
+test('independent public offers publish only their selected company work videos', async () => {
   const videos = [];
   for (let index = 1; index <= 10; index += 1) {
     const videoId = `FKwork${String(index).padStart(5, '0')}`;
@@ -1560,33 +1628,14 @@ test('independent client catalogs publish only their selected company work video
   assert.equal(ryfaqCatalog.brand.id, 'ryfaq');
   assert.equal(ryfaqCatalog.brand.primaryColor, '#427E60');
   assert.equal(ryfaqCatalog.showCompanyWork, false);
-  const ryfaqClientPassword = 'Ryfaq-client-pass-2026!';
-  await mustCall('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      username: 'ryfaq-brand-client', email: 'ryfaq.brand@example.test',
-      clientName: 'Ryfaq Brand Client', companyName: 'Ryfaq Client Company',
-      password: ryfaqClientPassword, clientType: 'prospective',
-      catalogIds: [ryfaqOffer.catalog.id],
-      portalConfig: {
-        template: 'request-approval', status: 'published', sections: ['requestApproval'],
-        fields: { requestApproval: ['name', 'username'], visitSchedule: [], deliveryCampaign: [], campaignReport: [] },
-        actions: { allowDecisions: false, allowRevert: false, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-      }
-    }
-  });
-  const ryfaqClientCookie = await loginClient('ryfaq.brand@example.test', ryfaqClientPassword);
-  const ryfaqPortal = await mustCall('/api/client-portal/campaigns', { cookie: ryfaqClientCookie });
-  assert.equal(ryfaqPortal.brand.id, 'ryfaq');
-  assert.equal(ryfaqPortal.brand.primaryColor, '#427E60');
   const token = offer.url.split('/').at(-1);
   const clientPage = await fetch(`${baseUrl}/client/${token}`);
   assert.equal(clientPage.status, 200);
   assert.match(clientPage.headers.get('content-security-policy') || '', /script-src .*https:\/\/www\.youtube\.com/);
   assert.match(clientPage.headers.get('content-security-policy') || '', /frame-src https:\/\/www\.youtube-nocookie\.com/);
   const clientPageHtml = await clientPage.text();
-  assert.match(clientPageHtml, /id="brand-favicon" rel="icon" type="image\/png"/);
-  assert.match(clientPageHtml, /favicon\.href = '\/assets\/fikratak-digital-logo\.png'/);
+  assert.match(clientPageHtml, /id="brand-favicon" rel="icon" type="image\/svg\+xml" href="\/assets\/fikratak-favicon\.svg\?v=/);
+  assert.match(clientPageHtml, /favicon\.href = '\/assets\/fikratak-favicon\.svg\?v=/);
   assert.match(clientPageHtml, /<dialog id="work-video-dialog"/);
   assert.match(clientPageHtml, /id="work-video-close"/);
   assert.match(clientPageHtml, /card\.addEventListener\('click', \(\) => openWorkVideo\(video\)\)/);
@@ -1645,201 +1694,9 @@ test('independent client catalogs publish only their selected company work video
   });
 });
 
-test('admin account updates rehash passwords and revoke disabled or changed-password sessions', async () => {
-  await mustCall(`/api/client-accounts/${clientTwo.id}`, {
-    method: 'PATCH',
-    body: { companyName: 'Client Two Updated Ltd', password: 'Client-two-new-pass-2026!' }
-  });
-  const revokedSession = await call('/api/client-portal/campaigns', { cookie: clientTwoCookie });
-  assert.equal(revokedSession.response.status, 401);
-  const oldPassword = await call('/api/client-portal/login', {
-    method: 'POST', cookie: '', body: { username: 'client-two', password: 'Client-two-pass-2026!' }
-  });
-  assert.equal(oldPassword.response.status, 401);
-  const newCookie = await login('client-two', 'Client-two-new-pass-2026!', '/api/client-portal/login');
-  const updatedClient = await mustCall('/api/client-portal/campaigns', { cookie: newCookie });
-  assert.equal(updatedClient.client.companyName, 'Client Two Updated Ltd');
-  await mustCall(`/api/client-accounts/${clientTwo.id}`, { method: 'PATCH', body: { active: false } });
-  assert.equal((await call('/api/client-portal/campaigns', { cookie: newCookie })).response.status, 401);
-  assert.equal((await call('/api/client-portal/login', {
-    method: 'POST', cookie: '', body: { username: 'client-two', password: 'Client-two-new-pass-2026!' }
-  })).response.status, 401);
-});
 
-test('portal templates, editor preview, and field visibility are enforced and reusable', async () => {
-  const preview = await mustCall(`/api/client-accounts/${clientOne.id}/preview`);
-  assert.equal(preview.portal.template, 'visit-schedule');
-  assert.equal(preview.campaigns[0].targets[0].visitBranch, undefined);
-  assert.equal('recipientPhone' in preview.campaigns[0].targets[0], false);
-  const editorPreview = await mustCall(`/api/client-accounts/${clientOne.id}/preview`, { cookie: editorCookie });
-  assert.equal(editorPreview.portal.template, 'visit-schedule');
 
-  const config = {
-    template: 'custom-view', status: 'draft',
-    sections: ['campaignReport', 'visitSchedule'],
-    fields: {
-      requestApproval: [], visitSchedule: ['name', 'visitDate', 'visitBranch'],
-      deliveryCampaign: [], campaignReport: ['targetCount', 'visitSummary']
-    },
-    actions: {
-      allowDecisions: false, allowRevert: true, allowVisitConfirmation: false,
-      allowVisitChangeRequest: false, allowShippingFollowUp: false
-    }
-  };
-  const savedTemplate = await mustCall('/api/client-portal-templates', {
-    method: 'POST', body: { name: 'Visit schedule template', config }
-  });
-  assert.equal(savedTemplate.template.config.status, 'draft');
-  const templates = await mustCall('/api/client-portal-templates');
-  assert.ok(templates.templates.some(template => template.id === savedTemplate.template.id));
-  const forbiddenTemplate = await call('/api/client-portal-templates', {
-    method: 'POST', cookie: editorCookie, body: { name: 'Not allowed', config }
-  });
-  assert.equal(forbiddenTemplate.response.status, 201);
-  assert.equal(forbiddenTemplate.body.template.config.status, 'draft');
 
-  const updated = await mustCall(`/api/client-accounts/${clientOne.id}`, {
-    method: 'PATCH', body: { portalConfig: config, campaignIds: [visitCampaign.id] }
-  });
-  assert.equal(updated.account.portalStatus, 'draft');
-  const draftLogin = await call('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  assert.equal(draftLogin.response.status, 403);
-  const draftPreview = await mustCall(`/api/client-accounts/${clientOne.id}/preview`);
-  assert.equal(draftPreview.portal.status, 'draft');
-  assert.equal(draftPreview.campaigns[0].targets[0].visitTime, undefined);
-});
-
-test('client visit and shipping actions honor per-page settings and avoid duplicate visit confirmation', async () => {
-  await mustCall(`/api/client-accounts/${clientOne.id}`, {
-    method: 'PATCH',
-    body: {
-      portalConfig: {
-        template: 'visit-schedule', status: 'published', sections: ['requestApproval', 'visitSchedule'],
-        fields: {
-          requestApproval: ['name', 'username', 'decision'],
-          visitSchedule: ['name', 'visitDate', 'visitStatus'],
-          deliveryCampaign: [], campaignReport: []
-        },
-        actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: true, allowVisitChangeRequest: true, allowShippingFollowUp: false }
-      },
-      campaignIds: [visitCampaign.id]
-    }
-  });
-  await mustCall(`/api/client-accounts/${clientTwo.id}`, {
-    method: 'PATCH',
-    body: {
-      portalConfig: {
-        template: 'delivery-campaign', status: 'published', sections: ['requestApproval', 'deliveryCampaign'],
-        fields: {
-          requestApproval: ['name', 'username', 'decision'], visitSchedule: [],
-          deliveryCampaign: ['recipientName', 'shippingStatus'], campaignReport: []
-        },
-        actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: true }
-      },
-      campaignIds: [deliveryCampaign.id],
-      active: true
-    }
-  });
-  const refreshedClientTwoCookie = await login('client-two', 'Client-two-new-pass-2026!', '/api/client-portal/login');
-  const visitActionPath = `/api/client-portal/campaigns/${visitCampaign.id}/targets/${influencerIds[1]}/action`;
-  const confirmed = await call(visitActionPath, {
-    method: 'POST', cookie: clientOneCookie, body: { action: 'visit_confirmed' }
-  });
-  assert.equal(confirmed.response.status, 403);
-  const deliveryActionPath = `/api/client-portal/campaigns/${deliveryCampaign.id}/targets/${influencerIds[1]}/action`;
-  await mustCall(deliveryActionPath, {
-    method: 'POST', cookie: refreshedClientTwoCookie,
-    body: { action: 'shipping_followup', details: 'Confirm delivery window' }
-  });
-  const crossClientAction = await call(deliveryActionPath, {
-    method: 'POST', cookie: clientOneCookie, body: { action: 'shipping_followup' }
-  });
-  assert.equal(crossClientAction.response.status, 403);
-  const result = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  assert.equal(result.campaigns[0].targets[0].visitStatus, undefined);
-  assert.equal(result.campaigns[0].targets[0].clientActions.length, 0);
-});
-
-test('offers link independently to portal accounts and preserve read-only legacy links', async () => {
-  const offer = await mustCall('/api/client-catalogs', {
-    method: 'POST',
-    body: {
-      brandId: 'fkretk',
-      offerName: 'Approval shortlist', clientName: 'Prospect', companyName: 'Prospect Ltd',
-      offerStatus: 'published', influencerIds: [influencerIds[0]]
-    }
-  });
-  const offerToken = offer.url.split('/').at(-1);
-  const { account } = await mustCall('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      username: 'prospective-client', email: 'prospect@example.test', clientName: 'Prospect', companyName: 'Prospect Ltd',
-      clientType: 'prospective', password: 'Prospective-pass-2026!', catalogIds: [offer.catalog.id],
-      portalConfig: {
-        template: 'request-approval', status: 'published', sections: ['requestApproval'],
-        fields: {
-          requestApproval: ['username', 'platform'], visitSchedule: [],
-          deliveryCampaign: [], campaignReport: []
-        },
-        actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-      }
-    }
-  });
-  assert.equal(account.clientType, 'prospective');
-  assert.equal(account.campaignCount, 0);
-  assert.equal(account.offers[0].id, offer.catalog.id);
-  const clientCookie = await login('prospective-client', 'Prospective-pass-2026!', '/api/client-portal/login');
-  const portal = await mustCall('/api/client-portal/campaigns', { cookie: clientCookie });
-  assertNoClientInfluencerPrivateData(portal);
-  const presented = portal.offers[0].influencers[0];
-  assert.equal(presented.mainUsername, 'visit_main_username');
-  assert.equal(presented.platform, 'Instagram');
-  assert.equal('mainPlatform' in presented, false);
-  assert.equal(presented.name, 'Visit Creator');
-  assert.equal('followers' in presented, false);
-  assert.equal('price' in presented, false);
-  assert.equal('accountLink' in presented, false);
-  assert.equal(presented.profiles[0].platform, 'Instagram');
-  assert.match(presented.profiles[0].profileUrl, /instagram\.com\/visit_creator/);
-  assert.equal(presented.decision, 'pending');
-  assert.equal(portal.campaigns.length, 0);
-  assert.doesNotMatch(JSON.stringify(portal), /555123456|staff-only note|1000/);
-  const forbiddenDecision = await call(`/api/client-portal/offers/${offer.catalog.id}/targets/${influencerIds[0]}/decision`, {
-    method: 'POST', cookie: clientCookie, body: { decision: 'accepted' }
-  });
-  assert.equal(forbiddenDecision.response.status, 403);
-  const legacyOffer = await mustCall(`/api/client-catalog/${offerToken}`);
-  assert.equal(legacyOffer.decisionsEnabled, false);
-  const legacyDecision = await call(`/api/client-catalog/${offerToken}/decision`, {
-    method: 'POST', cookie: '', body: { influencerId: influencerIds[0], decision: 'accepted' }
-  });
-  assert.equal(legacyDecision.response.status, 403);
-  await mustCall(`/api/client-accounts/${account.id}`, { method: 'PATCH', body: { catalogIds: [] } });
-  const unlinkedDecision = await call(`/api/client-catalog/${offerToken}/decision`, {
-    method: 'POST', cookie: '', body: { influencerId: influencerIds[0], decision: 'accepted' }
-  });
-  assert.equal(unlinkedDecision.response.status, 403);
-
-  const currentOffer = await mustCall('/api/client-catalogs', {
-    method: 'POST',
-    body: { brandId: 'fkretk', offerName: 'Current client shortlist', companyName: 'Client One Ltd', influencerIds: [influencerIds[0]] }
-  });
-  await mustCall(`/api/client-accounts/${clientOne.id}`, {
-    method: 'PATCH', body: { catalogIds: [currentOffer.catalog.id] }
-  });
-  const portalOffers = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  assert.equal(portalOffers.offers[0].id, currentOffer.catalog.id);
-  const offerDecisionPath = `/api/client-portal/offers/${currentOffer.catalog.id}/targets/${influencerIds[0]}/decision`;
-  await mustCall(offerDecisionPath, { method: 'POST', cookie: clientOneCookie, body: { decision: 'accepted' } });
-  await mustCall(offerDecisionPath, { method: 'POST', cookie: clientOneCookie, body: { decision: 'rejected' } });
-  await mustCall(offerDecisionPath, { method: 'POST', cookie: clientOneCookie, body: { decision: 'reverted' } });
-  const decidedOffer = (await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie })).offers[0].influencers[0];
-  assert.equal(decidedOffer.decision, 'pending');
-  assert.deepEqual(decidedOffer.history.map((event) => event.eventType), ['accepted', 'rejected', 'reverted']);
-  assert.equal(decidedOffer.history[1].previousDecision, 'accepted');
-  assert.equal(decidedOffer.history[2].previousDecision, 'rejected');
-  assert.equal(decidedOffer.history[0].actor, 'client-one');
-});
 
 test('mixed campaigns assign exactly one execution type per target and QR requires authenticated confirmation', async () => {
   const mixed = (await mustCall('/api/campaigns', {
@@ -1874,31 +1731,6 @@ test('mixed campaigns assign exactly one execution type per target and QR requir
     ['visit', 'delivery']
   );
   stored.close();
-  await mustCall('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      username: 'mixed-client', email: 'mixed@example.test', clientName: 'Mixed Client', companyName: 'Mixed Client',
-      password: 'Mixed-client-pass-2026!', campaignIds: [mixed.id],
-      portalConfig: {
-        template: 'custom-view', status: 'published',
-        sections: ['requestApproval', 'visitSchedule', 'deliveryCampaign'],
-        fields: {
-          requestApproval: ['name', 'username'], visitSchedule: ['visitDate', 'visitTime'],
-          deliveryCampaign: ['recipientName', 'shippingStatus'], campaignReport: []
-        },
-        actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-      }
-    }
-  });
-  const mixedCookie = await login('mixed-client', 'Mixed-client-pass-2026!', '/api/client-portal/login');
-  const mixedPortal = await mustCall('/api/client-portal/campaigns', { cookie: mixedCookie });
-  const presentedTargets = mixedPortal.campaigns[0].targets;
-  assert.deepEqual(presentedTargets.map(target => target.executionType), ['visit', 'delivery']);
-  assert.equal(presentedTargets[0].visitDate, undefined);
-  assert.equal('recipientName' in presentedTargets[0], false);
-  assert.equal(presentedTargets[1].recipientName, 'Test Receiver');
-  assert.equal('visitDate' in presentedTargets[1], false);
-
   const qrExportPath = `/api/campaigns/${mixed.id}/targets/${influencerIds[0]}/qr-export`;
   const qrWithoutConfirmation = await call(qrExportPath, { method: 'POST', body: {} });
   assert.equal(qrWithoutConfirmation.response.status, 403);
@@ -1941,7 +1773,7 @@ test('mixed campaigns assign exactly one execution type per target and QR requir
   assert.equal(disabledQr.response.status, 404);
 });
 
-test('Excel offer imports match existing usernames safely and client decisions remain portal-managed', async () => {
+test('Excel offer imports match existing usernames safely and public offer decisions stay account-independent', async () => {
   const offer = await mustCall('/api/client-catalogs', {
     method: 'POST',
     body: { brandId: 'fkretk', offerName: 'Excel review', companyName: 'Excel Client', offerStatus: 'published', influencerIds: [influencerIds[0]] }
@@ -2026,40 +1858,16 @@ test('Excel offer imports match existing usernames safely and client decisions r
   assert.equal(duplicateAdd.added, 0);
   assert.equal(duplicateAdd.alreadyInOffer, 2);
 
-  const { account } = await mustCall('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      email: 'excel@example.test', clientName: 'Excel Client', companyName: 'Excel Client',
-      password: 'Excel-client-pass-2026!', clientType: 'current', catalogIds: [offer.catalog.id],
-      portalConfig: {
-        template: 'request-approval', status: 'published', sections: ['requestApproval'],
-        fields: {
-          requestApproval: ['name', 'username', 'decision'], visitSchedule: [],
-          deliveryCampaign: [], campaignReport: []
-        },
-        actions: { allowDecisions: true, allowRevert: true, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-      }
-    }
+  const token = offer.url.split('/').at(-1);
+  await mustCall(`/api/client-catalog/${token}/decision`, {
+    method: 'POST', cookie: '', body: { influencerId: influencerIds[0], decision: 'accepted' }
   });
-  assert.equal(account.username, 'excel');
-  const clientCookie = await loginClient('excel@example.test', 'Excel-client-pass-2026!');
-  const decisionPath = `/api/client-portal/offers/${offer.catalog.id}/targets/${influencerIds[0]}/decision`;
-  await mustCall(decisionPath, { method: 'POST', cookie: clientCookie, body: { decision: 'accepted' } });
   const approved = await mustExport(`/api/client-catalogs/${offer.catalog.id}/export`, { body: { scope: 'approved' } });
   assert.equal(approved.rows.length, 1);
   assert.equal(approved.rows[0]['اسم المستخدم'], 'visit_main_username');
   const all = await mustExport(`/api/client-catalogs/${offer.catalog.id}/export`, { body: { scope: 'all' } });
   assert.equal(all.rows.length, 2);
   assert.ok(all.rows.every(row => row['Influencer ID'] && row['المنصة']));
-
-  await mustCall(`/api/client-accounts/${account.id}`, { method: 'PATCH', body: { active: false } });
-  const disabledAccount = (await mustCall('/api/client-accounts')).accounts.find(item => item.id === account.id);
-  assert.equal(disabledAccount.active, false);
-  assert.equal(disabledAccount.offers[0].id, offer.catalog.id);
-  assert.equal(disabledAccount.decisionHistoryCount, 1);
-  const revokedSession = await call('/api/client-portal/campaigns', { cookie: clientCookie });
-  assert.equal(revokedSession.response.status, 401);
-  await mustCall(`/api/client-accounts/${account.id}`, { method: 'PATCH', body: { active: true } });
 
   const database = new DatabaseSync(databasePath, { readOnly: true });
   const audit = database.prepare(`SELECT actor_label, event_type, previous_decision, decision
@@ -2071,316 +1879,151 @@ test('Excel offer imports match existing usernames safely and client decisions r
   database.close();
 });
 
-test('display modes, isolated offer decisions, and private published client visit schedules', async () => {
+test('username sheets preview read-only matches across profile fields and safely add only confirmed creators', async () => {
   const offer = await mustCall('/api/client-catalogs', {
     method: 'POST',
     body: {
-      brandId: 'fkretk',
-      offerName: 'Mode workflow offer', companyName: 'Mode workflow company',
-      influencerIds: influencerIds
+      brandId: 'fkretk', offerName: 'Username sheet review', companyName: 'Username sheet client',
+      offerStatus: 'draft', influencerIds: [influencerIds[0]]
     }
   });
-  const created = await mustCall('/api/client-accounts', {
+  const multiPlatformCreator = await mustCall('/api/influencers', {
     method: 'POST',
     body: {
-      username: 'mode-workflow-client', email: 'mode.workflow@example.test',
-      clientName: 'Mode workflow', companyName: 'Mode workflow company',
-      password: 'Mode-workflow-pass-2026!', displayMode: 'prospective',
-      catalogIds: [offer.catalog.id],
-      portalConfig: {
-        template: 'request-approval', status: 'published', sections: ['requestApproval', 'visitSchedule'],
-        fields: {
-          requestApproval: ['name', 'username', 'platform', 'accountLink', 'price', 'campaignNotes'],
-          visitSchedule: ['name', 'visitDate'], deliveryCampaign: [], campaignReport: []
-        },
-        actions: { allowDecisions: false, allowRevert: false, allowVisitConfirmation: true, allowVisitChangeRequest: true, allowShippingFollowUp: true }
-      }
+      Name: 'Synthetic Multi Platform Creator', Main_Username: 'multi_platform_main',
+      'Username I': 'multi_platform_user', 'Username T': 'multi_platform_user'
     }
   });
-  let cookie = await login('mode-workflow-client', 'Mode-workflow-pass-2026!', '/api/client-portal/login');
-  let portal = await mustCall('/api/client-portal/campaigns', { cookie });
-  assert.equal(portal.client.displayMode, 'prospective');
-  assert.equal(portal.offers[0].decisionsEnabled, false);
-  assert.equal(portal.campaigns.length, 0);
-  assert.equal(portal.visits, null);
-  assert.equal(portal.offers[0].influencers[0].name, 'Visit Creator');
-  assert.equal(portal.offers[0].influencers[0].profiles[0].platform, 'Instagram');
-  assert.equal('price' in portal.offers[0].influencers[0], false);
-  assert.equal('campaignNotes' in portal.offers[0].influencers[0], false);
-  assert.doesNotMatch(JSON.stringify(portal), /555123456|staff-only note|Phone Shared|رقم مشترك/);
-  assert.equal((await call('/api/client-portal/visits', { cookie })).response.status, 403);
-  assert.equal((await call(`/api/client-accounts/${created.account.id}/display-mode`, {
-    method: 'PATCH', cookie: editorCookie, body: { displayMode: 'not-a-mode' }
-  })).response.status, 400);
-  assert.equal((await call(`/api/client-accounts/${created.account.id}/visits`)).response.status, 409);
-  const offerDecisionPath = `/api/client-portal/offers/${offer.catalog.id}/targets/${influencerIds[0]}/decision`;
-  assert.equal((await call(offerDecisionPath, { method: 'POST', cookie, body: { decision: 'accepted' } })).response.status, 403);
-
-  let modeResult = await mustCall(`/api/client-accounts/${created.account.id}/display-mode`, {
-    method: 'PATCH', cookie: editorCookie, body: { displayMode: 'selecting' }
+  await mustCall('/api/influencers', {
+    method: 'POST',
+    body: { Name: 'Synthetic Ambiguous Instagram Creator', 'Username I': 'ambiguous_sheet_user' }
   });
-  assert.equal(modeResult.account.displayMode, 'selecting');
-  await call('/api/client-portal/logout', { method: 'POST', cookie, body: {} });
-  cookie = await login('mode-workflow-client', 'Mode-workflow-pass-2026!', '/api/client-portal/login');
-  portal = await mustCall('/api/client-portal/campaigns', { cookie });
-  assert.equal(portal.client.displayMode, 'selecting');
-  assert.doesNotMatch(JSON.stringify(portal), /Phone Shared|رقم مشترك/);
-  assert.equal(portal.offers[0].decisionsEnabled, true);
-  assert.ok(!portal.campaigns.some(campaign => campaign.sections.includes('visitSchedule')));
-  for (const [decision, expected] of [
-    ['accepted', 'accepted'], ['reverted', 'pending'],
-    ['rejected', 'rejected'], ['reverted', 'pending'],
-    ['accepted', 'accepted']
-  ]) {
-    await mustCall(offerDecisionPath, { method: 'POST', cookie, body: { decision } });
-    portal = await mustCall('/api/client-portal/campaigns', { cookie });
-    assert.equal(portal.offers[0].influencers[0].decision, expected);
+  await mustCall('/api/influencers', {
+    method: 'POST',
+    body: { Name: 'Synthetic Ambiguous TikTok Creator', 'Username T': 'ambiguous_sheet_user' }
+  });
+  const before = new DatabaseSync(databasePath, { readOnly: true });
+  const originalCount = before.prepare('SELECT COUNT(*) AS count FROM influencers').get().count;
+  const originalOfferItems = before.prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+    .get(offer.catalog.id).count;
+  before.close();
+
+  const csv = Buffer.from('\uFEFFUsername\r\n"  @DELIVERY_CREATOR  "\r\nhttps://www.tiktok.com/@delivery_creator/video/123\r\nvisit_main_username\r\nhttps://www.instagram.com/ambiguous_sheet_user/\r\nnot_found\r\nmulti_platform_user\r\n multi_platform_user \r\n', 'utf8');
+  const preview = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'creators.csv', fileBase64: csv.toString('base64'), catalogId: offer.catalog.id }
+  });
+  assert.deepEqual(preview.counts, {
+    matched: 2, duplicate: 2, unmatched: 1, ambiguous: 1, 'already-in-offer': 1
+  });
+  assert.equal(preview.rows.find((row) => row.username === 'delivery_creator').status, 'matched');
+  assert.equal(preview.rows.find((row) => row.username === 'ambiguous_sheet_user').status, 'ambiguous');
+  assert.match(preview.rows.find((row) => row.username === 'ambiguous_sheet_user').reason, /أكثر من مؤثر/);
+  assert.equal(preview.rows.find((row) => row.username === 'multi_platform_user').status, 'matched');
+  assert.equal(preview.rows.find((row) => row.username === 'multi_platform_user').candidateAccounts.length, 2);
+  const excelPreview = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: {
+      fileName: 'main-usernames.xlsx',
+      fileBase64: createXlsx([['Main_Username'], ['visit_main_username']]).toString('base64'),
+      catalogId: offer.catalog.id
+    }
+  });
+  assert.equal(excelPreview.counts['already-in-offer'], 1);
+
+  const viewerPreview = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: viewerCookie,
+    body: { fileName: 'creators.csv', fileBase64: csv.toString('base64'), catalogId: offer.catalog.id }
+  });
+  assert.equal(viewerPreview.response.status, 403);
+  const empty = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie, body: { fileName: 'empty.csv', fileBase64: '' }
+  });
+  assert.equal(empty.response.status, 400);
+  assert.match(empty.body.error, /فارغ/);
+  const headerOnly = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'header-only.xlsx', fileBase64: createXlsx([['Username']]).toString('base64') }
+  });
+  assert.equal(headerOnly.response.status, 400);
+  assert.match(headerOnly.body.error, /فارغ/);
+  const unsupported = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'creators.txt', fileBase64: Buffer.from('creator').toString('base64') }
+  });
+  assert.equal(unsupported.response.status, 400);
+  assert.match(unsupported.body.error, /غير مدعومة/);
+  const multipleColumns = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'creators.csv', fileBase64: Buffer.from('Username,Platform\ncreator,Instagram').toString('base64') }
+  });
+  assert.equal(multipleColumns.response.status, 400);
+  assert.match(multipleColumns.body.error, /عمود واحد/);
+  const malformedCsv = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'broken.csv', fileBase64: Buffer.from('Username\n"unclosed').toString('base64') }
+  });
+  assert.equal(malformedCsv.response.status, 400);
+  assert.match(malformedCsv.body.error, /تنسيق ملف CSV/);
+  const tooLarge = await call('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'large.csv', fileBase64: Buffer.alloc(3 * 1024 * 1024 + 1, 0x61).toString('base64') }
+  });
+  assert.equal(tooLarge.response.status, 400);
+  assert.match(tooLarge.body.error, /3 ميجابايت/);
+
+  const fiveHundred = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: {
+      fileName: '500-users.csv',
+      fileBase64: Buffer.from(`Username\n${Array.from({ length: 500 }, (_, index) => `missing_${index}`).join('\n')}`).toString('base64'),
+      catalogId: offer.catalog.id
+    }
+  });
+  assert.equal(fiveHundred.rows.length, 500);
+  assert.equal(fiveHundred.counts.unmatched, 500);
+
+  const afterPreview = new DatabaseSync(databasePath, { readOnly: true });
+  assert.equal(afterPreview.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, originalCount);
+  assert.equal(afterPreview.prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+    .get(offer.catalog.id).count, originalOfferItems);
+  afterPreview.close();
+  const confirmed = await mustCall('/api/client-catalogs/import-confirm', {
+    method: 'POST', cookie: editorCookie, body: { previewId: preview.previewId }
+  });
+  assert.equal(confirmed.added, 2);
+  const finalItems = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`);
+  assert.deepEqual(new Set(finalItems.influencerIds), new Set([
+    influencerIds[0], influencerIds[1], multiPlatformCreator.record.id
+  ]));
+
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.locator('#login-username').fill('portal-admin');
+    await page.locator('#login-password').fill('Portal-admin-pass-2026!');
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await page.locator('#client-prep-tab').click();
+    await page.locator(`#catalog-edit-target option[value="${offer.catalog.id}"]`).waitFor({ state: 'attached' });
+    await page.locator('#catalog-edit-target').selectOption(offer.catalog.id);
+    await page.locator('#catalog-excel-file').setInputFiles({
+      name: 'unmatched-ui.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('Username\nmissing_from_ui', 'utf8')
+    });
+    await page.locator('#catalog-import-preview').getByText(/1 غير موجود/).waitFor();
+    await page.locator('.catalog-import-unmatched').getByText('missing_from_ui').waitFor();
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: /تنزيل اليوزرات غير الموجودة \(1\)/ }).click();
+    assert.equal((await downloadPromise).suggestedFilename(), 'usernames-not-found.csv');
+    await page.close();
+  } finally {
+    await browser.close();
   }
-  assert.equal(portal.offers[0].influencers[0].history.length, 5);
-
-  modeResult = await mustCall(`/api/client-accounts/${created.account.id}/display-mode`, {
-    method: 'PATCH', body: { displayMode: 'existing' }
-  });
-  assert.equal(modeResult.account.displayMode, 'existing');
-  const listed = (await mustCall('/api/client-accounts')).accounts.find(item => item.id === created.account.id);
-  assert.equal(listed.displayMode, 'existing');
-  portal = await mustCall('/api/client-portal/campaigns', { cookie });
-  assert.equal(portal.client.displayMode, 'existing');
-  assert.doesNotMatch(JSON.stringify(portal), /Phone Shared|رقم مشترك/);
-  assert.equal(portal.offers.length, 0);
-  assert.equal(portal.campaigns.length, 0);
-  assert.equal(portal.clientInfluencers.length, 2);
-  assert.equal(portal.visits, null);
-  assert.equal((await call(offerDecisionPath, { method: 'POST', cookie, body: { decision: 'rejected' } })).response.status, 403);
-  await mustCall(`/api/client-accounts/${created.account.id}/display-mode`, {
-    method: 'PATCH', body: { displayMode: 'selecting' }
-  });
-  portal = await mustCall('/api/client-portal/campaigns', { cookie });
-  assert.equal(portal.offers[0].influencers[0].decision, 'accepted');
-  assert.equal(portal.offers[0].influencers[0].history.length, 5);
-  await mustCall(`/api/client-accounts/${created.account.id}/display-mode`, {
-    method: 'PATCH', body: { displayMode: 'existing' }
-  });
-  assert.equal((await call(`/api/client-accounts/${created.account.id}/visits`, {
-    method: 'POST', cookie, body: { influencerId: influencerIds[0], visitDate: '2026-10-18', visitTime: '12:00' }
-  })).response.status, 401);
-
-  const importFile = {
-    fileName: 'visits.xlsx',
-    fileBase64: createXlsx([
-      ['Influencer Name', 'Username', 'Platform', 'Profile URL', 'Visit Date', 'Visit Time', 'City', 'Branch'],
-      ['Visit Creator', 'visit_creator', 'Instagram', '', '2026-10-18', '12:30', 'Riyadh', 'North'],
-      ['Visit Creator', 'visit_creator', 'Instagram', '', '2026-10-19', '13:30', 'Riyadh', 'Duplicate'],
-      ['Delivery Creator', 'manual-review-needed', 'TikTok', '', '2026-10-20', '14:00', 'Jeddah', 'West']
-    ]).toString('base64')
-  };
-  const preview = await mustCall(`/api/client-accounts/${created.account.id}/visits/import-preview`, {
-    method: 'POST', cookie: editorCookie, body: importFile
-  });
-  assert.equal(preview.rows[0].status, 'matched');
-  assert.equal(preview.rows[1].status, 'duplicate');
-  assert.equal(preview.rows[2].status, 'unmatched');
-  assert.ok(preview.rows[2].candidates.some(candidate => candidate.id === influencerIds[1]));
-  assert.equal(preview.validRows, 1);
-  assert.equal(preview.issues.duplicateRows, 1);
-  assert.equal(preview.issues.unmatchedRows, 1);
-  const arabicPreview = await mustCall(`/api/client-accounts/${created.account.id}/visits/import-preview`, {
-    method: 'POST', cookie: editorCookie,
-    body: {
-      fileName: 'arabic-visits.xlsx',
-      fileBase64: createXlsx([
-        ['اسم المعلن', 'اسم المستخدم', 'المنصة', 'تاريخ الزيارة', 'وقت الزيارة', 'المدينة', 'الفرع'],
-        ['Visit Creator', 'visit_creator', 'Instagram', '2026-10-18', '12:30', 'Riyadh', 'North'],
-        ['Visit Creator', 'visit_creator', 'Instagram', '2026-02-30', '12:30', 'Riyadh', 'Invalid']
-      ]).toString('base64')
-    }
-  });
-  assert.equal(arabicPreview.rows[0].status, 'matched');
-  assert.equal(arabicPreview.rows[1].status, 'invalid');
-  assert.equal(arabicPreview.issues.invalidRows, 1);
-  const imported = await mustCall(`/api/client-accounts/${created.account.id}/visits/import-confirm`, {
-    method: 'POST', cookie: editorCookie,
-    body: {
-      previewToken: preview.previewToken, replaceExisting: true,
-      rows: [
-        { rowNumber: 2, influencerId: influencerIds[0], visitDate: '2026-10-18', visitTime: '12:30', city: 'Riyadh', branch: 'North' },
-        { rowNumber: 4, influencerId: influencerIds[1], visitDate: '2026-10-20', visitTime: '14:00', city: 'Jeddah', branch: 'West' }
-      ]
-    }
-  });
-  assert.deepEqual(imported.changes, { added: 2, updated: 0, unchanged: 0, removed: 0, rejectedRows: 1 });
-  const manualSearch = await mustCall(`/api/client-accounts/${created.account.id}/visits/influencer-search?q=manual_snap`, { cookie: editorCookie });
-  assert.equal(manualSearch.influencers[0].id, 'c'.repeat(32));
-  const manual = await mustCall(`/api/client-accounts/${created.account.id}/visits`, {
-    method: 'POST', cookie: editorCookie,
-    body: { influencerId: 'c'.repeat(32), visitDate: '2026-10-21', visitTime: '10:15', city: 'Dammam', branch: 'East' }
-  });
-  await mustCall(`/api/client-accounts/${created.account.id}/visits/${manual.id}`, {
-    method: 'PATCH', cookie: editorCookie,
-    body: { influencerId: 'c'.repeat(32), visitDate: '2026-10-22', visitTime: '11:45', city: 'Dammam', branch: 'Updated East' }
-  });
-  let internalVisits = await mustCall(`/api/client-accounts/${created.account.id}/visits`, { cookie: editorCookie });
-  assert.equal(internalVisits.schedule.status, 'draft');
-  assert.equal(internalVisits.visits.length, 3);
-  const correctionPreview = await mustCall(`/api/client-accounts/${created.account.id}/visits/import-preview`, {
-    method: 'POST', cookie: editorCookie,
-    body: {
-      fileName: 'corrected-visits.xlsx',
-      fileBase64: createXlsx([
-        ['Username', 'Platform', 'Visit Date', 'Visit Time'],
-        ['visit_creator', 'Instagram', '2026-10-23', '15:00']
-      ]).toString('base64')
-    }
-  });
-  assert.equal(correctionPreview.existingSchedule, true);
-  const silentOverwrite = await call(`/api/client-accounts/${created.account.id}/visits/import-confirm`, {
-    method: 'POST', cookie: editorCookie,
-    body: {
-      previewToken: correctionPreview.previewToken, replaceExisting: false,
-      rows: [{ rowNumber: 2, influencerId: influencerIds[0], visitDate: '2026-10-23', visitTime: '15:00' }]
-    }
-  });
-  assert.equal(silentOverwrite.response.status, 409);
-  assert.equal((await mustCall('/api/client-portal/visits', { cookie })).schedule, null);
-  assert.equal((await call(`/api/client-accounts/${created.account.id}/visits/publish`, {
-    method: 'POST', cookie: viewerCookie, body: {}
-  })).response.status, 403);
-
-  await mustCall(`/api/client-accounts/${created.account.id}/visits/publish`, { method: 'POST', cookie: editorCookie, body: {} });
-  const publicSchedule = await mustCall('/api/client-portal/visits', { cookie });
-  assert.equal(publicSchedule.schedule.visits.length, 3);
-  assert.equal(publicSchedule.schedule.visits[0].name, 'Visit Creator');
-  assert.doesNotMatch(JSON.stringify(publicSchedule), /Phone Shared|رقم مشترك/);
-  assert.ok(publicSchedule.schedule.visits[0].profiles[0].profileUrl.includes('instagram.com'));
-  assert.doesNotMatch(JSON.stringify(publicSchedule), /555123456|staff-only note|1000|visitNotes/);
-  assert.equal(publicSchedule.schedule.visits.find(visit=>visit.name==='Manual Visit Creator').branch, 'Updated East');
-  await mustCall(`/api/client-accounts/${created.account.id}/visits/unpublish`, {
-    method: 'POST', cookie: editorCookie, body: {}
-  });
-  assert.equal((await mustCall('/api/client-portal/visits', { cookie })).schedule, null);
-  await mustCall(`/api/client-accounts/${created.account.id}/visits/publish`, { method: 'POST', cookie: editorCookie, body: {} });
-  assert.equal((await call('/api/client-accounts/' + created.account.id + '/visits', {
-    method: 'DELETE', cookie, body: {}
-  })).response.status, 401);
-  const scheduleId = internalVisits.visits[0].id;
-  await mustCall(`/api/client-accounts/${created.account.id}/visits/${scheduleId}`, { method: 'DELETE', cookie: editorCookie });
-  assert.equal((await mustCall('/api/client-portal/visits', { cookie })).schedule, null);
-  const adminInfluencer = await mustCall('/api/influencers/by-ids', {
-    method: 'POST', body: { ids: [influencerIds[0]] }
-  });
-  assert.equal(adminInfluencer.rows[0]['Phone Shared'], 'رقم مشترك');
-  const stored = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(stored.prepare('SELECT status FROM client_visit_schedules WHERE client_account_id = ?').get(created.account.id).status, 'draft');
-  assert.equal(stored.prepare('SELECT COUNT(*) AS count FROM client_catalog_decision_history WHERE catalog_id = ? AND influencer_id = ?')
-    .get(offer.catalog.id, influencerIds[0]).count, 5);
-  stored.close();
-  await mustCall(`/api/client-accounts/${clientTwo.id}/display-mode`, { method: 'PATCH', body: { displayMode: 'existing' } });
-  const otherClientCookie = await login('client-two', 'Client-two-new-pass-2026!', '/api/client-portal/login');
-  assert.equal((await mustCall('/api/client-portal/visits', { cookie: otherClientCookie })).schedule, null);
 });
 
-test('client showcase is account-scoped, paginated, sanitized, and persists shortlist feedback', async () => {
-  assert.equal((await call('/api/client-portal/showcases', { cookie: '' })).response.status, 401);
-  const created = await mustCall('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      username: 'showcase-client', email: 'showcase@example.test', clientName: 'Showcase Client',
-      companyName: 'Showcase Company', password: 'Showcase-client-pass-2026!',
-      portalConfig: {
-        template: 'request-approval', status: 'published', sections: ['requestApproval'],
-        fields: { requestApproval: ['name', 'username', 'platform', 'followers'], visitSchedule: [], deliveryCampaign: [], campaignReport: [] },
-        actions: { allowDecisions: false, allowRevert: false, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-      }
-    }
-  });
-  const assigned = await mustCall('/api/client-catalogs', {
-    method: 'POST', body: { brandId: 'fkretk', clientName: 'Showcase Client', companyName: 'Showcase Company', offerName: 'Wellness shortlist', influencerIds: [influencerIds[0], influencerIds[1]] }
-  });
-  assert.deepEqual((await mustCall(`/api/client-catalogs/${assigned.catalog.id}/influencers`)).influencerIds, [influencerIds[0], influencerIds[1]]);
-  assert.equal((await call(`/api/client-catalogs/${assigned.catalog.id}/influencers`, { cookie: viewerCookie })).response.status, 403);
-  const unassigned = await mustCall('/api/client-catalogs', {
-    method: 'POST', body: { brandId: 'fkretk', clientName: 'Other Client', companyName: 'Other Company', offerName: 'Private shortlist', influencerIds: [influencerIds[1]] }
-  });
-  const multiAccount = await mustCall('/api/influencers', {
-    method: 'POST',
-    body: {
-      Name: 'Multi-account creator',
-      Main_Username: 'independent_handle',
-      'Username I': 'micro_handle',
-      'Followers Count I': '50K',
-      'Username T': 'mega_handle',
-      'Followers Count T': '1M'
-    }
-  });
-  const neutralAvatar = await fetch(`${baseUrl}/profile-images/${multiAccount.record.id}`);
-  const expectedNeutralAvatar = await fetch(`${baseUrl}/assets/avatars/neutral.svg`);
-  assert.equal(neutralAvatar.status, 200);
-  assert.equal(await neutralAvatar.text(), await expectedNeutralAvatar.text());
-  const iconHelper = await fetch(`${baseUrl}/assets/icons.js`);
-  const iconSprite = await fetch(`${baseUrl}/assets/icons/sprite.svg`);
-  assert.equal(iconHelper.status, 200);
-  assert.match(iconHelper.headers.get('content-type'), /javascript/);
-  assert.equal(iconSprite.status, 200);
-  assert.match(iconSprite.headers.get('content-type'), /image\/svg\+xml/);
-  const preview = await mustCall(`/api/client-catalogs/${assigned.catalog.id}/showcase-preview`);
-  assert.equal(preview.items.length, 2);
-  assert.equal(JSON.stringify(preview.items).includes('555123456'), false);
-  assert.equal((await call(`/api/client-catalogs/${assigned.catalog.id}/showcase-preview`, { cookie: viewerCookie })).response.status, 403);
-  await mustCall(`/api/client-accounts/${created.account.id}`, {
-    method: 'PATCH', body: { catalogIds: [assigned.catalog.id] }
-  });
-  const cookie = await loginClient('showcase@example.test', 'Showcase-client-pass-2026!');
-  const lists = await mustCall('/api/client-portal/showcases', { cookie });
-  assert.deepEqual(lists.lists.map(list => list.id), [assigned.catalog.id]);
-  assert.equal((await call(`/api/client-portal/showcases/${unassigned.catalog.id}`, { cookie })).response.status, 404);
 
-  await mustCall(`/api/client-catalogs/${assigned.catalog.id}`, {
-    method: 'PATCH', body: { influencerIds: [influencerIds[1], influencerIds[0], multiAccount.record.id] }
-  });
-  const ordered = await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}`, { cookie });
-  assert.deepEqual(ordered.items.map(item => item.id), [influencerIds[1], influencerIds[0], multiAccount.record.id]);
-
-  const result = await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}?category=Health&city=Riyadh&pageSize=1`, { cookie });
-  const showcasePage = await fetch(`${baseUrl}/showcase`);
-  const showcaseHtml = await showcasePage.text();
-  const showcaseScript = await fetch(`${baseUrl}/assets/showcase.js`).then(response => response.text());
-  assert.equal(showcaseHtml.includes('tier-filter'), false);
-  assert.equal(showcaseHtml.includes('data-i18n="tier"'), false);
-  assert.equal(showcaseScript.includes('social-tier'), true);
-  assert.equal(showcaseScript.includes('tierLabel'), false);
-  assert.equal(result.total, 1);
-  assert.equal(result.list.total, 3);
-  assert.equal(result.items[0].name, 'Visit Creator');
-  assert.equal(result.items[0].mainUsername, 'visit_main_username');
-  assert.deepEqual(result.items[0].categories, ['Health', 'Beauty']);
-  assert.equal(result.items[0].verified, true);
-  assert.equal(result.items[0].mawthouq, true);
-  assert.equal('tier' in result.items[0].socialAccounts[0], false);
-  assert.equal(JSON.stringify(result.items[0]).includes('Influencer Type'), false);
-  const microTierResults = await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}?tier=Micro&pageSize=50`, { cookie });
-  assert.equal(microTierResults.total, 3);
-  assert.equal((await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}?tier=Micro&platform=Instagram&pageSize=50`, { cookie })).total, 2);
-  assert.equal((await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}?tier=Micro&platform=TikTok&pageSize=50`, { cookie })).total, 1);
-  const multiAccountItem = microTierResults.items.find(item => item.id === multiAccount.record.id);
-  assert.ok(multiAccountItem.socialAccounts.some(account => account.platform === 'Instagram'));
-  assert.ok(multiAccountItem.socialAccounts.some(account => account.platform === 'TikTok'));
-  assert.equal(JSON.stringify(microTierResults.items).includes('"tier"'), false);
-  const publicFields = JSON.stringify(result.items[0]);
-  for (const sensitive of ['555123456', 'staff-only note', 'confidential staff note', '1000', 'Paid', 'Phone Shared', 'رقم مشترك']) {
-    assert.equal(publicFields.includes(sensitive), false);
-  }
-
-  const comment = 'يفضل محتوى العناية بالبشرة للحملة القادمة.';
-  await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}/feedback/${influencerIds[0]}`, {
-    method: 'PUT', cookie, body: { favorite: true, comment }
-  });
-  const shortlist = await mustCall(`/api/client-portal/showcases/${assigned.catalog.id}?favorites=1`, { cookie });
-  assert.equal(shortlist.total, 1);
-  assert.equal(shortlist.items[0].favorite, true);
-  assert.equal(shortlist.items[0].comment, comment);
-  const workspace = await mustCall(`/api/client-accounts/${created.account.id}/workspace`);
-  assert.ok(workspace.activity.some(entry => entry.eventType === 'showcase_feedback_updated' && entry.details.comment === comment));
-});
 
 test('campaign briefs support independent CRUD, long mixed-language content, deletion retention, and role checks', async () => {
   const endpoint = `/api/campaigns/${visitCampaign.id}/briefs`;
@@ -2406,9 +2049,6 @@ test('campaign briefs support independent CRUD, long mixed-language content, del
   assert.notEqual(third.brief.id, second.brief.id);
   for (let index = 3; index < 10; index += 1) await mustCall(endpoint, { method: 'POST', body: { advertiserName: `Advertiser ${index + 1}` } });
   assert.equal((await mustCall(endpoint)).briefs.length, initial.briefs.length + 10);
-  const repeatedLinkedBrief = await mustCall(endpoint, { method: 'POST', body: { clientAccountId: clientOne.id } });
-  const anotherLinkedBrief = await mustCall(endpoint, { method: 'POST', body: { clientAccountId: clientOne.id, advertiserName: 'Linked second brief' } });
-  assert.notEqual(repeatedLinkedBrief.brief.id, anotherLinkedBrief.brief.id);
   const viewerForbidden = await call(endpoint, { cookie: viewerCookie });
   assert.equal(viewerForbidden.response.status, 403);
   await mustCall(`${endpoint}/${created.brief.id}`, { method: 'DELETE' });
@@ -2456,23 +2096,19 @@ test('visit Location, Address, Branch, and City stay distinct when campaigns are
   stored.close();
 });
 
-test('a newly linked advertiser gets one brief and unlinking it leaves that brief attached to its original identity', async () => {
-  const account = (await mustCall('/api/client-accounts', { method: 'POST', body: {
-    username: 'brief-link-review', email: 'brief-link-review@example.test', clientName: 'Brief Link Review',
-    companyName: 'Brief Link Advertiser', password: 'Brief-link-password-2026!', campaignIds: [visitCampaign.id]
-  } })).account;
+test('campaign briefs keep advertiser identity as text without client-account links', async () => {
   const endpoint = `/api/campaigns/${visitCampaign.id}/briefs`;
-  const firstRead = (await mustCall(endpoint)).briefs;
-  const seeded = firstRead.filter(brief => brief.clientAccountId === account.id);
-  assert.equal(seeded.length, 1);
-  assert.equal(seeded[0].advertiserName, account.companyName);
-  await mustCall(`/api/client-accounts/${account.id}`, { method: 'PATCH', body: { campaignIds: [] } });
-  const afterUnlink = (await mustCall(endpoint)).briefs;
-  assert.equal(afterUnlink.filter(brief => brief.clientAccountId === account.id).length, 1);
-  assert.equal(afterUnlink.find(brief => brief.id === seeded[0].id).advertiserName, account.companyName);
+  const created = await mustCall(endpoint, { method: 'POST', body: { advertiserName: 'Text-only Advertiser' } });
+  assert.equal(created.brief.advertiserName, 'Text-only Advertiser');
+  assert.equal(Object.hasOwn(created.brief, 'clientAccountId'), false);
+  const stored = new DatabaseSync(databasePath, { readOnly: true });
+  const row = stored.prepare('SELECT client_account_id AS clientAccountId, advertiser_name AS advertiserName FROM campaign_briefs WHERE id = ?')
+    .get(created.brief.id);
+  assert.deepEqual({ ...row }, { clientAccountId: null, advertiserName: 'Text-only Advertiser' });
+  stored.close();
 });
 
-test('After Confirmation saves per influencer and remains private from viewers and the client portal', async () => {
+test('After Confirmation saves per influencer and remains private from viewers and public presentations', async () => {
   const summarizedVisit = (await mustCall('/api/campaigns')).campaigns.find(item => item.id === visitCampaign.id).targets[0];
   const influencerDatabase = new DatabaseSync(databasePath, { readOnly: true });
   const influencerRecord = JSON.parse(influencerDatabase.prepare('SELECT record_json FROM influencers WHERE id = ?').get(summarizedVisit.id).record_json);
@@ -2500,30 +2136,22 @@ test('After Confirmation saves per influencer and remains private from viewers a
   assert.equal(viewerTargets[0].afterConfirmation, '');
   const denied = await call(`/api/campaigns/${campaign.id}/targets/${influencerIds[0]}`, { cookie: viewerCookie, method: 'PATCH', body: { afterConfirmation: 'unauthorized' } });
   assert.equal(denied.response.status, 403);
-  const portal = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  assert.equal(JSON.stringify(portal).includes(firstText), false);
 });
 
-test('Advertiser Notes are campaign-scoped, retained with advertiser identity, and excluded from client views', async () => {
-  const account = (await mustCall('/api/client-accounts', { method: 'POST', body: {
-    username: 'advertiser-note-review', email: 'advertiser-note-review@example.test', clientName: 'Notes QA',
-    companyName: 'Notes Advertiser', password: 'Advertiser-note-password-2026!', campaignIds: [visitCampaign.id]
-  } })).account;
+test('Advertiser Notes are campaign-scoped and retain advertiser identity as text', async () => {
   const endpoint = `/api/campaigns/${visitCampaign.id}/advertiser-notes`;
   const privateText = 'Internal advertiser note — campaign specific';
-  const saved = await mustCall(endpoint, { method: 'POST', body: { clientAccountId: account.id, noteText: privateText } });
-  assert.equal(saved.note.clientAccountId, account.id);
+  const saved = await mustCall(endpoint, { method: 'POST', body: { advertiserName: 'Notes Advertiser', noteText: privateText } });
+  assert.equal(saved.note.advertiserName, 'Notes Advertiser');
+  assert.equal(Object.hasOwn(saved.note, 'clientAccountId'), false);
   assert.equal((await mustCall(endpoint)).notes.find(note => note.id === saved.note.id).noteText, privateText);
   await mustCall(`/api/campaigns/${visitCampaign.id}/advertiser-notes/${saved.note.id}`, { method: 'PATCH', cookie: editorCookie, body: { noteText: `${privateText} updated` } });
   assert.equal((await mustCall(`/api/campaigns/${deliveryCampaign.id}/advertiser-notes`)).notes.some(note => note.noteText.includes(privateText)), false);
-  await mustCall(`/api/client-accounts/${account.id}`, { method: 'PATCH', body: { campaignIds: [] } });
   const retained = (await mustCall(endpoint)).notes.find(note => note.id === saved.note.id);
-  assert.equal(retained.advertiserName, account.companyName);
-  assert.equal(retained.linked, false);
+  assert.equal(retained.advertiserName, 'Notes Advertiser');
+  assert.equal(Object.hasOwn(retained, 'linked'), false);
   const viewer = await call(endpoint, { cookie: viewerCookie });
   assert.equal(viewer.response.status, 403);
-  const portal = await mustCall('/api/client-portal/campaigns', { cookie: clientOneCookie });
-  assert.equal(JSON.stringify(portal).includes(privateText), false);
 });
 
 test('CSV and Excel imports preserve record ownership and reject account-based identity conflicts', async () => {
@@ -3087,10 +2715,6 @@ test('Excel profile images match safe identities, persist in SQLite, and survive
       targets: [{ id: influencerIds[0], visitDate: '2026-11-03' }]
     }
   })).campaign;
-  await mustCall(`/api/client-accounts/${clientOne.id}`, {
-    method: 'PATCH', cookie: adminCookie,
-    body: { campaignIds: [visitCampaign.id, photoCampaign.id] }
-  });
   const campaignRows = await mustCall('/api/campaigns', { cookie: editorCookie });
   const campaignTarget = campaignRows.campaigns.find(campaign => campaign.id === photoCampaign.id)
     ?.targets.find(target => target.id === influencerIds[0]);
@@ -3154,7 +2778,7 @@ test('Excel profile images match safe identities, persist in SQLite, and survive
   const imagePresentation = await mustCall(`/api/campaigns/${photoCampaign.id}/presentations`, {
     method: 'POST',
     cookie: adminCookie,
-    body: { brandId: 'fkretk', clientAccountId: clientOne.id, influencerIds: [influencerIds[0]], fields: ['name', 'profileImage', 'visitDate'] }
+    body: { brandId: 'fkretk', influencerIds: [influencerIds[0]], fields: ['name', 'profileImage', 'visitDate'] }
   });
   const publicPresentation = await (await fetch(`${baseUrl}/api/campaign-presentations/${imagePresentation.token}`)).json();
   assert.equal(publicPresentation.targets[0].profileImage, JSON.parse(visitCreator.record_json)['Profile Image URL']);
@@ -3620,7 +3244,7 @@ test('followers-only imports cannot update profile images and preserve all other
   verify.close();
 });
 
-test('client presentations persist account visibility without deleting accounts or changing influencer decisions', async () => {
+test('public offers persist platform visibility without mutating influencer data or decisions', async () => {
   const currentAdminCookie = await login('portal-admin', 'Portal-admin-pass-2026!');
   const creator = await mustCall('/api/influencers', {
     method: 'POST',
@@ -3665,36 +3289,6 @@ test('client presentations persist account visibility without deleting accounts 
     assert.equal(influencer.mainUsername, '');
     assert.equal(influencer.platform, '');
   }
-  const client = await mustCall('/api/client-accounts', {
-    method: 'POST',
-    cookie: currentAdminCookie,
-    body: {
-      username: 'visibility-client',
-      email: 'visibility-client@example.test',
-      clientName: 'Visibility Client',
-      companyName: 'Visibility Company',
-      password: 'Visibility-client-pass-2026!',
-      clientType: 'prospective',
-      catalogIds: [offer.catalog.id],
-      portalConfig: {
-        template: 'request-approval',
-        status: 'published',
-        sections: ['requestApproval'],
-        fields: { requestApproval: ['name', 'username', 'platform', 'followers'], visitSchedule: [], deliveryCampaign: [], campaignReport: [] },
-        actions: { allowDecisions: false, allowRevert: false, allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-      }
-    }
-  });
-  const clientCookie = await loginClient('visibility-client@example.test', 'Visibility-client-pass-2026!');
-  const portal = await mustCall('/api/client-portal/campaigns', { cookie: clientCookie });
-  const portalInfluencer = portal.offers.find((item) => item.id === offer.catalog.id).influencers[0];
-  assert.deepEqual(portalInfluencer.profiles.map((profile) => profile.platform).sort(), ['Instagram', 'TikTok']);
-  assert.equal(portalInfluencer.mainUsername, '');
-  assert.equal(portalInfluencer.platform, '');
-  assert.equal('followers' in portalInfluencer, false);
-  const showcase = await mustCall(`/api/client-portal/showcases/${offer.catalog.id}`, { cookie: clientCookie });
-  assert.deepEqual(showcase.items[0].socialAccounts.map((account) => account.platform).sort(), ['Instagram', 'TikTok']);
-  assert.equal(showcase.items[0].mainUsername, '');
   await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
     method: 'POST',
     cookie: currentAdminCookie,
@@ -3709,13 +3303,6 @@ test('client presentations persist account visibility without deleting accounts 
   assert.equal(updatedPresentation.influencers[0].tiktokUsername, '');
   assert.equal(updatedPresentation.influencers[0].snapchatUsername, 'visibility_snap_handle');
   assert.equal(updatedPresentation.influencers[0].mainUsername, 'visibility_snap_handle');
-  const updatedShowcase = await mustCall(`/api/client-portal/showcases/${offer.catalog.id}`, { cookie: clientCookie });
-  assert.deepEqual(updatedShowcase.items[0].socialAccounts.map((account) => account.platform).sort(), ['Instagram', 'Snapchat']);
-  const updatedPortal = await mustCall('/api/client-portal/campaigns', { cookie: clientCookie });
-  const updatedPortalInfluencer = updatedPortal.offers.find((item) => item.id === offer.catalog.id).influencers[0];
-  assert.deepEqual(updatedPortalInfluencer.profiles.map((profile) => profile.platform).sort(), ['Instagram', 'Snapchat']);
-  assert.equal(updatedPortalInfluencer.mainUsername, 'visibility_snap_handle');
-  assert.equal(updatedPortalInfluencer.platform, 'Snapchat');
   const stored = await mustCall('/api/influencers/by-ids', {
     method: 'POST', cookie: currentAdminCookie, body: { ids: [creator.record.id] }
   });
@@ -3726,14 +3313,12 @@ test('client presentations persist account visibility without deleting accounts 
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM client_catalog_decisions WHERE catalog_id = ? AND influencer_id = ?')
     .get(offer.catalog.id, creator.record.id).count, 0);
   db.close();
-  assert.equal(client.account.id.length, 32);
 });
 
 test('Coverage is an independent video library with role checks and read-only campaign counts', async () => {
   const currentAdminCookie = await login('portal-admin', 'Portal-admin-pass-2026!');
   const currentEditorCookie = await login('portal-editor', 'Portal-editor-pass-2026!');
   const currentViewerCookie = await login('portal-viewer', 'Portal-viewer-pass-2026!');
-  const currentClientCookie = await loginClient('client.one@example.test', 'Client-one-pass-2026!');
   const coverageInfluencer = await mustCall('/api/influencers', {
     method: 'POST',
     cookie: currentAdminCookie,
@@ -3802,23 +3387,42 @@ test('Coverage is an independent video library with role checks and read-only ca
       offerName: 'Coverage showcase', influencerIds: [coverageInfluencer.record.id]
     }
   });
-  await mustCall(`/api/client-accounts/${clientOne.id}`, {
-    method: 'PATCH', cookie: currentAdminCookie, body: { catalogIds: [showcaseOffer.catalog.id] }
-  });
-  const clientCoverage = await mustCall(`/api/client-portal/showcases/${showcaseOffer.catalog.id}`, { cookie: currentClientCookie });
-  assert.deepEqual(clientCoverage.coverageVideos.map(video => video.id), [created.video.id]);
-  assert.equal(clientCoverage.coverageVideos[0].videoId, 'Cov00000001');
-  assert.equal(clientCoverage.coverageVideos[0].title, 'Synthetic Coverage video');
-  assert.equal(clientCoverage.coverageVideos[0].influencerName, 'Coverage Synthetic Creator');
   const previewCoverage = await mustCall(`/api/client-catalogs/${showcaseOffer.catalog.id}/client-preview`, { cookie: currentAdminCookie });
   assert.deepEqual(previewCoverage.coverageVideos.map(video => video.id), [created.video.id]);
   const publicCatalogToken = showcaseOffer.url.split('/').at(-1);
   const publicCatalogCoverage = await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' });
   assert.deepEqual(publicCatalogCoverage.coverageVideos.map(video => video.id), [created.video.id]);
-  const serializedCoverage = JSON.stringify(clientCoverage.coverageVideos);
-  for (const privateValue of ['555123456', 'staff-only note', 'Another advertiser', 'Client Two Ltd']) {
-    assert.equal(serializedCoverage.includes(privateValue), false);
-  }
+  assert.equal(created.video.active, true);
+  const viewerCoverageToggle = await call(`/api/coverage/${created.video.id}`, {
+    method: 'PATCH', cookie: currentViewerCookie, body: { active: false }
+  });
+  assert.equal(viewerCoverageToggle.response.status, 403);
+  const disabledCoverage = await mustCall(`/api/coverage/${created.video.id}`, {
+    method: 'PATCH', cookie: currentEditorCookie, body: { active: false }
+  });
+  assert.equal(disabledCoverage.video.active, false);
+  assert.deepEqual((await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' })).coverageVideos, []);
+  const reenabledCoverage = await mustCall(`/api/coverage/${created.video.id}`, {
+    method: 'PATCH', cookie: currentEditorCookie, body: { active: true }
+  });
+  assert.equal(reenabledCoverage.video.active, true);
+  const viewerCampaignToggle = await call(`/api/campaigns/${visitCampaign.id}`, {
+    method: 'PATCH', cookie: currentViewerCookie, body: { active: false }
+  });
+  assert.equal(viewerCampaignToggle.response.status, 403);
+  const disabledCampaign = await mustCall(`/api/campaigns/${visitCampaign.id}`, {
+    method: 'PATCH', cookie: currentEditorCookie, body: { active: false }
+  });
+  assert.equal(disabledCampaign.campaign.active, false);
+  assert.deepEqual((await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' })).coverageVideos, []);
+  const retainedCoverage = (await mustCall('/api/coverage', { cookie: currentEditorCookie })).rows
+    .find((video) => video.id === created.video.id);
+  assert.equal(retainedCoverage.active, true);
+  const reenabledCampaign = await mustCall(`/api/campaigns/${visitCampaign.id}`, {
+    method: 'PATCH', cookie: currentEditorCookie, body: { active: true }
+  });
+  assert.equal(reenabledCampaign.campaign.active, true);
+  assert.deepEqual((await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' })).coverageVideos.map(video => video.id), [created.video.id]);
   assert.ok(unrelatedCompanyVideo.video.id);
   const auditDb = new DatabaseSync(databasePath, { readOnly: true });
   const auditEvent = { ...auditDb.prepare(`SELECT action, section, entity_type AS entityType, entity_label AS entityLabel
@@ -3849,8 +3453,6 @@ test('Coverage is an independent video library with role checks and read-only ca
   assert.equal(updated.video.description, 'Updated synthetic description');
   assert.equal(updated.video.influencerId, influencerIds[1]);
   assert.equal(updated.video.campaignId, deliveryCampaign.id);
-  const movedCoverage = await mustCall(`/api/client-portal/showcases/${showcaseOffer.catalog.id}`, { cookie: currentClientCookie });
-  assert.deepEqual(movedCoverage.coverageVideos, []);
   assert.equal((await mustCall(`/api/coverage?campaignId=${deliveryCampaign.id}&influencerId=${influencerIds[1]}`, {
     cookie: currentEditorCookie
   })).total, 1);
@@ -3879,19 +3481,15 @@ test('visit presentation links isolate advertiser data, visits, branding, and cl
     timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(new Date()).map((part) => [part.type, part.value]));
   const today = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
-  const createLink = async ({ label, influencerId, campaignName, companyName, clientName, username, email, brandId, visitTime, city, branch, logoSeed }) => {
+  const createLink = async ({ label, influencerId, campaignName, companyName, clientName, brandId, visitTime, city, branch, logoSeed }) => {
     const campaign = (await adminCall('/api/campaigns', { method: 'POST', body: {
       campaignName, companyName, campaignType: 'visit', serviceType: 'influencer',
       startDate: today, endDate: today,
       targets: [{ id: influencerId, visitDate: today, visitTime, visitCity: city, visitBranch: branch }]
     } })).campaign;
-    const client = (await adminCall('/api/client-accounts', { method: 'POST', body: {
-      username, email, clientName, companyName,
-      password: `Synthetic-${label}-pass-2026!`, campaignIds: [campaign.id]
-    } })).account;
     const logo = createPng(logoSeed);
     const presentation = await adminCall(`/api/campaigns/${campaign.id}/presentations`, { method: 'POST', body: {
-      brandId, clientAccountId: client.id, influencerIds: [influencerId],
+      brandId, clientName, clientCompany: companyName, influencerIds: [influencerId],
       fields: ['name', 'visitDate', 'visitTime', 'visitCity', 'visitBranch'],
       presentationMode: 'visits', headerTitle: `${label} Header Marker`,
       headerTagline: `${label} Tagline Marker`, packageVisitsCount: 1,
@@ -3902,21 +3500,19 @@ test('visit presentation links isolate advertiser data, visits, branding, and cl
       companyWorkVideoIds: [], videoReferences: [],
       clientLogo: { mimeType: 'image/png', dataBase64: logo.toString('base64') }
     } });
-    return { campaign, client, presentation, logo };
+    return { campaign, presentation, logo };
   };
 
   const alpha = await createLink({
     label: 'Alpha', influencerId: influencerIds[0],
     campaignName: 'Alpha Campaign Marker', companyName: 'Alpha Company Marker',
-    clientName: 'Alpha Advertiser Marker', username: 'isolation-alpha-client',
-    email: 'isolation-alpha@example.test', brandId: 'fkretk',
+    clientName: 'Alpha Advertiser Marker', brandId: 'fkretk',
     visitTime: '09:17', city: 'Alpha City Marker', branch: 'Alpha Visit Marker', logoSeed: 53
   });
   const beta = await createLink({
     label: 'Beta', influencerId: influencerIds[1],
     campaignName: 'Beta Campaign Marker', companyName: 'Beta Company Marker',
-    clientName: 'Beta Advertiser Marker', username: 'isolation-beta-client',
-    email: 'isolation-beta@example.test', brandId: 'ryfaq',
+    clientName: 'Beta Advertiser Marker', brandId: 'ryfaq',
     visitTime: '14:29', city: 'Beta City Marker', branch: 'Beta Visit Marker', logoSeed: 197
   });
   const readPublicData = async (presentation) => {
@@ -4040,13 +3636,8 @@ test('visit presentation day navigation follows Riyadh time across midnight and 
       { id: influencerIds[1], visitDate: nextDay, visitTime: '00:01', visitCity: 'Clock City', visitBranch: 'After midnight' }
     ]
   } })).campaign;
-  const client = (await adminCall('/api/client-accounts', { method: 'POST', body: {
-    username: 'riyadh-midnight-client', email: 'riyadh-midnight@example.test',
-    clientName: 'Riyadh Midnight Client', companyName: 'Riyadh Midnight Company',
-    password: 'Synthetic-Riyadh-midnight-2026!', campaignIds: [campaign.id]
-  } })).account;
   const created = await adminCall(`/api/campaigns/${campaign.id}/presentations`, { method: 'POST', body: {
-    brandId: 'fkretk', clientAccountId: client.id,
+    brandId: 'fkretk', clientName: 'Riyadh Midnight Client', clientCompany: 'Riyadh Midnight Company',
     influencerIds: [influencerIds[0], influencerIds[1]],
     fields: ['name', 'visitDate', 'visitTime', 'visitCity', 'visitBranch'],
     presentationMode: 'visits', headerTitle: 'Riyadh Midnight Schedule',

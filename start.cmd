@@ -1,5 +1,8 @@
 @echo off
 setlocal
+if exist "%~dp0.env" (
+  for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%~dp0.env") do if not "%%A"=="" set "%%A=%%B"
+)
 where.exe node.exe >nul 2>nul
 if not errorlevel 1 (
   node "%~dp0server.mjs"

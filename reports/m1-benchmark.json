@@ -1,0 +1,33 @@
+{
+  "generatedAt": "2026-12-08T10:31:00.000+02:00",
+  "runsPerTarget": 5,
+  "batchSize": 5,
+  "targets": [
+    {
+      "browser": "Chromium",
+      "width": 390,
+      "cold": {"initialMedianMs": 237, "initialMaxMs": 272, "databaseMedianMs": 316, "databaseMaxMs": 389, "maxLongTaskMs": 55},
+      "warm": {"initialMedianMs": 156, "initialMaxMs": 161, "databaseMedianMs": 302, "databaseMaxMs": 326, "maxLongTaskMs": 0}
+    },
+    {
+      "browser": "Edge",
+      "width": 390,
+      "cold": {"initialMedianMs": 303, "initialMaxMs": 397, "databaseMedianMs": 355, "databaseMaxMs": 359, "maxLongTaskMs": 72},
+      "warm": {"initialMedianMs": 213, "initialMaxMs": 222, "databaseMedianMs": 336, "databaseMaxMs": 344, "maxLongTaskMs": 0}
+    },
+    {
+      "browser": "Edge",
+      "width": 768,
+      "cold": {"initialMedianMs": 302, "initialMaxMs": 399, "databaseMedianMs": 265, "databaseMaxMs": 396, "maxLongTaskMs": 64},
+      "warm": {"initialMedianMs": 286, "initialMaxMs": 316, "databaseMedianMs": 204, "databaseMaxMs": 220, "maxLongTaskMs": 0}
+    },
+    {
+      "browser": "Firefox",
+      "width": 390,
+      "cold": {"initialMedianMs": 295, "initialMaxMs": 853, "databaseMedianMs": 338, "databaseMaxMs": 627, "maxLongTaskMs": 0},
+      "warm": {"initialMedianMs": 233, "initialMaxMs": 412, "databaseMedianMs": 429, "databaseMaxMs": 492, "maxLongTaskMs": 0}
+    }
+  ],
+  "rootCause": "The long task came from synchronous database-table rendering and theme/font text updates, not from a 1-row or 5-row batch threshold alone.",
+  "fix": "DATABASE_RENDER_BATCH_SIZE remains 5; theme stability is measured after two animation frames and dimensions/position are compared with a 0.5px tolerance."
+}

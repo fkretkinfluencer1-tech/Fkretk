@@ -1,19 +1,37 @@
 import http from 'node:http';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { chmod, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { openSQLiteDatabase } from './data-access/sqlite.mjs';
+import { ensureBaseSchema, ensureInfluencerSearchSchema } from './data-access/base-schema.mjs';
+import { applyVisitQrMigration, visitQrSchemaVersion } from './data-access/visit-qr-migration.mjs';
+import {
+  applyInfluencerCollaborationMigration,
+  influencerCollaborationSchemaVersion
+} from './data-access/influencer-collaboration-migration.mjs';
+import { applyInfluencerQrMigration } from './data-access/influencer-qr-migration.mjs';
+import { createQrPng, createQrSvg } from './data-access/qr-code.mjs';
+import { createZipArchive } from './data-access/zip-archive.mjs';
 import { createInfluencerPhotoTemplate, createXlsxWorkbook, validateXlsxWorkbook } from './data-access/xlsx-workbook.mjs';
+import { isVisitDateTodayInRiyadh, publicVisitState } from './data-access/visit-schedule-state.mjs';
 import { runInNewContext } from 'node:vm';
 import { inflateRawSync } from 'node:zlib';
 import { requestAddress as getRequestAddress } from './security/request-address.mjs';
 
 const projectDir = dirname(fileURLToPath(import.meta.url));
+let appVersion = '0.0.0';
+let appCommit = 'unknown';
+try {
+  appVersion = JSON.parse(readFileSync(resolve(projectDir, 'package.json'), 'utf8')).version || appVersion;
+  appCommit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: projectDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+} catch {}
 const isProduction = process.env.NODE_ENV === 'production';
 if (isProduction) process.umask(0o077);
 const dataDir = resolve(process.env.FIKRATAK_DATA_DIR || resolve(projectDir, 'data'));
@@ -28,6 +46,40 @@ const port = Number(process.env.PORT || 8765);
 const host = String(process.env.FIKRATAK_HOST || '127.0.0.1').trim();
 const setupToken = process.env.FIKRATAK_SETUP_TOKEN || '';
 const setupTokenExpiresAt = setupToken ? Date.now() + 30 * 60 * 1000 : 0;
+const linkKeyText = String(process.env.FIKRATAK_LINK_KEY || '').trim();
+function parseLinkEncryptionKey(value) {
+  if (/^[a-f0-9]{64}$/i.test(value)) return Buffer.from(value, 'hex');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) return null;
+  const key = Buffer.from(value, 'base64url');
+  return key.length === 32 && key.toString('base64url') === value ? key : null;
+}
+const linkEncryptionKey = parseLinkEncryptionKey(linkKeyText);
+const linkEncryptionKeyState = linkEncryptionKey ? 'ready' : linkKeyText ? 'invalid' : 'missing';
+const linkEncryptionUnavailableMessage = 'مفتاح FIKRATAK_LINK_KEY غير مضبوط أو غير صالح؛ إنشاء الروابط الجديدة معطّل. اضبط مفتاحًا صالحًا ثم أعد تشغيل الخادم.';
+function requireLinkEncryptionKey() {
+  if (!linkEncryptionKey) {
+    throw Object.assign(new Error(linkEncryptionUnavailableMessage), { status: 503 });
+  }
+  return linkEncryptionKey;
+}
+function encryptLinkToken(token) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', requireLinkEncryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  return `v1:${iv.toString('base64url')}:${cipher.getAuthTag().toString('base64url')}:${ciphertext.toString('base64url')}`;
+}
+function decryptLinkToken(value) {
+  const key = requireLinkEncryptionKey();
+  const match = String(value || '').match(/^v1:([A-Za-z0-9_-]{16}):([A-Za-z0-9_-]{22}):([A-Za-z0-9_-]+)$/);
+  if (!match) throw Object.assign(new Error('لا يمكن استعادة الرابط المحفوظ؛ أعد إصدار الرابط بعد التحقق من المفتاح.'), { status: 503 });
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(match[1], 'base64url'));
+    decipher.setAuthTag(Buffer.from(match[2], 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(match[3], 'base64url')), decipher.final()]).toString('utf8');
+  } catch {
+    throw Object.assign(new Error('مفتاح FIKRATAK_LINK_KEY لا يطابق الرابط المحفوظ؛ أعد إصدار الرابط بعد استعادة المفتاح الصحيح.'), { status: 503 });
+  }
+}
 function positiveIntegerEnvironmentVariable(name, defaultValue) {
   const rawValue = process.env[name];
   if (rawValue === undefined || rawValue === '') return defaultValue;
@@ -52,6 +104,22 @@ const allowedOrigins = new Set((process.env.FIKRATAK_ALLOWED_ORIGINS || '')
     }
     return origin.origin;
   }));
+const configuredPublicBaseUrl = String(process.env.FIKRATAK_PUBLIC_BASE_URL || '').trim();
+let publicBaseUrl = '';
+if (configuredPublicBaseUrl) {
+  const parsed = new URL(configuredPublicBaseUrl);
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.origin === 'null'
+    || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Error('FIKRATAK_PUBLIC_BASE_URL must be an HTTP(S) origin without a path, query, or credentials.');
+  }
+  if (isProduction && (parsed.protocol !== 'https:' || !allowedOrigins.has(parsed.origin))) {
+    throw new Error('FIKRATAK_PUBLIC_BASE_URL must be an HTTPS origin listed in FIKRATAK_ALLOWED_ORIGINS in production.');
+  }
+  publicBaseUrl = parsed.origin;
+}
+function publicLink(path) {
+  return publicBaseUrl ? new URL(path, publicBaseUrl).href : path;
+}
 const trustedProxies = new Set((process.env.FIKRATAK_TRUSTED_PROXIES || '')
   .split(',')
   .map((value) => value.trim().replace(/^::ffff:/, ''))
@@ -90,6 +158,8 @@ const passwordMinLength = 12;
 const passwordMaxLength = 128;
 const passwordResetExpiryMs = 10 * 60 * 1000;
 const sessionDurationMs = 8 * 60 * 60 * 1000;
+const publicVisitCheckinLimit = 12;
+const publicVisitCheckinWindowMs = 60 * 1000;
 const companyIdentity = Object.freeze({
   nameAr: 'فكرتك الرقمية',
   nameEn: 'FKRETK Digital',
@@ -110,17 +180,17 @@ const defaultBrandSettings = Object.freeze({
 });
 const scryptAsync = promisify(scrypt);
 const sessions = new Map();
-const clientSessions = new Map();
 const catalogImportPreviews = new Map();
 const visitImportPreviews = new Map();
+const publicVisitImportPreviews = new Map();
 const influencerPhotoPreviews = new Map();
 const influencerImportPreviews = new Map();
 const loginAttempts = new Map();
 const resetAttempts = new Map();
+const publicVisitCheckinAttempts = new Map();
 const auditResponseContexts = new WeakMap();
 const auditRequestBodies = new WeakMap();
 const roles = new Set(['admin', 'editor', 'viewer']);
-const clientDisplayModes = new Set(['prospective', 'selecting', 'existing']);
 const visitFieldKeys = [
   'visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress',
   'visitStatus', 'visitNotes', 'coverageStatus', 'coverageNotes'
@@ -128,7 +198,7 @@ const visitFieldKeys = [
 const deliveryFieldKeys = [
   'recipientName', 'recipientPhone', 'courierContact', 'deliveryCity', 'deliveryDistrict',
   'deliveryAddress', 'deliveryMapLink', 'orderDetails', 'shippingStatus', 'shippingCarrier',
-  'trackingNumber', 'deliveryDate', 'deliveryNotes', 'coverageStatus'
+  'trackingNumber', 'deliveryDate', 'deliveryNotes', 'giftDetails', 'coverageStatus'
 ];
 const portalTemplates = new Set(['request-approval', 'visit-schedule', 'delivery-campaign', 'campaign-report', 'custom-view']);
 const portalSections = new Set(['requestApproval', 'visitSchedule', 'deliveryCampaign', 'campaignReport']);
@@ -381,6 +451,7 @@ database.function('follower_count', { deterministic: true }, (value) => parseFol
 database.function('workflow_status', { deterministic: true }, normalizeWorkflow);
 database.function('phone_digits', { deterministic: true }, normalizePhoneDigits);
 database.function('account_username', { deterministic: true }, (value) => normalizedImportUsername(value));
+ensureBaseSchema(database);
 function ensureUserColumns() {
   const columns = database.prepare('PRAGMA table_info(users)').all();
   const names = new Set(columns.map((column) => column.name));
@@ -437,6 +508,7 @@ function ensureCatalogSettingColumns() {
 function ensureCampaignColumns() {
   const columns = database.prepare('PRAGMA table_info(campaigns)').all();
   const names = new Set(columns.map((column) => column.name));
+  if (!names.has('active')) database.exec('ALTER TABLE campaigns ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))');
   if (!names.has('service_type')) database.exec("ALTER TABLE campaigns ADD COLUMN service_type TEXT NOT NULL DEFAULT 'influencer'");
   if (!names.has('start_date')) database.exec('ALTER TABLE campaigns ADD COLUMN start_date TEXT');
   if (!names.has('end_date')) database.exec('ALTER TABLE campaigns ADD COLUMN end_date TEXT');
@@ -480,6 +552,7 @@ function ensureClientPortalSchema() {
       ['delivery_map_link', 'TEXT'],
       ['delivery_order_details', 'TEXT'],
       ['delivery_notes', 'TEXT'],
+      ['gift_details', 'TEXT NOT NULL DEFAULT \'\''],
       ['shipping_carrier', 'TEXT'],
       ['tracking_number', 'TEXT'],
       ['delivery_date', 'TEXT'],
@@ -690,6 +763,37 @@ function ensureClientPortalSchema() {
       );
       CREATE INDEX IF NOT EXISTS idx_client_visits_schedule_date
         ON client_visits(schedule_id, visit_date, visit_time);
+      CREATE TABLE IF NOT EXISTS public_visit_schedules (
+        id TEXT PRIMARY KEY,
+        client_account_id TEXT REFERENCES client_accounts(id) ON DELETE SET NULL,
+        campaign_id TEXT REFERENCES campaigns(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        client_note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published')),
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+        token_hash TEXT UNIQUE,
+        link_ciphertext TEXT,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS public_visits (
+        id TEXT PRIMARY KEY,
+        schedule_id TEXT NOT NULL REFERENCES public_visit_schedules(id) ON DELETE CASCADE,
+        influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
+        visit_date TEXT,
+        start_time TEXT,
+        end_time TEXT,
+        status_override TEXT CHECK (status_override IN ('completed', 'not_done', 'cancelled')),
+        status_override_updated_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (schedule_id, influencer_id),
+        CHECK ((visit_date IS NULL AND start_time IS NULL AND end_time IS NULL)
+          OR (visit_date IS NOT NULL AND start_time IS NOT NULL))
+      );
+      CREATE INDEX IF NOT EXISTS idx_public_visits_schedule_date
+        ON public_visits(schedule_id, visit_date, start_time);
     `);
     database.exec(`
       CREATE TABLE IF NOT EXISTS campaign_workspaces (
@@ -753,10 +857,12 @@ function ensureClientPortalSchema() {
       CREATE TABLE IF NOT EXISTS campaign_presentations (
         id TEXT PRIMARY KEY,
         campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-        client_account_id TEXT NOT NULL REFERENCES client_accounts(id) ON DELETE CASCADE,
+        client_account_id TEXT REFERENCES client_accounts(id) ON DELETE SET NULL,
         token_hash TEXT NOT NULL UNIQUE,
         fields_json TEXT NOT NULL DEFAULT '[]',
         active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+        client_name TEXT NOT NULL DEFAULT '',
+        link_status TEXT CHECK (link_status IN ('active', 'paused', 'cancelled')),
         created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -836,6 +942,7 @@ function ensureCoverageSchema() {
       video_url TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT '',
       description TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
       influencer_id TEXT REFERENCES influencers(id) ON DELETE SET NULL,
       campaign_id TEXT REFERENCES campaigns(id) ON DELETE SET NULL,
       created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -847,6 +954,8 @@ function ensureCoverageSchema() {
     CREATE INDEX IF NOT EXISTS idx_coverage_videos_campaign
       ON coverage_videos(campaign_id, updated_at DESC);
   `);
+  const coverageColumns = new Set(database.prepare('PRAGMA table_info(coverage_videos)').all().map((column) => column.name));
+  if (!coverageColumns.has('active')) database.exec('ALTER TABLE coverage_videos ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))');
   database.exec(`
     CREATE TABLE IF NOT EXISTS client_catalog_account_visibility (
       catalog_id TEXT NOT NULL,
@@ -906,13 +1015,18 @@ function ensureAuditAndBrandSchema() {
     }
     const presentationColumns = new Set(database.prepare('PRAGMA table_info(campaign_presentations)').all().map((column) => column.name));
     for (const [column, definition] of [
-      ['presentation_mode', "TEXT NOT NULL DEFAULT 'selecting' CHECK (presentation_mode IN ('selecting', 'visits'))"],
+      ['presentation_mode', "TEXT NOT NULL DEFAULT 'selecting' CHECK (presentation_mode IN ('selecting', 'visits', 'delivery'))"],
       ['header_title', "TEXT NOT NULL DEFAULT ''"],
       ['header_tagline', "TEXT NOT NULL DEFAULT ''"],
-      ['package_visits_count', 'INTEGER NULL']
+      ['package_visits_count', 'INTEGER NULL'],
+      ['link_ciphertext', 'TEXT NULL'],
+      ['client_name', "TEXT NOT NULL DEFAULT ''"],
+      ['link_status', "TEXT NULL CHECK (link_status IN ('active', 'paused', 'cancelled'))"]
     ]) {
       if (!presentationColumns.has(column)) database.exec(`ALTER TABLE campaign_presentations ADD COLUMN ${column} ${definition}`);
     }
+    const catalogColumns = new Set(database.prepare('PRAGMA table_info(client_catalogs)').all().map((column) => column.name));
+    if (!catalogColumns.has('link_ciphertext')) database.exec('ALTER TABLE client_catalogs ADD COLUMN link_ciphertext TEXT NULL');
     const now = new Date().toISOString();
     const saveBrand = database.prepare(`INSERT OR IGNORE INTO company_brand_settings
       (brand_id, configuration_json, updated_at) VALUES (?, ?, ?)`);
@@ -931,333 +1045,300 @@ function ensureAuditAndBrandSchema() {
   }
 }
 
-function defaultPortalConfig(template = 'request-approval', status = 'published') {
-  const sectionSets = {
-    'request-approval': ['requestApproval'],
-    'visit-schedule': ['visitSchedule'],
-    'delivery-campaign': ['deliveryCampaign'],
-    'campaign-report': ['campaignReport'],
-    'custom-view': ['requestApproval', 'visitSchedule', 'deliveryCampaign', 'campaignReport']
-  };
-  return {
-    template,
-    status,
-    sections: [...(sectionSets[template] || sectionSets['request-approval'])],
-    fields: structuredClone(portalDefaultFields),
-    actions: { ...defaultPortalActions }
-  };
-}
+function ensureCampaignPresentationDeliveryMode() {
+  const table = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'campaign_presentations'").get();
+  if (!table?.sql || /CHECK\s*\(\s*presentation_mode\s+IN\s*\([^)]*'delivery'/i.test(table.sql)) return;
+  const tableSql = table.sql
+    .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:"?campaign_presentations"?)\s*\(/i, 'CREATE TABLE campaign_presentations_delivery_migration (')
+    .replace(/CHECK\s*\(\s*presentation_mode\s+IN\s*\(\s*'selecting'\s*,\s*'visits'\s*\)\s*\)/i,
+      "CHECK (presentation_mode IN ('selecting', 'visits', 'delivery'))");
+  if (tableSql === table.sql || /CHECK\s*\(\s*presentation_mode\s+IN\s*\(\s*'selecting'\s*,\s*'visits'\s*\)\s*\)/i.test(tableSql)) {
+    throw new Error('Could not prepare the campaign-presentation delivery-mode migration.');
+  }
+  const columns = database.prepare('PRAGMA table_info(campaign_presentations)').all().map((column) => column.name);
+  const quotedColumns = columns.map((column) => `"${column.replace(/"/g, '""')}"`).join(', ');
+  const objects = database.prepare(`SELECT sql FROM sqlite_master
+    WHERE tbl_name = 'campaign_presentations' AND type IN ('index', 'trigger') AND sql IS NOT NULL`).all();
 
-function validatePortalConfig(input, fallback = defaultPortalConfig()) {
-  if (input === undefined || input === null) return structuredClone(fallback);
-  if (typeof input === 'string') {
-    try { input = JSON.parse(input); } catch { input = null; }
-  }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw Object.assign(new Error('إعدادات بوابة العميل غير صالحة.'), { status: 400 });
-  }
-  const template = portalTemplates.has(input.template) ? input.template : fallback.template;
-  const status = input.status === undefined ? fallback.status : input.status;
-  if (!['draft', 'published'].includes(status)) {
-    throw Object.assign(new Error('حالة صفحة العميل غير صالحة.'), { status: 400 });
-  }
-  const rawSections = input.sections === undefined ? fallback.sections : input.sections;
-  if (!Array.isArray(rawSections) || rawSections.length > portalSections.size || rawSections.some((section) => !portalSections.has(section))) {
-    throw Object.assign(new Error('أقسام صفحة العميل غير صالحة.'), { status: 400 });
-  }
-  const sections = [...new Set(rawSections)];
-  const fields = {};
-  for (const [section, allowedFields] of Object.entries(portalFieldKeys)) {
-    const selected = input.fields?.[section] === undefined ? fallback.fields?.[section] || [] : input.fields[section];
-    if (!Array.isArray(selected) || selected.some((field) => !allowedFields.includes(field))) {
-      throw Object.assign(new Error(`حقول قسم ${section} غير صالحة.`), { status: 400 });
+  database.exec('PRAGMA foreign_keys = OFF');
+  try {
+    database.exec('BEGIN IMMEDIATE');
+    database.exec(tableSql);
+    database.exec(`INSERT INTO campaign_presentations_delivery_migration (${quotedColumns})
+      SELECT ${quotedColumns} FROM campaign_presentations`);
+    database.exec('DROP TABLE campaign_presentations');
+    database.exec('ALTER TABLE campaign_presentations_delivery_migration RENAME TO campaign_presentations');
+    for (const object of objects) database.exec(object.sql);
+    if (database.prepare('PRAGMA foreign_key_check').all().length) {
+      throw new Error('Foreign-key validation failed during the campaign-presentation delivery-mode migration.');
     }
-    fields[section] = [...new Set(selected)];
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch {}
+    throw error;
+  } finally {
+    database.exec('PRAGMA foreign_keys = ON');
   }
-  const actions = {};
-  for (const [key, defaultValue] of Object.entries(defaultPortalActions)) {
-    const value = input.actions?.[key] === undefined ? fallback.actions[key] : input.actions[key];
-    if (typeof value !== 'boolean') throw Object.assign(new Error(`إعداد الإجراء ${key} غير صالح.`), { status: 400 });
-    actions[key] = value;
-  }
-  if (!actions.allowDecisions) actions.allowRevert = false;
-  if (!sections.includes('requestApproval')) {
-    actions.allowDecisions = false;
-    actions.allowRevert = false;
-  }
-  return { template, status, sections, fields, actions };
-}
-database.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    salt TEXT NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'viewer')),
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS influencers (
-    id TEXT PRIMARY KEY,
-    record_json TEXT NOT NULL,
-    phone_key TEXT,
-    archived_at TEXT,
-    archived_by TEXT,
-    archive_previous_status TEXT NOT NULL DEFAULT 'Active',
-    archive_previous_workflow TEXT NOT NULL DEFAULT 'new'
-  );
-  CREATE TABLE IF NOT EXISTS influencer_accounts (
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    platform TEXT NOT NULL CHECK (platform IN ('Instagram', 'TikTok', 'Snapchat')),
-    normalized_username TEXT NOT NULL,
-    PRIMARY KEY (influencer_id, platform),
-    UNIQUE (platform, normalized_username)
-  );
-  CREATE INDEX IF NOT EXISTS idx_influencer_accounts_owner ON influencer_accounts(influencer_id);
-  CREATE TABLE IF NOT EXISTS import_batches (
-    id TEXT PRIMARY KEY,
-    file_name TEXT NOT NULL,
-    file_sha256 TEXT NOT NULL,
-    actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-    actor_username TEXT NOT NULL,
-    started_at TEXT NOT NULL,
-    completed_at TEXT NOT NULL,
-    created_count INTEGER NOT NULL DEFAULT 0,
-    updated_count INTEGER NOT NULL DEFAULT 0,
-    unchanged_count INTEGER NOT NULL DEFAULT 0,
-    skipped_count INTEGER NOT NULL DEFAULT 0,
-    needs_review_count INTEGER NOT NULL DEFAULT 0,
-    row_results_json TEXT NOT NULL DEFAULT '[]',
-    undo_data_json TEXT NOT NULL DEFAULT '[]',
-    undone_at TEXT
-  );
-  CREATE INDEX IF NOT EXISTS idx_import_batches_created ON import_batches(completed_at DESC);
-  CREATE TABLE IF NOT EXISTS influencer_profile_images (
-    influencer_id TEXT PRIMARY KEY REFERENCES influencers(id) ON DELETE CASCADE,
-    mime_type TEXT NOT NULL CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
-    image_data BLOB NOT NULL,
-    content_hash TEXT NOT NULL,
-    source_url TEXT,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS influencer_follower_history (
-    id TEXT PRIMARY KEY,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    platform TEXT NOT NULL CHECK (platform IN ('Instagram', 'TikTok', 'Snapchat')),
-    followers_count INTEGER NOT NULL CHECK (followers_count >= 0),
-    previous_count INTEGER CHECK (previous_count IS NULL OR previous_count >= 0),
-    source TEXT NOT NULL,
-    actor_username TEXT NOT NULL,
-    recorded_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_follower_history_lookup
-    ON influencer_follower_history(influencer_id, platform, recorded_at DESC);
-  CREATE TABLE IF NOT EXISTS influencer_status_history (
-    id TEXT PRIMARY KEY,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    previous_status TEXT NOT NULL,
-    status TEXT NOT NULL,
-    reason TEXT NOT NULL DEFAULT '',
-    actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-    actor_username TEXT NOT NULL,
-    changed_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_influencer_status_history
-    ON influencer_status_history(influencer_id, changed_at DESC);
-  CREATE TABLE IF NOT EXISTS influencer_advertiser_notes (
-    id TEXT PRIMARY KEY,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    note_text TEXT NOT NULL,
-    created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-    created_by_username TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-    updated_by_username TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    deleted_at TEXT,
-    deleted_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_influencer_advertiser_notes
-    ON influencer_advertiser_notes(influencer_id, created_at DESC);
-  CREATE TABLE IF NOT EXISTS influencer_advertiser_note_history (
-    id TEXT PRIMARY KEY,
-    note_id TEXT NOT NULL,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    action TEXT NOT NULL CHECK (action IN ('created', 'updated', 'deleted')),
-    previous_text TEXT NOT NULL DEFAULT '',
-    note_text TEXT NOT NULL DEFAULT '',
-    actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
-    actor_username TEXT NOT NULL,
-    changed_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_influencer_advertiser_note_history
-    ON influencer_advertiser_note_history(influencer_id, changed_at DESC);
-  CREATE TABLE IF NOT EXISTS app_settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS idx_influencers_phone ON influencers(phone_key);
-  CREATE TABLE IF NOT EXISTS client_catalogs (
-    id TEXT PRIMARY KEY,
-    token_hash TEXT NOT NULL UNIQUE,
-    client_name TEXT NOT NULL,
-    company_name TEXT NOT NULL,
-    show_city INTEGER NOT NULL DEFAULT 1,
-    show_category INTEGER NOT NULL DEFAULT 1,
-    show_details INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1,
-    expires_at TEXT,
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS client_catalog_items (
-    catalog_id TEXT NOT NULL REFERENCES client_catalogs(id) ON DELETE CASCADE,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL,
-    PRIMARY KEY (catalog_id, influencer_id)
-  );
-  CREATE TABLE IF NOT EXISTS client_inquiries (
-    id TEXT PRIMARY KEY,
-    catalog_id TEXT NOT NULL REFERENCES client_catalogs(id) ON DELETE CASCADE,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    customer_name TEXT NOT NULL,
-    customer_contact TEXT NOT NULL,
-    created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS client_catalog_decisions (
-    id TEXT PRIMARY KEY,
-    catalog_id TEXT NOT NULL REFERENCES client_catalogs(id) ON DELETE CASCADE,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    decision TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected')),
-    created_at TEXT NOT NULL,
-    UNIQUE (catalog_id, influencer_id)
-  );
-  CREATE TABLE IF NOT EXISTS campaigns (
-    id TEXT PRIMARY KEY,
-    campaign_name TEXT NOT NULL,
-    company_name TEXT NOT NULL,
-    campaign_type TEXT NOT NULL CHECK (campaign_type IN ('visit', 'delivery')),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS campaign_schedule (
-    id TEXT PRIMARY KEY,
-    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-    scheduled_at TEXT NOT NULL,
-    position INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS campaign_targets (
-    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL,
-    PRIMARY KEY (campaign_id, influencer_id)
-  );
-`);
-const influencerColumns = new Set(database.prepare('PRAGMA table_info(influencers)').all().map((column) => column.name));
-for (const [name, definition] of [
-  ['archived_at', 'TEXT'],
-  ['archived_by', 'TEXT'],
-  ['archive_previous_status', "TEXT NOT NULL DEFAULT 'Active'"],
-  ['archive_previous_workflow', "TEXT NOT NULL DEFAULT 'new'"]
-]) {
-  if (!influencerColumns.has(name)) database.exec(`ALTER TABLE influencers ADD COLUMN ${name} ${definition}`);
-}
-database.exec('CREATE INDEX IF NOT EXISTS idx_influencers_archived ON influencers(archived_at)');
-const searchIndexExists = Boolean(database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'influencer_search'").get());
-database.exec(`
-  CREATE VIRTUAL TABLE IF NOT EXISTS influencer_search USING fts5(influencer_id UNINDEXED, search_text, tokenize = 'trigram');
-  CREATE TRIGGER IF NOT EXISTS influencers_search_insert AFTER INSERT ON influencers BEGIN
-    INSERT INTO influencer_search (influencer_id, search_text)
-    SELECT NEW.id, COALESCE(group_concat(CAST(value AS TEXT), ' '), '') FROM json_each(NEW.record_json);
-  END;
-  CREATE TRIGGER IF NOT EXISTS influencers_search_update AFTER UPDATE OF record_json ON influencers BEGIN
-    DELETE FROM influencer_search WHERE influencer_id = OLD.id;
-    INSERT INTO influencer_search (influencer_id, search_text)
-    SELECT NEW.id, COALESCE(group_concat(CAST(value AS TEXT), ' '), '') FROM json_each(NEW.record_json);
-  END;
-  CREATE TRIGGER IF NOT EXISTS influencers_search_delete AFTER DELETE ON influencers BEGIN
-    DELETE FROM influencer_search WHERE influencer_id = OLD.id;
-  END;
-  CREATE INDEX IF NOT EXISTS idx_influencers_name ON influencers(json_extract(record_json, '$.\"Name\"') COLLATE NOCASE);
-  CREATE INDEX IF NOT EXISTS idx_influencers_instagram_username
-    ON influencers(account_username(json_extract(record_json, '$.\"Username I\"')));
-  CREATE INDEX IF NOT EXISTS idx_influencers_tiktok_username
-    ON influencers(account_username(json_extract(record_json, '$.\"Username T\"')));
-  CREATE INDEX IF NOT EXISTS idx_influencers_snapchat_username
-    ON influencers(account_username(json_extract(record_json, '$.\"Username\"')));
-  CREATE INDEX IF NOT EXISTS idx_influencers_country ON influencers(country_iso(json_extract(record_json, '$.\"Country\"')));
-  CREATE INDEX IF NOT EXISTS idx_influencers_area ON influencers(lower(trim(json_extract(record_json, '$.\"Area\"'))));
-  CREATE INDEX IF NOT EXISTS idx_influencers_city ON influencers(lower(trim(json_extract(record_json, '$.\"City\"'))));
-  CREATE INDEX IF NOT EXISTS idx_influencers_status ON influencers(json_extract(record_json, '$.\"Influencer Status\"'));
-  CREATE INDEX IF NOT EXISTS idx_influencers_workflow ON influencers(workflow_status(json_extract(record_json, '$.\"Workflow Status\"')));
-`);
-database.exec(`
-  CREATE TRIGGER IF NOT EXISTS influencers_account_owner_insert_guard
-  BEFORE INSERT ON influencers
-  WHEN EXISTS (
-    SELECT 1 FROM influencers existing
-    WHERE existing.id <> NEW.id AND (
-      (account_username(json_extract(NEW.record_json, '$."Username I"')) <> ''
-        AND account_username(json_extract(existing.record_json, '$."Username I"')) = account_username(json_extract(NEW.record_json, '$."Username I"')))
-      OR (account_username(json_extract(NEW.record_json, '$."Username T"')) <> ''
-        AND account_username(json_extract(existing.record_json, '$."Username T"')) = account_username(json_extract(NEW.record_json, '$."Username T"')))
-      OR (account_username(json_extract(NEW.record_json, '$."Username"')) <> ''
-        AND account_username(json_extract(existing.record_json, '$."Username"')) = account_username(json_extract(NEW.record_json, '$."Username"')))
-    )
-  )
-  BEGIN
-    SELECT RAISE(ABORT, 'social_account_conflict');
-  END;
-  CREATE TRIGGER IF NOT EXISTS influencers_account_owner_update_guard
-  BEFORE UPDATE OF record_json ON influencers
-  WHEN
-    (account_username(json_extract(NEW.record_json, '$."Username I"')) <> ''
-      AND account_username(json_extract(NEW.record_json, '$."Username I"')) <> account_username(json_extract(OLD.record_json, '$."Username I"'))
-      AND EXISTS (
-        SELECT 1 FROM influencers existing
-        WHERE existing.id <> NEW.id
-          AND account_username(json_extract(existing.record_json, '$."Username I"')) = account_username(json_extract(NEW.record_json, '$."Username I"'))
-      ))
-    OR (account_username(json_extract(NEW.record_json, '$."Username T"')) <> ''
-      AND account_username(json_extract(NEW.record_json, '$."Username T"')) <> account_username(json_extract(OLD.record_json, '$."Username T"'))
-      AND EXISTS (
-        SELECT 1 FROM influencers existing
-        WHERE existing.id <> NEW.id
-          AND account_username(json_extract(existing.record_json, '$."Username T"')) = account_username(json_extract(NEW.record_json, '$."Username T"'))
-      ))
-    OR (account_username(json_extract(NEW.record_json, '$."Username"')) <> ''
-      AND account_username(json_extract(NEW.record_json, '$."Username"')) <> account_username(json_extract(OLD.record_json, '$."Username"'))
-      AND EXISTS (
-        SELECT 1 FROM influencers existing
-        WHERE existing.id <> NEW.id
-          AND account_username(json_extract(existing.record_json, '$."Username"')) = account_username(json_extract(NEW.record_json, '$."Username"'))
-      ))
-  BEGIN
-    SELECT RAISE(ABORT, 'social_account_conflict');
-  END;
-`);
-if (!searchIndexExists || Number(database.prepare('SELECT COUNT(*) AS count FROM influencer_search').get().count) !== Number(database.prepare('SELECT COUNT(*) AS count FROM influencers').get().count)) {
-  database.exec(`
-    DELETE FROM influencer_search;
-    INSERT INTO influencer_search (influencer_id, search_text)
-    SELECT i.id, COALESCE((SELECT group_concat(CAST(value AS TEXT), ' ') FROM json_each(i.record_json)), '')
-    FROM influencers i;
-  `);
-}
-for (const field of ['Gender', 'Face Appearance', 'Speak', 'Verified', 'Mawthouq', 'Paid or Voucher']) {
-  const path = `$."${field}"`;
-  const index = field.toLowerCase().replace(/[^a-z]+/g, '_');
-  database.exec(`CREATE INDEX IF NOT EXISTS idx_influencers_${index} ON influencers(normalized_filter('${field}', json_extract(record_json, '${path}')));`);
 }
 ensureUserColumns();
 ensureResetTokenTable();
 ensureCatalogSettingColumns();
 ensureCampaignColumns();
 ensureClientPortalSchema();
+ensureUnifiedOfferSchema();
 ensureCoverageSchema();
 ensureAuditAndBrandSchema();
+ensureInfluencerSearchSchema(database);
+ensureCampaignPresentationDeliveryMode();
+function ensureCampaignPresentationShareLinks() {
+  const table = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'campaign_presentations'").get();
+  if (!table?.sql) return;
+  const accountColumn = database.prepare('PRAGMA table_info(campaign_presentations)')
+    .all().find((column) => column.name === 'client_account_id');
+  const accountForeignKey = database.prepare('PRAGMA foreign_key_list(campaign_presentations)')
+    .all().find((foreignKey) => foreignKey.from === 'client_account_id');
+  if (accountColumn && !accountColumn.notnull && accountForeignKey?.on_delete === 'SET NULL') return;
+
+  const tableSql = table.sql
+    .replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:"?campaign_presentations"?)\s*\(/i, 'CREATE TABLE campaign_presentations_share_migration (')
+    .replace(/client_account_id\s+TEXT\s+NOT NULL\s+REFERENCES\s+client_accounts\(id\)\s+ON DELETE CASCADE/i,
+      'client_account_id TEXT REFERENCES client_accounts(id) ON DELETE SET NULL');
+  if (tableSql === table.sql || /client_account_id\s+TEXT\s+NOT NULL\s+REFERENCES\s+client_accounts/i.test(tableSql)) {
+    throw new Error('Could not prepare the accountless campaign-presentation migration.');
+  }
+  const columns = database.prepare('PRAGMA table_info(campaign_presentations)').all().map((column) => column.name);
+  const quotedColumns = columns.map((column) => `"${column.replace(/"/g, '""')}"`).join(', ');
+  const objects = database.prepare(`SELECT sql FROM sqlite_master
+    WHERE tbl_name = 'campaign_presentations' AND type IN ('index', 'trigger') AND sql IS NOT NULL`).all();
+
+  database.exec('PRAGMA foreign_keys = OFF');
+  try {
+    database.exec('BEGIN IMMEDIATE');
+    database.exec(tableSql);
+    database.exec(`INSERT INTO campaign_presentations_share_migration (${quotedColumns})
+      SELECT ${quotedColumns} FROM campaign_presentations`);
+    database.exec('DROP TABLE campaign_presentations');
+    database.exec('ALTER TABLE campaign_presentations_share_migration RENAME TO campaign_presentations');
+    for (const object of objects) database.exec(object.sql);
+    if (database.prepare('PRAGMA foreign_key_check').all().length) {
+      throw new Error('Foreign-key validation failed during the accountless presentation migration.');
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    try { database.exec('ROLLBACK'); } catch {}
+    throw error;
+  } finally {
+    database.exec('PRAGMA foreign_keys = ON');
+  }
+}
+ensureCampaignPresentationShareLinks();
+function ensureShareLinkStatusColumns() {
+  const catalogColumns = new Set(database.prepare('PRAGMA table_info(client_catalogs)').all().map((column) => column.name));
+  if (catalogColumns.size && !catalogColumns.has('link_status')) {
+    database.exec("ALTER TABLE client_catalogs ADD COLUMN link_status TEXT CHECK (link_status IN ('active', 'paused', 'cancelled'))");
+  }
+  if (catalogColumns.size) {
+    database.exec(`UPDATE client_catalogs SET link_status = CASE
+      WHEN active = 0 OR offer_status != 'published' THEN 'paused' ELSE 'active' END
+      WHERE link_status IS NULL AND link_ciphertext IS NOT NULL`);
+  }
+  const presentationColumns = new Set(database.prepare('PRAGMA table_info(campaign_presentations)').all().map((column) => column.name));
+  if (presentationColumns.size && !presentationColumns.has('link_status')) {
+    database.exec("ALTER TABLE campaign_presentations ADD COLUMN link_status TEXT CHECK (link_status IN ('active', 'paused', 'cancelled'))");
+  }
+  if (presentationColumns.size) {
+    database.exec(`UPDATE campaign_presentations SET link_status = CASE
+      WHEN active = 0 THEN 'paused' ELSE 'active' END
+      WHERE link_status IS NULL AND link_ciphertext IS NOT NULL`);
+    database.exec(`UPDATE campaign_presentations SET client_name = COALESCE(
+      (SELECT client_name FROM client_accounts WHERE id = campaign_presentations.client_account_id), '')
+      WHERE client_name = ''`);
+  }
+  const presentationCompanyColumns = new Set(database.prepare('PRAGMA table_info(campaign_presentations)').all().map((column) => column.name));
+  if (presentationCompanyColumns.size && !presentationCompanyColumns.has('client_company')) {
+    database.exec("ALTER TABLE campaign_presentations ADD COLUMN client_company TEXT NOT NULL DEFAULT ''");
+  }
+  if (presentationCompanyColumns.size) {
+    database.exec(`UPDATE campaign_presentations SET client_company = COALESCE(
+      NULLIF((SELECT company_name FROM client_accounts WHERE id = campaign_presentations.client_account_id), ''),
+      (SELECT company_name FROM campaigns WHERE id = campaign_presentations.campaign_id), '')
+      WHERE client_company = ''`);
+  }
+  const scheduleColumns = new Set(database.prepare('PRAGMA table_info(public_visit_schedules)').all().map((column) => column.name));
+  if (scheduleColumns.size && !scheduleColumns.has('client_name')) {
+    database.exec("ALTER TABLE public_visit_schedules ADD COLUMN client_name TEXT NOT NULL DEFAULT ''");
+  }
+  if (scheduleColumns.size && !scheduleColumns.has('client_company')) {
+    database.exec("ALTER TABLE public_visit_schedules ADD COLUMN client_company TEXT NOT NULL DEFAULT ''");
+  }
+  if (scheduleColumns.size) {
+    database.exec(`UPDATE public_visit_schedules SET
+      client_name = COALESCE(NULLIF(client_name, ''),
+        (SELECT client_name FROM client_accounts WHERE id = public_visit_schedules.client_account_id), ''),
+      client_company = COALESCE(NULLIF(client_company, ''),
+        (SELECT company_name FROM client_accounts WHERE id = public_visit_schedules.client_account_id),
+        (SELECT company_name FROM campaigns WHERE id = public_visit_schedules.campaign_id), '')`);
+  }
+}
+ensureShareLinkStatusColumns();
+function ensureUnifiedOfferSchema() {
+  const catalogColumns = new Set(database.prepare('PRAGMA table_info(client_catalogs)').all().map(column => column.name));
+  if (!catalogColumns.has('offer_type')) {
+    database.exec("ALTER TABLE client_catalogs ADD COLUMN offer_type TEXT NOT NULL DEFAULT 'prospective' CHECK (offer_type IN ('prospective','visits','delivery'))");
+  }
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS client_offers (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL CHECK (type IN ('prospective','visits','delivery')),
+      title TEXT NOT NULL,
+      client_name TEXT NOT NULL DEFAULT '',
+      company_name TEXT NOT NULL DEFAULT '',
+      brand_id TEXT NOT NULL DEFAULT 'fkretk',
+      brand_snapshot_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','paused','archived')),
+      expires_on TEXT,
+      public_token_hash TEXT UNIQUE,
+      public_link_ciphertext TEXT,
+      token_issued_at TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS client_offer_influencers (
+      id TEXT PRIMARY KEY,
+      offer_id TEXT NOT NULL REFERENCES client_offers(id) ON DELETE CASCADE,
+      influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      UNIQUE (offer_id, influencer_id)
+    );
+    CREATE TABLE IF NOT EXISTS client_offer_visits (
+      id TEXT PRIMARY KEY,
+      offer_id TEXT NOT NULL REFERENCES client_offers(id) ON DELETE CASCADE,
+      influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
+      visit_date TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      end_time TEXT,
+      place_name TEXT NOT NULL DEFAULT '',
+      status_override TEXT CHECK (status_override IS NULL OR status_override IN ('confirmed','completed','not_done','cancelled')),
+      confirmed_at TEXT,
+      confirmation_source TEXT NOT NULL DEFAULT '',
+      internal_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (offer_id, influencer_id, visit_date, start_time)
+    );
+    CREATE TABLE IF NOT EXISTS client_offer_delivery (
+      offer_influencer_id TEXT PRIMARY KEY REFERENCES client_offer_influencers(id) ON DELETE CASCADE,
+      recipient_name TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      map_url TEXT NOT NULL DEFAULT '',
+      national_address TEXT NOT NULL DEFAULT '',
+      street TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      gift TEXT NOT NULL DEFAULT '',
+      show_to_client INTEGER NOT NULL DEFAULT 1 CHECK (show_to_client IN (0,1)),
+      expires_on TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS client_offer_legacy_links (
+      id TEXT PRIMARY KEY,
+      legacy_kind TEXT NOT NULL,
+      legacy_record_id TEXT NOT NULL,
+      legacy_token_hash TEXT NOT NULL,
+      offer_id TEXT NOT NULL REFERENCES client_offers(id) ON DELETE CASCADE,
+      legacy_path TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (legacy_kind, legacy_record_id)
+    );
+  `);
+  const now = new Date().toISOString();
+  const insertOffer = database.prepare(`INSERT OR IGNORE INTO client_offers
+    (id,type,title,client_name,company_name,brand_id,brand_snapshot_json,status,expires_on,
+     public_token_hash,public_link_ciphertext,token_issued_at,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const catalogColumnNames = new Set(database.prepare('PRAGMA table_info(client_catalogs)').all().map(column => column.name));
+  const catalogSelect = [
+    'id',
+    catalogColumnNames.has('offer_type') ? 'offer_type AS type' : "'prospective' AS type",
+    catalogColumnNames.has('offer_name') ? 'offer_name AS title' : "'' AS title",
+    catalogColumnNames.has('client_name') ? 'client_name AS clientName' : "'' AS clientName",
+    catalogColumnNames.has('company_name') ? 'company_name AS companyName' : "'' AS companyName",
+    catalogColumnNames.has('brand_id') ? 'brand_id AS brandId' : "'fkretk' AS brandId",
+    catalogColumnNames.has('brand_snapshot_json') ? 'brand_snapshot_json AS brandSnapshot' : "'{}' AS brandSnapshot",
+    catalogColumnNames.has('offer_status') ? 'offer_status AS status' : "'published' AS status",
+    catalogColumnNames.has('expires_at') ? 'expires_at AS expiresOn' : 'NULL AS expiresOn',
+    catalogColumnNames.has('token_hash') ? 'token_hash AS tokenHash' : 'NULL AS tokenHash',
+    catalogColumnNames.has('link_ciphertext') ? 'link_ciphertext AS linkCiphertext' : 'NULL AS linkCiphertext',
+    catalogColumnNames.has('created_at') ? 'created_at AS createdAt' : "'1970-01-01T00:00:00.000Z' AS createdAt",
+    catalogColumnNames.has('updated_at') ? 'updated_at AS updatedAt' : 'NULL AS updatedAt'
+  ].join(', ');
+  const legacyCatalogs = database.prepare(`SELECT ${catalogSelect} FROM client_catalogs`).all();
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    for (const catalog of legacyCatalogs) {
+      insertOffer.run(catalog.id, catalog.type || 'prospective', catalog.title || catalog.companyName,
+        catalog.clientName || '', catalog.companyName || '', catalog.brandId || 'fkretk',
+        catalog.brandSnapshot || '{}', catalog.status === 'archived' ? 'archived'
+          : catalog.status === 'draft' ? 'draft' : 'published', catalog.expiresOn || null,
+        catalog.tokenHash || null, catalog.linkCiphertext || null,
+        catalog.linkCiphertext ? (catalog.createdAt || now) : null, catalog.createdAt || now,
+        catalog.updatedAt || catalog.createdAt || now);
+      const itemsTable = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='client_catalog_items'").get();
+      const items = itemsTable
+        ? database.prepare(`SELECT influencer_id, position FROM client_catalog_items
+          WHERE catalog_id = ? ORDER BY position`).all(catalog.id)
+        : [];
+      const insertMember = database.prepare(`INSERT OR IGNORE INTO client_offer_influencers
+        (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
+      for (const item of items) {
+        insertMember.run(`${catalog.id}:${item.influencer_id}`, catalog.id, item.influencer_id,
+          item.position || 0, now);
+      }
+      if (catalog.tokenHash) {
+        database.prepare(`INSERT OR IGNORE INTO client_offer_legacy_links
+          (id,legacy_kind,legacy_record_id,legacy_token_hash,offer_id,legacy_path,created_at)
+          VALUES (?,?,?,?,?,?,?)`).run(randomBytes(16).toString('hex'), 'client_catalog',
+          catalog.id, catalog.tokenHash, catalog.id, '/client/', now);
+      }
+    }
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_visit_schedules'").get()) {
+      const schedules = database.prepare(`SELECT * FROM public_visit_schedules`).all();
+      for (const schedule of schedules) {
+        insertOffer.run(schedule.id, 'visits', schedule.title || 'عرض زيارات',
+          '', schedule.title || '', 'fkretk', '{}',
+          schedule.status === 'published' ? 'published' : 'draft', null,
+          schedule.token_hash || null, schedule.link_ciphertext || null,
+          schedule.created_at || now, schedule.created_at || now, schedule.updated_at || schedule.created_at || now);
+        const visits = database.prepare(`SELECT * FROM public_visits WHERE schedule_id = ?`).all(schedule.id);
+        const insertVisit = database.prepare(`INSERT OR IGNORE INTO client_offer_visits
+          (id,offer_id,influencer_id,visit_date,start_time,end_time,place_name,status_override,
+           confirmed_at,confirmation_source,internal_note,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+        const insertMember = database.prepare(`INSERT OR IGNORE INTO client_offer_influencers
+          (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
+        for (const visit of visits) {
+          insertMember.run(`${schedule.id}:${visit.influencer_id}`, schedule.id, visit.influencer_id, 0, now);
+          insertVisit.run(visit.id, schedule.id, visit.influencer_id, visit.visit_date, visit.start_time,
+            visit.end_time || null, '', visit.status_override || null, null, '', '', visit.created_at || now,
+            visit.updated_at || visit.created_at || now);
+        }
+        if (schedule.token_hash) {
+          database.prepare(`INSERT OR IGNORE INTO client_offer_legacy_links
+            (id,legacy_kind,legacy_record_id,legacy_token_hash,offer_id,legacy_path,created_at)
+            VALUES (?,?,?,?,?,?,?)`).run(randomBytes(16).toString('hex'), 'visit_schedule',
+            schedule.id, schedule.token_hash, schedule.id, '/visit-schedule/', now);
+        }
+      }
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 function ensurePhoneKeyNonUnique() {
   const table = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'influencers'").get();
   if (!table?.sql || !/\bphone_key\s+TEXT\s+UNIQUE\b/i.test(table.sql)) return;
@@ -1296,6 +1377,150 @@ ensurePhoneKeyNonUnique();
 database.exec(`UPDATE influencers
   SET record_json = json_set(record_json, '$."Influencer Status"', 'Active')
   WHERE json_valid(record_json) AND json_type(record_json, '$."Influencer Status"') IS NULL`);
+const legacyCampaignDateSnapshot = new Map(database.prepare(
+  'SELECT id, start_date AS startDate, created_at AS createdAt FROM campaigns'
+).all().map((row) => [row.id, { startDate: row.startDate, createdAt: row.createdAt }]));
+if (process.env.FIKRATAK_ENABLE_VISIT_QR_MIGRATION !== undefined
+  && process.env.FIKRATAK_ENABLE_VISIT_QR_MIGRATION !== '1') {
+  throw new Error('FIKRATAK_ENABLE_VISIT_QR_MIGRATION must be unset or set to 1.');
+}
+const publicVisitColumns = new Set(database.prepare('PRAGMA table_info(public_visits)').all().map((column) => column.name));
+let visitQrSchemaReady = publicVisitColumns.has('qr_token_hash');
+if (!visitQrSchemaReady && process.env.FIKRATAK_ENABLE_VISIT_QR_MIGRATION === '1') {
+  if (Number(database.prepare('PRAGMA user_version').get().user_version) !== 0) {
+    throw new Error('لا يمكن تطبيق ترحيل QR القديم على قاعدة بيانات ذات إصدار مخطط أحدث.');
+  }
+  await applyVisitQrMigration(database, { backupDir });
+  visitQrSchemaReady = true;
+}
+if (process.env.FIKRATAK_ENABLE_INFLUENCER_QR_MIGRATION !== undefined
+  && process.env.FIKRATAK_ENABLE_INFLUENCER_QR_MIGRATION !== '1') {
+  throw new Error('FIKRATAK_ENABLE_INFLUENCER_QR_MIGRATION must be unset or set to 1.');
+}
+const influencerQrColumns = new Set(database.prepare('PRAGMA table_info(influencers)').all().map((column) => column.name));
+let influencerQrSchemaReady = influencerQrColumns.has('qr_token_hash')
+  && influencerQrColumns.has('qr_link_ciphertext')
+  && influencerQrColumns.has('qr_id')
+  && influencerQrColumns.has('qr_url');
+if (!influencerQrSchemaReady && process.env.FIKRATAK_ENABLE_INFLUENCER_QR_MIGRATION === '1') {
+  await applyInfluencerQrMigration(database, { backupDir });
+  influencerQrSchemaReady = true;
+}
+if (influencerQrSchemaReady) {
+  database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_influencers_qr_token_hash
+    ON influencers(qr_token_hash) WHERE qr_token_hash IS NOT NULL`);
+  database.exec(`CREATE TABLE IF NOT EXISTS influencer_qr_scan_attempts (
+    id TEXT PRIMARY KEY,
+    influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
+    visit_id TEXT,
+    outcome TEXT NOT NULL CHECK (outcome IN ('confirmed','invalid','cancelled','already_confirmed','no_visit','rate_limited')),
+    reason TEXT NOT NULL DEFAULT '',
+    attempted_at TEXT NOT NULL,
+    device_type TEXT NOT NULL DEFAULT 'unknown',
+    latitude REAL,
+    longitude REAL,
+    accuracy REAL
+  )`);
+  database.exec(`CREATE INDEX IF NOT EXISTS idx_influencer_qr_attempts_influencer
+    ON influencer_qr_scan_attempts(influencer_id, attempted_at DESC)`);
+  if (linkEncryptionKey) {
+    const missing = database.prepare(`SELECT id FROM influencers
+      WHERE archived_at IS NULL AND (qr_token_hash IS NULL OR qr_link_ciphertext IS NULL OR qr_id IS NULL OR qr_url IS NULL)`)
+      .all();
+    for (const row of missing) {
+      const credentials = newPublicVisitCheckinCredentials();
+      if (!credentials) break;
+      const token = decryptLinkToken(credentials.linkCiphertext);
+      const qrId = randomBytes(16).toString('hex');
+      const qrUrl = `/visit-checkin/${token}`;
+      database.prepare(`UPDATE influencers SET qr_token_hash = ?, qr_link_ciphertext = ?,
+        qr_id = COALESCE(qr_id, ?), qr_url = COALESCE(qr_url, ?),
+        qr_enabled = 1, qr_issued_at = COALESCE(qr_issued_at, ?)
+        WHERE id = ?`).run(
+          credentials.tokenHash, credentials.linkCiphertext, qrId, qrUrl,
+          new Date().toISOString(), row.id
+        );
+    }
+  }
+}
+if (process.env.FIKRATAK_ENABLE_INFLUENCER_COLLABORATION_MIGRATION !== undefined
+  && process.env.FIKRATAK_ENABLE_INFLUENCER_COLLABORATION_MIGRATION !== '1') {
+  throw new Error('FIKRATAK_ENABLE_INFLUENCER_COLLABORATION_MIGRATION must be unset or set to 1.');
+}
+const collaborationTableExists = Boolean(database.prepare(
+  "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'influencer_collaborations'"
+).get());
+let collaborationSchemaReady = Number(database.prepare('PRAGMA user_version').get().user_version)
+  >= influencerCollaborationSchemaVersion && collaborationTableExists;
+if (!collaborationSchemaReady && process.env.FIKRATAK_ENABLE_INFLUENCER_COLLABORATION_MIGRATION === '1') {
+  await applyInfluencerCollaborationMigration(database, {
+    backupDir,
+    campaignDates: legacyCampaignDateSnapshot
+  });
+  collaborationSchemaReady = true;
+}
+
+function collaborationStatusForCampaignTarget({ executionType, visitStatus, visitedAt, hasVisitCheckin = false }) {
+  if (executionType !== 'visit') return 'added';
+  if (visitStatus === 'cancelled') return 'cancelled';
+  if (visitStatus === 'not_done') return 'not_done';
+  if (visitStatus === 'completed' || visitedAt || hasVisitCheckin) return 'visit_confirmed';
+  return 'added';
+}
+
+function upsertCampaignCollaborations(campaign, targets, addedAt) {
+  if (!collaborationSchemaReady) return;
+  const insert = database.prepare(`INSERT INTO influencer_collaborations
+      (id, campaign_id, influencer_id, campaign_name, client_name, added_at,
+       added_at_is_approximate, legacy_migrated, participation_type, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+    ON CONFLICT(campaign_id, influencer_id) DO UPDATE SET
+      campaign_name = excluded.campaign_name,
+      client_name = excluded.client_name,
+      added_at = CASE WHEN influencer_collaborations.status = 'removed'
+        THEN excluded.added_at ELSE influencer_collaborations.added_at END,
+      added_at_is_approximate = CASE WHEN influencer_collaborations.status = 'removed'
+        THEN 0 ELSE influencer_collaborations.added_at_is_approximate END,
+      legacy_migrated = CASE WHEN influencer_collaborations.status = 'removed'
+        THEN 0 ELSE influencer_collaborations.legacy_migrated END,
+      participation_type = CASE WHEN influencer_collaborations.status = 'removed'
+        THEN excluded.participation_type ELSE influencer_collaborations.participation_type END,
+      status = excluded.status,
+      removed_at = CASE WHEN influencer_collaborations.status = 'removed'
+        THEN NULL ELSE influencer_collaborations.removed_at END,
+      campaign_deleted_at = NULL,
+      updated_at = excluded.updated_at`);
+  for (const target of targets) {
+    insert.run(
+      randomBytes(16).toString('hex'), campaign.id, target.id,
+      campaign.campaignName, campaign.clientName, addedAt,
+      target.executionType === 'visit' ? 'visit' : 'other',
+      collaborationStatusForCampaignTarget(target), addedAt, addedAt
+    );
+  }
+}
+
+function updateCampaignCollaborationStatus(campaignId, influencerId, updatedAt) {
+  if (!collaborationSchemaReady) return;
+  const target = database.prepare(`SELECT execution_type AS executionType, visit_status AS visitStatus,
+      visited_at AS visitedAt,
+      EXISTS (SELECT 1 FROM campaign_checkin_history h
+        WHERE h.campaign_id = t.campaign_id AND h.influencer_id = t.influencer_id
+          AND h.action_type = 'visit') AS hasVisitCheckin
+    FROM campaign_targets t WHERE campaign_id = ? AND influencer_id = ?`)
+    .get(campaignId, influencerId);
+  if (!target) return;
+  const status = collaborationStatusForCampaignTarget(target);
+  database.prepare(`UPDATE influencer_collaborations SET status = ?, updated_at = ?
+    WHERE campaign_id = ? AND influencer_id = ? AND status != 'removed' AND campaign_deleted_at IS NULL`)
+    .run(status, updatedAt, campaignId, influencerId);
+}
+
+function requireCollaborationSchema(response) {
+  if (collaborationSchemaReady) return true;
+  json(response, 503, { error: 'سجل التعاون غير مهيأ. يلزم تطبيق ترحيل قاعدة البيانات بعد النسخة الاحتياطية المعتمدة.' });
+  return false;
+}
 
 function localDateStamp(date = new Date()) {
   const part = (value) => String(value).padStart(2, '0');
@@ -1697,7 +1922,8 @@ function auditEntitySnapshot(pathname) {
     [/^\/api\/client-catalogs\/([a-f0-9]{32})$/, id => database.prepare('SELECT id, offer_name AS name, client_name AS clientName, company_name AS companyName, brand_id AS brandId, active, offer_status AS status FROM client_catalogs WHERE id = ?').get(id), 'client_offer'],
     [/^\/api\/client-accounts\/([a-f0-9]{32})$/, id => database.prepare('SELECT id, username, client_name AS clientName, company_name AS companyName, active, display_mode AS displayMode FROM client_accounts WHERE id = ?').get(id), 'client_account'],
     [/^\/api\/users\/([^/]+)$/, id => database.prepare('SELECT id, username, role, active FROM users WHERE id = ?').get(id), 'user'],
-    [/^\/api\/campaigns\/[a-f0-9]{32}\/presentations\/([a-f0-9]{32})$/, id => database.prepare('SELECT id, brand_id AS brandId, active, fields_json AS fields FROM campaign_presentations WHERE id = ?').get(id), 'campaign_presentation']
+    [/^\/api\/campaigns\/[a-f0-9]{32}\/presentations\/([a-f0-9]{32})$/, id => database.prepare('SELECT id, brand_id AS brandId, active, fields_json AS fields FROM campaign_presentations WHERE id = ?').get(id), 'campaign_presentation'],
+    [/^\/api\/visit-schedules\/([a-f0-9]{32})(?:\/.*)?$/, id => database.prepare('SELECT id, title AS name, status, active FROM public_visit_schedules WHERE id = ?').get(id), 'visit_schedule']
   ];
   for (const [pattern, read, type] of definitions) {
     const match = pathname.match(pattern);
@@ -1736,6 +1962,17 @@ function auditAction(pathname, method) {
     || /^\/api\/client-catalog\/[^/]+\/decision$/.test(pathname)) return ['client_offer.decision', 'client_offers'];
   if (/^\/api\/client-portal\/campaigns\/[^/]+\/targets\/[^/]+\/decision$/.test(pathname)) return ['campaign.client_decision', 'campaigns'];
   if (pathname === '/api/client-catalogs' && method === 'POST') return ['client_offer.create', 'client_offers'];
+  if (/^\/api\/visit-schedules(?:\/|$)/.test(pathname)) {
+    const action = /\/reissue$/.test(pathname) ? 'visit_schedule.link.reissue'
+      : /\/publish$/.test(pathname) ? 'visit_schedule.publish'
+        : /\/draft$/.test(pathname) ? 'visit_schedule.draft'
+          : /\/import-confirm$/.test(pathname) ? 'visit_schedule.import'
+            : /\/import-preview$/.test(pathname) ? 'visit_schedule.import.preview'
+              : /\/visits\/[a-f0-9]{32}$/.test(pathname) ? method === 'DELETE' ? 'visit.delete' : 'visit.update'
+                : /\/visits$/.test(pathname) ? 'visit.create'
+                  : method === 'DELETE' ? 'visit_schedule.delete' : method === 'POST' ? 'visit_schedule.create' : 'visit_schedule.update';
+    return [action, 'visit_schedules'];
+  }
   if (/^\/api\/coverage(?:\/[a-f0-9]{32})?$/.test(pathname)) {
     return [method === 'DELETE' ? 'coverage.delete' : method === 'POST' ? 'coverage.create' : 'coverage.update', 'coverage'];
   }
@@ -1748,6 +1985,7 @@ function auditAction(pathname, method) {
     if (suffix === 'status') return ['influencer.status.change', 'influencers'];
     if (suffix === 'follower-updates') return ['influencer.followers.update', 'influencers'];
     if (suffix === 'advertiser-notes') return ['influencer.note.change', 'influencers'];
+    if (suffix === 'collaborations') return ['influencer.collaboration.change', 'influencers'];
     if (suffix === 'restore') return ['influencer.restore', 'influencers'];
     return [method === 'POST' && pathname === '/api/influencers' ? 'influencer.create'
       : method === 'DELETE' ? 'influencer.archive' : method === 'PUT' ? 'influencer.update' : 'influencer.change', 'influencers'];
@@ -1776,12 +2014,14 @@ function recordAuditContext(context) {
   const after = auditEntitySnapshot(pathname);
   const responseValue = value && typeof value === 'object' ? value : {};
   const entityId = before?.id || after?.id || responseValue.record?.id || responseValue.campaign?.id
-    || responseValue.catalog?.id || responseValue.account?.id || responseValue.user?.id
+    || responseValue.catalog?.id || responseValue.schedule?.id || responseValue.account?.id || responseValue.user?.id
     || responseValue.video?.id || responseValue.id || '';
   const entityType = before?.type || after?.type
     || (action.startsWith('influencer.') || action === 'influencers.import' ? 'influencer'
       : action.startsWith('client_offer.') ? 'client_offer'
         : action.startsWith('campaign.') ? 'campaign'
+          : action.startsWith('visit_schedule.') ? 'visit_schedule'
+            : action.startsWith('visit.') ? 'visit'
           : action.startsWith('user.') ? 'user'
             : action.startsWith('client_account.') ? 'client_account'
                     : action.startsWith('coverage.') ? 'coverage_video'
@@ -1794,6 +2034,16 @@ function recordAuditContext(context) {
   if (status < 400 && action === 'influencers.import') {
     newValues = auditSafeValue({ created: responseValue.created, updated: responseValue.updated,
       unchanged: responseValue.unchanged, failed: responseValue.failed, rows: body.rows?.length ?? body.recordCount });
+  }
+  if (status < 400 && action === 'influencer.collaboration.change') {
+    newValues = auditSafeValue({ changedFields: Object.keys(body).filter((key) => ['participationType', 'internalNote'].includes(key)) });
+  }
+  if (pathname.startsWith('/api/public-visit-checkin/')) {
+    newValues = auditSafeValue({
+      visitCheckin: true,
+      outcome: responseValue.status || 'unavailable',
+      httpStatus: status
+    });
   }
   if (action === 'data.export') {
     newValues = auditSafeValue({
@@ -1881,14 +2131,6 @@ function clearCookieHeader() {
   return `sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureCookieAttribute}`;
 }
 
-function clientCookieHeader(token, maxAge = Math.floor(sessionDurationMs / 1000)) {
-  return `client_sid=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secureCookieAttribute}`;
-}
-
-function clearClientCookieHeader() {
-  return `client_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureCookieAttribute}`;
-}
-
 function requestCookie(request, name) {
   const cookie = request.headers.cookie || '';
   for (const part of cookie.split(';')) {
@@ -1919,33 +2161,6 @@ function getSessionUser(request) {
     return null;
   }
   return user;
-}
-
-function getClientSessionAccount(request) {
-  const token = requestCookie(request, 'client_sid');
-  const session = clientSessions.get(token);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    clientSessions.delete(token);
-    return null;
-  }
-  const account = database.prepare(`SELECT id, username, client_name AS clientName,
-    email, company_name AS companyName, active, portal_config AS portalConfig,
-    portal_status AS portalStatus, client_type AS clientType, display_mode AS displayMode
-    FROM client_accounts WHERE id = ?`).get(session.accountId);
-  if (!account || !account.active) {
-    clientSessions.delete(token);
-    return null;
-  }
-  account.portalConfig = validatePortalConfig(account.portalConfig, defaultPortalConfig('request-approval', account.portalStatus));
-  account.displayMode = displayModeFor(account);
-  return account;
-}
-
-function displayModeFor(account) {
-  return clientDisplayModes.has(account?.displayMode)
-    ? account.displayMode
-    : account?.clientType === 'prospective' ? 'prospective' : 'selecting';
 }
 
 function requireRole(user, allowed) {
@@ -2451,6 +2666,57 @@ function readXlsxRows(base64) {
   return readXlsxWorksheet(base64).rows;
 }
 
+function parseCsvRows(content) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  let quoteClosed = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+    if (quoted) {
+      if (character === '"') {
+        if (content[index + 1] === '"') {
+          cell += '"';
+          index += 1;
+        } else {
+          quoted = false;
+          quoteClosed = true;
+        }
+      } else {
+        cell += character;
+      }
+      continue;
+    }
+    if (character === ',') {
+      row.push(cell);
+      cell = '';
+      quoteClosed = false;
+    } else if (character === '\n' || character === '\r') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      quoteClosed = false;
+      if (character === '\r' && content[index + 1] === '\n') index += 1;
+    } else if (character === '"' && cell === '' && !quoteClosed) {
+      quoted = true;
+    } else if (character === '"') {
+      throw Object.assign(new Error('تنسيق ملف CSV غير صالح.'), { status: 400 });
+    } else if (quoteClosed && !/\s/.test(character)) {
+      throw Object.assign(new Error('تنسيق ملف CSV غير صالح.'), { status: 400 });
+    } else if (!quoteClosed || !/\s/.test(character)) {
+      cell += character;
+    }
+  }
+  if (quoted) throw Object.assign(new Error('تنسيق ملف CSV غير صالح.'), { status: 400 });
+  if (cell || row.length || quoteClosed) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
 function readXlsxImportRows(base64) {
   const worksheet = readXlsxWorksheet(base64);
   const headers = worksheet.rows[0].map((header) => String(header || '').trim());
@@ -2493,6 +2759,128 @@ function importColumnIndexes(headerRow) {
   return Object.fromEntries(Object.entries(offerImportHeaderAliases).map(([key, aliases]) => [
     key, normalized.findIndex((header) => aliases.includes(header))
   ]));
+}
+
+function readUsernameSheetRows(fileName, fileBase64) {
+  const extension = String(fileName || '').toLocaleLowerCase().split('.').pop();
+  if (!['xlsx', 'csv'].includes(extension)) {
+    throw Object.assign(new Error('صيغة الملف غير مدعومة؛ ارفع ملف Excel أو CSV.'), { status: 400 });
+  }
+  if (typeof fileBase64 !== 'string' || !fileBase64 || fileBase64.length > 4_500_000
+    || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileBase64)) {
+    throw Object.assign(new Error('ملف اليوزرات فارغ أو يتجاوز الحجم المسموح.'), { status: 400 });
+  }
+  const bytes = Buffer.from(fileBase64, 'base64');
+  if (!bytes.length) throw Object.assign(new Error('ملف اليوزرات فارغ.'), { status: 400 });
+  if (bytes.length > 3 * 1024 * 1024) {
+    throw Object.assign(new Error('الحد الأقصى لحجم ملف اليوزرات هو 3 ميجابايت.'), { status: 400 });
+  }
+  let rows;
+  if (extension === 'xlsx') {
+    try { rows = readXlsxRows(fileBase64); }
+    catch (error) {
+      if (error.status === 400 && error.message === 'يجب أن يحتوي الملف على صف عناوين وصف مؤثر واحد على الأقل.') {
+        throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+      }
+      throw error;
+    }
+  } else {
+    let csv;
+    try { csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { throw Object.assign(new Error('تعذر قراءة CSV؛ احفظ الملف بترميز UTF-8.'), { status: 400 }); }
+    rows = parseCsvRows(csv.replace(/^\uFEFF/, ''));
+  }
+  rows = rows.filter((row) => row.some((value) => String(value ?? '').trim()));
+  if (!rows.length) throw Object.assign(new Error('ملف اليوزرات فارغ.'), { status: 400 });
+  if (rows.some((row) => row.slice(1).some((value) => String(value ?? '').trim()))) {
+    throw Object.assign(new Error('يجب أن يحتوي ملف اليوزرات على عمود واحد فقط.'), { status: 400 });
+  }
+  const firstHeader = normalizeImportHeader(rows[0][0]);
+  const usernameHeaders = new Set([
+    ...offerImportHeaderAliases.username, 'usernamei', 'usernamet', 'usernames',
+    'instagram', 'tiktok', 'snapchat', 'mainusername'
+  ].map(normalizeImportHeader));
+  if (usernameHeaders.has(firstHeader)) rows.shift();
+  const usernames = rows.map((row) => String(row[0] ?? '').trim()).filter(Boolean);
+  if (!usernames.length) throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+  if (usernames.length > 5000) {
+    throw Object.assign(new Error('الحد الأقصى لملف اليوزرات هو 5000 صف.'), { status: 400 });
+  }
+  return usernames;
+}
+
+function readPublicVisitScheduleSheet(fileName, fileBase64) {
+  const extension = String(fileName || '').toLocaleLowerCase().split('.').pop();
+  if (!['xlsx', 'csv'].includes(extension)) {
+    throw Object.assign(new Error('صيغة الملف غير مدعومة؛ ارفع ملف Excel أو CSV.'), { status: 400 });
+  }
+  if (typeof fileBase64 !== 'string' || !fileBase64 || fileBase64.length > 4_500_000
+    || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileBase64)) {
+    throw Object.assign(new Error('ملف الزيارات فارغ أو يتجاوز الحجم المسموح.'), { status: 400 });
+  }
+  const bytes = Buffer.from(fileBase64, 'base64');
+  if (!bytes.length) throw Object.assign(new Error('ملف الزيارات فارغ.'), { status: 400 });
+  if (bytes.length > 3 * 1024 * 1024) throw Object.assign(new Error('الحد الأقصى لحجم الملف هو 3 ميجابايت.'), { status: 400 });
+  let rows;
+  if (extension === 'xlsx') {
+    try { rows = readXlsxRows(fileBase64); }
+    catch (error) {
+      if (error.status === 400 && error.message === 'يجب أن يحتوي الملف على صف عناوين وصف مؤثر واحد على الأقل.') {
+        throw Object.assign(new Error('ملف الزيارات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+      }
+      throw error;
+    }
+  } else {
+    let csv;
+    try { csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { throw Object.assign(new Error('تعذر قراءة CSV؛ احفظ الملف بترميز UTF-8.'), { status: 400 }); }
+    rows = parseCsvRows(csv.replace(/^\uFEFF/, ''));
+  }
+  rows = rows.filter((row) => row.some((value) => String(value ?? '').trim()));
+  if (!rows.length) throw Object.assign(new Error('ملف الزيارات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+  const aliases = {
+    username: new Set(['username', 'user', 'handle', 'mainusername', 'اسمالمستخدم', 'اليوزر', 'يوزر', 'اسمحساب'].map(normalizeImportHeader)),
+    date: new Set(['date', 'visitdate', 'تاريخالزيارة', 'التاريخ'].map(normalizeImportHeader)),
+    time: new Set(['time', 'visittime', 'appointmenttime', 'وقت', 'الموعد', 'وقت الزيارة'].map(normalizeImportHeader)),
+    endTime: new Set(['endtime', 'visitendtime', 'نهايةالوقت', 'وقتالنهاية'].map(normalizeImportHeader))
+  };
+  const headers = rows[0].map((value) => normalizeImportHeader(value));
+  const columns = {};
+  for (const [field, values] of Object.entries(aliases)) {
+    const matches = headers.map((header, index) => values.has(header) ? index : -1).filter((index) => index >= 0);
+    if (matches.length > 1) throw Object.assign(new Error('يحتوي الملف على أعمدة مكررة.'), { status: 400 });
+    columns[field] = matches[0] ?? -1;
+  }
+  if (columns.username < 0) throw Object.assign(new Error('يجب أن يحتوي الملف على عمود Username أو اليوزر.'), { status: 400 });
+  const allowedIndexes = new Set(Object.values(columns).filter((index) => index >= 0));
+  if (headers.some((header, index) => header && !allowedIndexes.has(index))) {
+    throw Object.assign(new Error('يحتوي الملف على عمود غير معروف؛ استخدم قالب جدول الزيارات.'), { status: 400 });
+  }
+  const dataRows = rows.slice(1).map((values, index) => ({
+    rowNumber: index + 2,
+    username: String(values[columns.username] ?? '').trim(),
+    rawDate: columns.date < 0 ? '' : values[columns.date],
+    rawTime: columns.time < 0 ? '' : values[columns.time],
+    rawEndTime: columns.endTime < 0 ? '' : values[columns.endTime]
+  })).filter((row) => row.username || row.rawDate || row.rawTime || row.rawEndTime);
+  if (!dataRows.length) throw Object.assign(new Error('ملف الزيارات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+  if (dataRows.length > 5000) throw Object.assign(new Error('الحد الأقصى لملف الزيارات هو 5000 صف.'), { status: 400 });
+  return dataRows.map((row) => {
+    const rawDate = String(row.rawDate ?? '').trim();
+    const rawTime = String(row.rawTime ?? '').trim();
+    const rawEndTime = String(row.rawEndTime ?? '').trim();
+    const date = rawDate ? parseImportDate(rawDate) : '';
+    const startTime = rawTime ? parseImportTime(rawTime) : '';
+    const endTime = rawEndTime ? parseImportTime(rawEndTime) : '';
+    let error = '';
+    if (!row.username) error = 'أدخل يوزر المؤثر.';
+    else if (rawDate && !date) error = 'تاريخ الزيارة غير صالح.';
+    else if (rawTime && !startTime) error = 'وقت الزيارة غير صالح.';
+    else if (rawEndTime && !endTime) error = 'وقت النهاية غير صالح.';
+    else if (Boolean(date) !== Boolean(startTime) || (endTime && !startTime)) error = 'أدخل التاريخ ووقت البداية معًا، أو اتركهما فارغين لإكمالهما لاحقًا.';
+    else if (endTime && endTime <= startTime) error = 'يجب أن يكون وقت النهاية بعد وقت البداية.';
+    return { ...row, date: date || '', startTime: startTime || '', endTime: endTime || '', error };
+  });
 }
 
 function normalizeImportPlatform(value) {
@@ -3225,7 +3613,7 @@ function savePresentationClientLogo(presentationId, logo, updatedAt) {
 function validatePresentationSettings(body, current = {}) {
   const mode = body.presentationMode === undefined
     ? current.presentationMode || 'selecting' : body.presentationMode;
-  if (!['selecting', 'visits'].includes(mode)) {
+  if (!['selecting', 'visits', 'delivery'].includes(mode)) {
     throw Object.assign(new Error('وضع العرض غير صالح.'), { status: 400 });
   }
   const textValue = (value, fallback, maxLength, label) => {
@@ -3878,6 +4266,166 @@ function matchCatalogImportRows(rows, catalogId = '') {
   });
 }
 
+function matchCatalogUsernameRows(usernames, catalogId = '') {
+  const usernameFields = [
+    ['Main_Username', 'اليوزر الرئيسي'],
+    ['Username I', 'Instagram'],
+    ['Username T', 'TikTok'],
+    ['Username', 'Snapchat']
+  ];
+  const records = database.prepare('SELECT id, record_json FROM influencers').all().map((row) => ({
+    id: row.id,
+    record: JSON.parse(row.record_json)
+  }));
+  const byUsername = new Map();
+  for (const item of records) {
+    for (const [field, platform] of usernameFields) {
+      const username = normalizedImportUsername(item.record[field]);
+      if (!username) continue;
+      const matches = byUsername.get(username) || new Map();
+      const match = matches.get(item.id) || {
+        id: item.id, name: String(item.record.Name || ''), profiles: []
+      };
+      if (!match.profiles.some((profile) => profile.platform === platform)) {
+        match.profiles.push({ platform, username });
+      }
+      matches.set(item.id, match);
+      byUsername.set(username, matches);
+    }
+  }
+  const existingIds = new Set(catalogId
+    ? database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?')
+      .all(catalogId).map((row) => row.influencer_id)
+    : []);
+  const seenUsernames = new Set();
+  const seenInfluencers = new Set();
+  return usernames.map((original, index) => {
+    const username = normalizedImportUsername(original);
+    const matches = [...(byUsername.get(username)?.values() || [])];
+    let status = 'unmatched';
+    let reason = 'لم يتم العثور على اليوزر في قاعدة البيانات.';
+    let influencerId = '';
+    if (seenUsernames.has(username)) {
+      status = 'duplicate';
+      reason = 'هذا اليوزر مكرر في الملف.';
+    } else if (matches.length > 1) {
+      status = 'ambiguous';
+      reason = 'هذا اليوزر يطابق أكثر من مؤثر؛ راجع الحسابات يدويًا.';
+    } else if (matches.length === 1) {
+      const match = matches[0];
+      influencerId = match.id;
+      if (seenInfluencers.has(match.id)) {
+        status = 'duplicate';
+        reason = 'هذا المؤثر أُدرج بالفعل من يوزر آخر في الملف.';
+      } else if (existingIds.has(match.id)) {
+        status = 'already-in-offer';
+        reason = 'المؤثر موجود بالفعل في هذا العرض.';
+      } else {
+        status = 'matched';
+        reason = '';
+      }
+      seenInfluencers.add(match.id);
+    }
+    seenUsernames.add(username);
+    const match = matches.length === 1 ? matches[0] : null;
+    return {
+      rowNumber: index + 1,
+      originalUsername: original,
+      username,
+      influencerId: status === 'matched' ? influencerId : '',
+      name: match?.name || '',
+      platform: match?.profiles.map((profile) => profile.platform).join(' · ') || '',
+      candidateAccounts: matches.flatMap((candidate) => candidate.profiles.map((profile) => ({
+        name: candidate.name,
+        username: profile.username,
+        platform: profile.platform
+      }))).slice(0, 20),
+      status, reason
+    };
+  });
+}
+
+function matchPublicVisitScheduleRows(rows, scheduleId) {
+  const usernameFields = ['Main_Username', 'Username I', 'Username T', 'Username', ...influencerImportAccountFields.flatMap((field) => field.aliases)];
+  const records = database.prepare('SELECT id, record_json AS recordJson FROM influencers WHERE archived_at IS NULL').all()
+    .map((row) => ({ id: row.id, record: JSON.parse(row.recordJson || '{}') }));
+  const byUsername = new Map();
+  for (const item of records) {
+    for (const field of usernameFields) {
+      const username = normalizedImportUsername(item.record[field]);
+      if (!username) continue;
+      const matches = byUsername.get(username) || new Map();
+      matches.set(item.id, item);
+      byUsername.set(username, matches);
+    }
+  }
+  const alreadyScheduled = new Set(database.prepare('SELECT influencer_id FROM public_visits WHERE schedule_id = ?')
+    .all(scheduleId).map((row) => row.influencer_id));
+  const seenUsernames = new Set();
+  const seenInfluencerIds = new Set();
+  const mappedRows = rows.map((row) => {
+    const username = normalizedImportUsername(row.username);
+    const matches = [...(byUsername.get(username)?.values() || [])];
+    let status = row.error ? 'invalid' : 'unmatched';
+    let reason = row.error || 'لم يتم العثور على اليوزر في قاعدة البيانات.';
+    let influencerId = '';
+    if (!row.error && seenUsernames.has(username)) {
+      status = 'duplicate';
+      reason = 'هذا اليوزر مكرر في الملف.';
+    } else if (!row.error && matches.length > 1) {
+      status = 'ambiguous';
+      reason = 'هذا اليوزر يطابق أكثر من مؤثر؛ راجع المطابقة يدويًا.';
+    } else if (!row.error && matches.length === 1) {
+      const match = matches[0];
+      influencerId = match.id;
+      if (seenInfluencerIds.has(match.id)) {
+        status = 'duplicate';
+        reason = 'هذا المؤثر أُدرج بيوزر آخر في الملف.';
+      } else {
+        status = alreadyScheduled.has(match.id) ? 'already-in-schedule' : 'matched';
+        reason = alreadyScheduled.has(match.id) ? 'المؤثر موجود بالفعل في جدول الزيارات.' : '';
+        seenInfluencerIds.add(match.id);
+      }
+    }
+    if (username) seenUsernames.add(username);
+    return {
+      rowNumber: row.rowNumber, originalUsername: row.username, username,
+      date: row.date, startTime: row.startTime, endTime: row.endTime,
+      influencerId, name: String(matches.length === 1 ? matches[0].record.Name || '' : ''),
+      candidateInfluencers: matches.map((match) => ({
+        id: match.id, name: String(match.record.Name || ''),
+        username: String(match.record.Main_Username || row.username)
+      })),
+      status, reason
+    };
+  });
+  const influencerRows = new Map();
+  for (const row of mappedRows) {
+    if (row.status !== 'matched') continue;
+    const indexes = influencerRows.get(row.influencerId) || [];
+    indexes.push(row);
+    influencerRows.set(row.influencerId, indexes);
+  }
+  for (const duplicates of influencerRows.values()) {
+    if (duplicates.length < 2) continue;
+    for (const row of duplicates) {
+      row.status = 'ambiguous';
+      row.influencerId = '';
+      row.reason = 'أكثر من يوزر في الملف يطابق المؤثر نفسه؛ راجع الصفوف يدويًا.';
+    }
+  }
+  return mappedRows;
+}
+
+function savePublicVisitImportPreview(preview) {
+  const now = Date.now();
+  for (const [id, entry] of publicVisitImportPreviews) if (entry.expiresAt <= now) publicVisitImportPreviews.delete(id);
+  if (publicVisitImportPreviews.size >= 50) publicVisitImportPreviews.delete(publicVisitImportPreviews.keys().next().value);
+  const id = randomBytes(16).toString('hex');
+  publicVisitImportPreviews.set(id, { ...preview, expiresAt: now + 10 * 60 * 1000 });
+  return id;
+}
+
 function saveCatalogImportPreview(preview) {
   const now = Date.now();
   for (const [id, entry] of catalogImportPreviews) if (entry.expiresAt <= now) catalogImportPreviews.delete(id);
@@ -3898,19 +4446,6 @@ function normalizeEmail(value) {
 function validateEmail(value) {
   return typeof value === 'string' && value.length <= 254 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-}
-
-function generatedClientUsername(email) {
-  const localPart = normalizeEmail(email).split('@')[0];
-  const base = localPart.replace(/[^\p{L}\p{N}._-]/gu, '').slice(0, 24);
-  const stem = base.length >= 3 ? base : `client${base}`.slice(0, 24);
-  let candidate = stem;
-  let suffix = 1;
-  while (database.prepare('SELECT 1 FROM client_accounts WHERE username = ? COLLATE NOCASE').get(candidate)) {
-    const tail = String(suffix++);
-    candidate = `${stem.slice(0, 32 - tail.length)}${tail}`;
-  }
-  return candidate;
 }
 
 function asBoolean(value, fallback = false) {
@@ -3952,6 +4487,13 @@ async function checkPassword(password, user) {
   const expected = Buffer.from(user?.password_hash || randomBytes(64).toString('hex'), 'hex');
   const actual = await derivePassword(password, salt);
   return actual.length === expected.length && timingSafeEqual(actual, expected) && Boolean(user);
+}
+
+async function verifyUserPassword(user, password) {
+  if (!user?.id) return false;
+  const stored = database.prepare('SELECT id, username, salt, password_hash, role, active FROM users WHERE id = ?')
+    .get(user.id);
+  return Boolean(stored?.active) && await checkPassword(password, stored);
 }
 
 function makeResetCode() {
@@ -4512,6 +5054,13 @@ function buildInfluencerWhere(params, scope = 'database') {
   } else {
     clauses.push('i.archived_at IS NULL');
   }
+  if (scope === 'database') {
+    const previousCollaboration = params.get('previousCollaboration');
+    const hasCollaboration = `EXISTS (SELECT 1 FROM influencer_collaborations ic
+      WHERE ic.influencer_id = i.id AND ic.status != 'removed' AND ic.campaign_deleted_at IS NULL)`;
+    if (previousCollaboration === 'yes') clauses.push(hasCollaboration);
+    if (previousCollaboration === 'no') clauses.push(`NOT ${hasCollaboration}`);
+  }
 
   if (scope === 'database' || scope === 'campaign') {
     const platform = params.get('platform') || '';
@@ -4641,13 +5190,42 @@ function getInfluencerPage(params, scope = 'database', { defaultPageSize = 50, m
   return { rows, total: count, page, pageSize, pageCount };
 }
 
+function getInfluencerCollaborationSummaries(ids) {
+  if (!collaborationSchemaReady || !ids.length) return {};
+  const placeholders = ids.map(() => '?').join(', ');
+  const rows = database.prepare(`WITH ranked AS (
+      SELECT influencer_id,
+        COUNT(*) OVER (PARTITION BY influencer_id) AS campaignCount,
+        SUM(CASE WHEN status = 'visit_confirmed' THEN 1 ELSE 0 END)
+          OVER (PARTITION BY influencer_id) AS confirmedVisits,
+        campaign_name AS lastCampaignName,
+        ROW_NUMBER() OVER (PARTITION BY influencer_id
+          ORDER BY (added_at IS NULL), added_at DESC, campaign_name COLLATE NOCASE) AS rowNumber
+      FROM influencer_collaborations
+      WHERE influencer_id IN (${placeholders}) AND status != 'removed' AND campaign_deleted_at IS NULL
+    )
+    SELECT influencer_id AS influencerId, campaignCount, confirmedVisits, lastCampaignName
+    FROM ranked WHERE rowNumber = 1`).all(...ids);
+  return Object.fromEntries(rows.map((row) => [row.influencerId, {
+    campaignCount: Number(row.campaignCount),
+    confirmedVisits: Number(row.confirmedVisits),
+    lastCampaignName: row.lastCampaignName
+  }]));
+}
+
 function getInfluencerPageMetadata(rows, includeNotes) {
   const ids = rows.map((row) => row.id);
-  if (!ids.length) return { archivedIds: [], noteCounts: {}, notePreviews: {} };
+  if (!ids.length) return {
+    archivedIds: [], noteCounts: {}, notePreviews: {}, statusPreviews: {},
+    collaborationSummaries: {}
+  };
   const placeholders = ids.map(() => '?').join(', ');
   const archivedIds = database.prepare(`SELECT id FROM influencers WHERE archived_at IS NOT NULL AND id IN (${placeholders})`)
     .all(...ids).map((row) => row.id);
-  if (!includeNotes) return { archivedIds, noteCounts: {}, notePreviews: {}, statusPreviews: {} };
+  const collaborationSummaries = getInfluencerCollaborationSummaries(ids);
+  if (!includeNotes) {
+    return { archivedIds, noteCounts: {}, notePreviews: {}, statusPreviews: {}, collaborationSummaries };
+  }
   const statusPreviews = Object.fromEntries(database.prepare(`SELECT h.influencer_id, h.reason, h.status
       FROM influencer_status_history h
       WHERE h.influencer_id IN (${placeholders})
@@ -4663,7 +5241,7 @@ function getInfluencerPageMetadata(rows, includeNotes) {
         AND n.created_at = (SELECT MAX(recent.created_at) FROM influencer_advertiser_notes recent
           WHERE recent.influencer_id = n.influencer_id AND recent.deleted_at IS NULL)`)
     .all(...ids).map((row) => [row.influencer_id, row.noteText]));
-  return { archivedIds, noteCounts, notePreviews, statusPreviews };
+  return { archivedIds, noteCounts, notePreviews, statusPreviews, collaborationSummaries };
 }
 
 function getInfluencerFilterOptions() {
@@ -4826,7 +5404,10 @@ function tokenHash(token) {
 
 const presentationFieldKeys = new Set([
   'name', 'profileImage', 'platform', 'username', 'visitDate', 'visitTime',
-  'visitCity', 'visitBranch', 'visitAddress', 'followers', 'price'
+  'visitCity', 'visitBranch', 'visitAddress', 'followers', 'price',
+  'recipientName', 'recipientPhone', 'courierContact', 'deliveryCity',
+  'deliveryDistrict', 'deliveryAddress', 'deliveryMapLink', 'orderDetails',
+  'shippingStatus', 'deliveryNotes', 'giftDetails'
 ]);
 
 function normalizedPresentationDate(value) {
@@ -4859,6 +5440,383 @@ function completedPresentationVisits(rows) {
     const visitTime = normalizedPresentationTime(row.visitTime);
     return visitTime && visitTime <= now.time ? count + 1 : count;
   }, 0);
+}
+
+function normalizePublicVisitInput(value) {
+  const rawDate = String(value?.date ?? value?.visitDate ?? '').trim();
+  const rawStart = String(value?.startTime ?? value?.visitTime ?? '').trim();
+  const rawEnd = String(value?.endTime ?? '').trim();
+  const date = rawDate ? normalizedPresentationDate(rawDate) : '';
+  const startTime = rawStart ? normalizedPresentationTime(rawStart) : '';
+  const endTime = rawEnd ? normalizedPresentationTime(rawEnd) : '';
+  if ((rawDate && !date) || (rawStart && !startTime) || (rawEnd && !endTime)) {
+    throw Object.assign(new Error('تاريخ أو وقت الزيارة غير صالح.'), { status: 400 });
+  }
+  if (Boolean(date) !== Boolean(startTime) || (endTime && !startTime)) {
+    throw Object.assign(new Error('أدخل التاريخ ووقت البداية معًا، أو اتركها فارغة لجدولتها لاحقًا.'), { status: 400 });
+  }
+  if (endTime && endTime <= startTime) {
+    throw Object.assign(new Error('يجب أن يكون وقت النهاية بعد وقت البداية.'), { status: 400 });
+  }
+  return { date: date || null, startTime: startTime || null, endTime: endTime || null };
+}
+
+function visitInfluencerIdentity(record) {
+  const accounts = [
+    { platform: 'Instagram', username: String(record['Username I'] || '').trim() },
+    { platform: 'TikTok', username: String(record['Username T'] || '').trim() },
+    { platform: 'Snapchat', username: String(record.Username || '').trim() }
+  ].filter((account) => account.username);
+  const mainUsername = String(record.Main_Username || '').trim();
+  const normalizedMain = normalizedImportUsername(mainUsername);
+  const preferred = accounts.find((account) => normalizedImportUsername(account.username) === normalizedMain)
+    || accounts.find((account) => account.platform === normalizeImportPlatform(record['Best Platform']))
+    || accounts[0];
+  return {
+    name: String(record.Name || ''),
+    username: mainUsername || preferred?.username || '',
+    platform: preferred?.platform || normalizeImportPlatform(record['Best Platform']) || ''
+  };
+}
+
+function distanceMetersBetween(latitudeA, longitudeA, latitudeB, longitudeB) {
+  const radians = (value) => value * Math.PI / 180;
+  const latitudeDifference = radians(latitudeB - latitudeA);
+  const longitudeDifference = radians(longitudeB - longitudeA);
+  const factor = Math.sin(latitudeDifference / 2) ** 2
+    + Math.cos(radians(latitudeA)) * Math.cos(radians(latitudeB))
+    * Math.sin(longitudeDifference / 2) ** 2;
+  return Math.round(6_371_000 * 2 * Math.atan2(Math.sqrt(factor), Math.sqrt(1 - factor)));
+}
+
+function newPublicVisitCheckinCredentials() {
+  if (!linkEncryptionKey) return null;
+  const token = randomBytes(32).toString('base64url');
+  return { tokenHash: tokenHash(token), linkCiphertext: encryptLinkToken(token) };
+}
+
+function insertPublicVisit({
+  id, scheduleId, influencerId, date, startTime, endTime, branchName = '', internalNotes = '', now
+}) {
+  if (!visitQrSchemaReady) {
+    const result = database.prepare(`INSERT OR IGNORE INTO public_visits
+      (id, schedule_id, influencer_id, visit_date, start_time, end_time, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, scheduleId, influencerId, date, startTime, endTime, now, now);
+    return { inserted: Boolean(result.changes), qrIssued: false, codeRequired: Boolean(date && startTime) };
+  }
+  const credentials = date && startTime ? newPublicVisitCheckinCredentials() : null;
+  const result = database.prepare(`INSERT OR IGNORE INTO public_visits
+    (id, schedule_id, influencer_id, visit_date, start_time, end_time,
+     branch_name, internal_notes, qr_token_hash, qr_link_ciphertext, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, scheduleId, influencerId, date, startTime, endTime, branchName, internalNotes,
+      credentials?.tokenHash || null, credentials?.linkCiphertext || null, now, now);
+  return {
+    inserted: Boolean(result.changes),
+    qrIssued: Boolean(result.changes && credentials),
+    codeRequired: Boolean(date && startTime)
+  };
+}
+
+function publicVisitCheckinUrl(request, token) {
+  const socketAddress = String(request.socket.remoteAddress || '').trim().replace(/^::ffff:/, '');
+  const isTrustedProxy = trustedProxies.has(socketAddress);
+  const forwardedProtocol = isTrustedProxy
+    ? String(request.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
+    : '';
+  const protocol = forwardedProtocol === 'https' || request.socket.encrypted ? 'https:' : 'http:';
+  const host = String(request.headers.host || '');
+  let origin = publicBaseUrl;
+  try {
+    if (!origin) {
+      const parsed = new URL(`${protocol}//${host}`);
+      if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+        throw new Error('Invalid public host.');
+      }
+      origin = parsed.origin;
+    }
+  } catch {
+    throw Object.assign(new Error('تعذر تكوين رابط QR من عنوان التطبيق الحالي.'), { status: 503 });
+  }
+  if (isProduction && (!isTrustedProxy || forwardedProtocol !== 'https' || !allowedOrigins.has(origin))) {
+    throw Object.assign(new Error('إعداد عنوان HTTPS الموثوق للروابط العامة غير مكتمل.'), { status: 503 });
+  }
+  const url = `${origin}/visit-checkin/${token}`;
+  if (Buffer.byteLength(url, 'utf8') > 271) {
+    throw Object.assign(new Error('عنوان التطبيق طويل جدًا لإنشاء QR صالح.'), { status: 503 });
+  }
+  return url;
+}
+
+function visitDeviceType(userAgent) {
+  const agent = String(userAgent || '');
+  if (/ipad|tablet/i.test(agent)) return 'tablet';
+  if (/mobile|android|iphone|ipod/i.test(agent)) return 'mobile';
+  if (agent) return 'desktop';
+  return 'unknown';
+}
+
+function escapeXmlText(value) {
+  return String(value || '').replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'
+  })[character]);
+}
+
+function visitQrCardSvg(visit, clientLabel, checkinUrl) {
+  const date = visit.date
+    ? new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+      timeZone: 'Asia/Riyadh', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+    }).format(new Date(`${visit.date}T12:00:00+03:00`))
+    : '';
+  const formatTime = (time) => new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+    timeZone: 'Asia/Riyadh', hour: 'numeric', minute: '2-digit', hour12: true
+  }).format(new Date(`${visit.date}T${time}:00+03:00`));
+  const appointment = visit.endTime
+    ? `${formatTime(visit.startTime)} – ${formatTime(visit.endTime)}`
+    : formatTime(visit.startTime);
+  const qr = createQrSvg(checkinUrl).toString('utf8');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="740" height="620" viewBox="0 0 740 620" direction="rtl"><rect width="100%" height="100%" fill="#fff"/><text x="370" y="46" text-anchor="middle" font-family="Cairo,sans-serif" font-size="26" font-weight="700" fill="#14232D">${escapeXmlText(visit.name)}</text><text x="370" y="82" text-anchor="middle" font-family="Cairo,sans-serif" font-size="20" fill="#14232D">${escapeXmlText(clientLabel)}</text><text x="370" y="116" text-anchor="middle" font-family="Cairo,sans-serif" font-size="18" fill="#14232D">${escapeXmlText(date)} · ${escapeXmlText(appointment)}</text><svg x="175" y="140" width="390" height="390" viewBox="0 0 65 65">${qr.replace(/^<svg[^>]*>|<\/svg>$/g, '')}</svg></svg>`;
+}
+
+function addPublicVisitCheckinAttempt(address, now = Date.now()) {
+  const previous = publicVisitCheckinAttempts.get(address) || [];
+  const recent = previous.filter((timestamp) => now - timestamp < publicVisitCheckinWindowMs);
+  if (recent.length >= publicVisitCheckinLimit) {
+    publicVisitCheckinAttempts.set(address, recent);
+    return false;
+  }
+  recent.push(now);
+  publicVisitCheckinAttempts.set(address, recent);
+  if (publicVisitCheckinAttempts.size > 20000) {
+    for (const [key, timestamps] of publicVisitCheckinAttempts) {
+      if (!timestamps.some((timestamp) => now - timestamp < publicVisitCheckinWindowMs)) {
+        publicVisitCheckinAttempts.delete(key);
+      }
+    }
+  }
+  return true;
+}
+
+function recordPublicVisitChange({
+  visitId, eventType, user, eventAt, reason = '',
+  oldVisit = null, newVisit = null, oldStatus = '', newStatus = ''
+}) {
+  database.prepare(`INSERT INTO public_visit_change_history
+    (id, visit_id, event_type, old_date, old_start_time, old_end_time, new_date,
+     new_start_time, new_end_time, old_status, new_status, reason,
+     actor_user_id, actor_username, event_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(randomBytes(16).toString('hex'), visitId, eventType,
+      oldVisit?.date || null, oldVisit?.startTime || null, oldVisit?.endTime || null,
+      newVisit?.date || null, newVisit?.startTime || null, newVisit?.endTime || null,
+      oldStatus || null, newStatus || null, reason,
+      user?.id || null, user?.username || 'system', eventAt);
+}
+
+function publicVisitSchedule(token) {
+  const schedule = database.prepare(`SELECT s.id, s.title,
+      s.client_name AS clientName, s.client_company AS clientCompany
+    FROM public_visit_schedules s
+    WHERE s.token_hash = ? AND s.active = 1 AND s.status = 'published'`).get(tokenHash(token));
+  if (!schedule) return null;
+  const confirmationFields = visitQrSchemaReady
+    ? ', v.confirmed_at AS confirmedAt'
+    : ', NULL AS confirmedAt';
+  const visits = database.prepare(`SELECT v.visit_date AS visitDate, v.start_time AS startTime,
+      v.end_time AS endTime, v.status_override AS statusOverride${confirmationFields},
+      i.record_json AS recordJson
+    FROM public_visits v JOIN influencers i ON i.id = v.influencer_id
+    WHERE v.schedule_id = ? AND v.visit_date IS NOT NULL AND v.start_time IS NOT NULL
+      AND i.archived_at IS NULL
+    ORDER BY v.visit_date, v.start_time, i.rowid`).all(schedule.id).map((row) => {
+    const identity = visitInfluencerIdentity(JSON.parse(row.recordJson || '{}'));
+    return {
+      ...identity, date: row.visitDate, startTime: row.startTime,
+      endTime: row.endTime || '', status: publicVisitState({
+        visit_date: row.visitDate, start_time: row.startTime, end_time: row.endTime,
+        status_override: row.statusOverride, confirmed_at: row.confirmedAt
+      }),
+      ...(row.confirmedAt ? { confirmedAt: row.confirmedAt } : {})
+    };
+  });
+  return {
+    timezone: 'Asia/Riyadh', title: schedule.title,
+    clientName: schedule.clientName, clientCompany: schedule.clientCompany, visits
+  };
+}
+
+function publicInfluencerQrAppointments(influencerId, now) {
+  const scheduleVisits = database.prepare(`SELECT v.id AS visitId, v.visit_date AS visitDate,
+      v.start_time AS visitTime, v.end_time AS visitEndTime, v.branch_name AS branchName,
+      v.confirmed_at AS confirmedAt, v.status_override AS statusOverride,
+      s.title AS placeName, s.campaign_id AS campaignId,
+      c.company_name AS companyName, s.client_company AS clientCompany
+    FROM public_visits v
+    JOIN public_visit_schedules s ON s.id = v.schedule_id
+    LEFT JOIN campaigns c ON c.id = s.campaign_id
+    WHERE v.influencer_id = ? AND s.active = 1 AND s.status = 'published'
+      AND v.visit_date IS NOT NULL AND v.start_time IS NOT NULL
+      AND v.visit_date >= ?
+      AND COALESCE(v.status_override, '') != 'cancelled'
+    ORDER BY v.visit_date, v.start_time, v.id`    ).all(influencerId, now.date);
+  const presentationVisits = database.prepare(`SELECT
+      ct.campaign_id AS campaignId, ct.influencer_id AS influencerId,
+      ct.visit_date AS visitDate, ct.visit_time AS visitTime,
+      ct.visit_branch AS branchName, ct.visit_address AS visitAddress,
+      ct.visit_city AS city, c.campaign_name AS campaignName,
+      c.company_name AS companyName
+    FROM campaign_targets ct
+    JOIN campaigns c ON c.id = ct.campaign_id
+    WHERE ct.influencer_id = ? AND ct.execution_type = 'visit'
+      AND ct.visit_date IS NOT NULL AND ct.visit_time IS NOT NULL
+      AND ct.visit_date >= ?
+      AND COALESCE(ct.visit_status, '') != 'cancelled'
+      AND COALESCE(ct.visit_status, '') != 'completed'
+      AND EXISTS (
+        SELECT 1
+        FROM campaign_presentation_targets pt
+        JOIN campaign_presentations p ON p.id = pt.presentation_id
+        WHERE pt.campaign_id = ct.campaign_id AND pt.influencer_id = ct.influencer_id
+         AND p.active = 1 AND p.link_status = 'active' AND p.presentation_mode = 'visits'
+      )
+    ORDER BY ct.visit_date, ct.visit_time, ct.campaign_id`    ).all(influencerId, now.date);
+  const getBrandName = (campaignId, companyName, clientCompany = '') => {
+    const presentation = campaignId
+      ? database.prepare(`SELECT p.brand_id AS brandId,
+          p.brand_snapshot_json AS brandSnapshotJson
+        FROM campaign_presentations p
+        JOIN campaign_presentation_targets pt ON pt.presentation_id = p.id
+        WHERE p.campaign_id = ? AND pt.influencer_id = ? AND p.active = 1
+        AND p.link_status = 'active' AND p.presentation_mode = 'visits'
+        ORDER BY p.updated_at DESC, p.created_at DESC LIMIT 1`)
+        .get(campaignId, influencerId)
+      : null;
+    if (presentation) return getBrandSnapshot(presentation).nameAr || companyName || clientCompany;
+    return companyName || clientCompany || defaultBrandSettings.fkretk.nameAr;
+  };
+  const appointments = [
+    ...scheduleVisits.map((visit) => ({
+      visitId: visit.visitId,
+      brandName: getBrandName(visit.campaignId, visit.companyName, visit.clientCompany),
+      placeName: visit.placeName || visit.branchName || visit.companyName || 'مكان الزيارة',
+      branchName: visit.branchName || '',
+      city: '',
+      visitDate: visit.visitDate,
+      visitTime: visit.visitTime,
+      visitEndTime: visit.visitEndTime || '',
+      confirmedAt: visit.confirmedAt || null,
+      statusOverride: visit.statusOverride || null
+    })),
+    ...presentationVisits.map((visit) => ({
+      visitId: `${visit.campaignId}:${visit.influencerId}`,
+      brandName: getBrandName(visit.campaignId, visit.companyName),
+      placeName: visit.branchName || visit.visitAddress || visit.campaignName || visit.companyName,
+      branchName: visit.branchName || '',
+      city: visit.city || '',
+      visitDate: visit.visitDate,
+      visitTime: normalizedPresentationTime(visit.visitTime),
+      visitEndTime: ''
+    }))
+  ];
+  const uniqueAppointments = new Map();
+  for (const appointment of appointments) {
+    const key = [
+      appointment.brandName, appointment.placeName, appointment.visitDate,
+      appointment.visitTime, appointment.visitEndTime
+    ].join('|');
+    if (!uniqueAppointments.has(key)) uniqueAppointments.set(key, appointment);
+  }
+  return [...uniqueAppointments.values()]
+    .sort((left, right) => left.visitDate.localeCompare(right.visitDate)
+      || left.visitTime.localeCompare(right.visitTime));
+}
+
+function publicVisitScheduleAdminSummary(schedule) {
+  const qrColumns = visitQrSchemaReady
+    ? `, v.qr_enabled AS qrEnabled, v.qr_token_hash AS qrTokenHash,
+        v.confirmed_at AS confirmedAt, v.confirmation_source AS confirmationSource,
+        v.confirmation_reason AS confirmationReason, v.branch_name AS branchName,
+        v.internal_notes AS internalNotes`
+    : '';
+  const visits = database.prepare(`SELECT v.id, v.visit_date AS date, v.start_time AS startTime,
+      v.end_time AS endTime, v.status_override AS statusOverride${qrColumns},
+      i.record_json AS recordJson
+    FROM public_visits v JOIN influencers i ON i.id = v.influencer_id
+    WHERE v.schedule_id = ? ORDER BY v.visit_date IS NULL, v.visit_date, v.start_time, i.rowid`)
+    .all(schedule.id).map((row) => {
+    const identity = visitInfluencerIdentity(JSON.parse(row.recordJson || '{}'));
+    const scanDetails = visitQrSchemaReady ? database.prepare(`SELECT
+        COUNT(*) AS attemptCount,
+        MAX(CASE WHEN outcome = 'accepted' THEN attempted_at END) AS acceptedAt
+      FROM public_visit_scan_attempts WHERE visit_id = ?`).get(row.id) : null;
+    const latestAccepted = visitQrSchemaReady ? database.prepare(`SELECT latitude, longitude,
+        accuracy, geolocation_at AS geolocationAt, geolocation_status AS geolocationStatus,
+        device_type AS deviceType,
+        attempted_at AS attemptedAt
+      FROM public_visit_scan_attempts
+      WHERE visit_id = ? AND outcome = 'accepted'
+      ORDER BY attempted_at DESC LIMIT 1`).get(row.id) : null;
+    const confirmationScheduleChanged = visitQrSchemaReady && row.confirmedAt
+      ? Boolean(database.prepare(`SELECT 1 FROM public_visit_change_history
+        WHERE visit_id = ? AND event_type = 'appointment_updated' AND event_at > ? LIMIT 1`)
+        .get(row.id, row.confirmedAt))
+      : false;
+    const scheduledStartAt = row.date && /^\d{2}:\d{2}$/.test(row.startTime || '')
+      ? Date.parse(`${row.date}T${row.startTime}:00+03:00`)
+      : NaN;
+    const arrivalDeltaMinutes = row.confirmationSource === 'qr' && row.confirmedAt
+      && Number.isFinite(scheduledStartAt)
+      ? Math.round((Date.parse(row.confirmedAt) - scheduledStartAt) / 60_000)
+      : null;
+    return {
+      id: row.id, ...identity, date: row.date || '', startTime: row.startTime || '',
+      endTime: row.endTime || '', statusOverride: row.statusOverride || '',
+      qrEnabled: visitQrSchemaReady ? Boolean(row.qrEnabled) : false,
+      hasQr: Boolean(row.qrTokenHash),
+      confirmedAt: row.confirmedAt || (row.statusOverride === 'completed'
+        ? database.prepare('SELECT status_override_updated_at AS value FROM public_visits WHERE id = ?').get(row.id)?.value || ''
+        : ''),
+      confirmationSource: row.confirmationSource || '',
+      arrivalDeltaMinutes,
+      confirmationScheduleChanged,
+      confirmationReason: row.confirmationReason || '',
+      branchName: row.branchName || '',
+      internalNotes: row.internalNotes || '',
+      scanAttemptCount: scanDetails?.attemptCount || 0,
+      scannedAt: scanDetails?.acceptedAt || '',
+      lastScan: latestAccepted ? {
+        ...latestAccepted,
+        distanceMeters: latestAccepted.latitude !== null && latestAccepted.longitude !== null
+          && Number.isFinite(schedule.clientLatitude) && Number.isFinite(schedule.clientLongitude)
+          ? distanceMetersBetween(schedule.clientLatitude, schedule.clientLongitude,
+            latestAccepted.latitude, latestAccepted.longitude)
+          : null,
+        mapUrl: latestAccepted.latitude !== null && latestAccepted.longitude !== null
+          ? `https://maps.google.com/?q=${encodeURIComponent(`${latestAccepted.latitude},${latestAccepted.longitude}`)}`
+          : ''
+      } : null,
+      status: publicVisitState({ visit_date: row.date, start_time: row.startTime,
+        end_time: row.endTime, status_override: row.statusOverride, confirmed_at: row.confirmedAt })
+    };
+  });
+  return {
+    id: schedule.id, title: schedule.title,
+    clientName: schedule.clientName || '', clientCompany: schedule.clientCompany || '',
+    campaignId: schedule.campaignId,
+    campaignName: schedule.campaignName || '', clientNote: schedule.clientNote,
+    status: schedule.status, active: Boolean(schedule.active),
+    hasLink: Boolean(schedule.linkCiphertext), visits,
+    clientLatitude: Number.isFinite(schedule.clientLatitude) ? schedule.clientLatitude : null,
+    clientLongitude: Number.isFinite(schedule.clientLongitude) ? schedule.clientLongitude : null,
+    createdAt: schedule.createdAt, updatedAt: schedule.updatedAt
+  };
+}
+
+function publicVisitScheduleQrColumnSql() {
+  return visitQrSchemaReady
+    ? 's.client_latitude AS clientLatitude, s.client_longitude AS clientLongitude,'
+    : 'NULL AS clientLatitude, NULL AS clientLongitude,';
 }
 
 function parseYouTubeVideoUrl(value) {
@@ -5073,7 +6031,7 @@ function coverageVideoList({ query = '', campaignId = '', influencerId = '', pag
   const total = Number(database.prepare(`SELECT COUNT(*) AS count FROM coverage_videos v
     LEFT JOIN influencers i ON i.id = v.influencer_id ${where}`).get(...values).count);
   const rows = database.prepare(`SELECT v.id, v.youtube_video_id AS videoId, v.video_url AS url,
-      v.title, v.description, v.influencer_id AS influencerId, v.campaign_id AS campaignId,
+      v.title, v.description, v.active, v.influencer_id AS influencerId, v.campaign_id AS campaignId,
       v.created_at AS createdAt, v.updated_at AS updatedAt,
       COALESCE(json_extract(i.record_json, '$.Name'), '') AS influencerName,
       COALESCE(json_extract(i.record_json, '$.Main_Username'), '') AS mainUsername,
@@ -5083,7 +6041,8 @@ function coverageVideoList({ query = '', campaignId = '', influencerId = '', pag
     LEFT JOIN campaigns c ON c.id = v.campaign_id
     ${where}
     ORDER BY v.updated_at DESC, v.created_at DESC, v.id
-    LIMIT ? OFFSET ?`).all(...values, pageSize, (page - 1) * pageSize);
+    LIMIT ? OFFSET ?`).all(...values, pageSize, (page - 1) * pageSize)
+    .map((video) => ({ ...video, active: Boolean(video.active) }));
   const influencers = database.prepare(`SELECT DISTINCT i.id,
       COALESCE(json_extract(i.record_json, '$.Name'), '') AS name,
       COALESCE(json_extract(i.record_json, '$.Main_Username'), '') AS mainUsername
@@ -5099,8 +6058,8 @@ function coverageVideoList({ query = '', campaignId = '', influencerId = '', pag
 }
 
 function coverageVideoById(id) {
-  return database.prepare(`SELECT v.id, v.youtube_video_id AS videoId, v.video_url AS url,
-      v.title, v.description, v.influencer_id AS influencerId, v.campaign_id AS campaignId,
+  const video = database.prepare(`SELECT v.id, v.youtube_video_id AS videoId, v.video_url AS url,
+      v.title, v.description, v.active, v.influencer_id AS influencerId, v.campaign_id AS campaignId,
       v.created_at AS createdAt, v.updated_at AS updatedAt,
       COALESCE(json_extract(i.record_json, '$.Name'), '') AS influencerName,
       COALESCE(json_extract(i.record_json, '$.Main_Username'), '') AS mainUsername,
@@ -5109,6 +6068,7 @@ function coverageVideoById(id) {
     LEFT JOIN influencers i ON i.id = v.influencer_id
     LEFT JOIN campaigns c ON c.id = v.campaign_id
     WHERE v.id = ?`).get(id);
+  return video ? { ...video, active: Boolean(video.active) } : null;
 }
 
 function coverageReferenceIds(body, current = {}) {
@@ -5143,40 +6103,52 @@ function presentationFileInfo(row) {
 
 function readPresentation(token) {
   const presentation = database.prepare(`SELECT p.id, p.campaign_id AS campaignId,
-      p.client_account_id AS clientAccountId, p.fields_json AS fieldsJson,
+      p.fields_json AS fieldsJson,
       p.brand_id AS brandId, p.brand_snapshot_json AS brandSnapshotJson,
       p.presentation_mode AS presentationMode, p.header_title AS headerTitle,
       p.header_tagline AS headerTagline, p.package_visits_count AS packageVisitsCount,
-      a.client_name AS clientName, a.company_name AS clientCompany,
+      COALESCE(NULLIF(p.client_name, ''), c.company_name) AS clientName,
+      COALESCE(NULLIF(p.client_company, ''), c.company_name) AS clientCompany,
       c.campaign_name AS campaignName, c.company_name AS companyName, c.execution_mode AS campaignType,
-      c.service_type AS serviceType
+      c.service_type AS serviceType, c.active AS campaignActive
     FROM campaign_presentations p JOIN campaigns c ON c.id = p.campaign_id
-    JOIN client_account_campaigns ac ON ac.campaign_id = c.id AND ac.account_id = p.client_account_id
-    JOIN client_accounts a ON a.id = p.client_account_id AND a.active = 1
-    WHERE p.token_hash = ? AND p.active = 1`).get(tokenHash(token));
-  if (!presentation || !['visit', 'mix'].includes(presentation.campaignType)) return null;
+    WHERE p.token_hash = ? AND p.active = 1 AND p.link_status = 'active'`)
+    .get(tokenHash(token));
+  if (!presentation || !['visit', 'delivery', 'mix'].includes(presentation.campaignType)) return null;
   const visitsMode = presentation.presentationMode === 'visits';
+  const deliveryMode = presentation.presentationMode === 'delivery';
+  if (!presentation.campaignActive && !visitsMode) return null;
   let fields = [];
   try { fields = JSON.parse(presentation.fieldsJson); } catch {}
   fields = Array.isArray(fields) ? [...new Set(fields.filter((field) => presentationFieldKeys.has(field)))] : [];
   if (visitsMode) {
     fields = fields.filter((field) => field !== 'price');
-    for (const requiredField of ['visitDate', 'visitTime']) {
+    for (const requiredField of ['name', 'username', 'platform', 'visitDate', 'visitTime', 'visitStatus']) {
       if (!fields.includes(requiredField)) fields.push(requiredField);
     }
   }
   const priceSelection = visitsMode ? '' : ', ct.campaign_price AS campaignPrice';
+  const deliverySelection = deliveryMode
+    ? `, ct.delivery_recipient_name AS recipientName, ct.delivery_recipient_phone AS recipientPhone,
+       ct.delivery_courier_contact AS courierContact, ct.delivery_city AS deliveryCity,
+       ct.delivery_district AS deliveryDistrict, ct.delivery_address AS deliveryAddress,
+       ct.delivery_map_link AS deliveryMapLink, ct.delivery_order_details AS orderDetails,
+       ct.delivery_notes AS deliveryNotes, ct.gift_details AS giftDetails,
+       ct.shipping_status AS shippingStatus`
+    : '';
   const rows = database.prepare(`SELECT pt.influencer_id AS influencerId,
       ct.visit_date AS visitDate, ct.visit_time AS visitTime, ct.visit_city AS visitCity,
-      ct.visit_branch AS visitBranch, ct.visit_address AS visitAddress${priceSelection},
+      ct.visit_branch AS visitBranch, ct.visit_address AS visitAddress,
+      ct.visit_status AS visitStatus${priceSelection}${deliverySelection},
       i.record_json AS recordJson,
       image.content_hash AS profileImageHash
     FROM campaign_presentation_targets pt
     JOIN campaign_targets ct ON ct.campaign_id = pt.campaign_id AND ct.influencer_id = pt.influencer_id
     JOIN influencers i ON i.id = pt.influencer_id
     LEFT JOIN influencer_profile_images image ON image.influencer_id = i.id
-    WHERE pt.presentation_id = ? AND ct.execution_type = 'visit'
-    ORDER BY COALESCE(ct.visit_date, ''), COALESCE(ct.visit_time, ''), pt.position`).all(presentation.id);
+    WHERE pt.presentation_id = ? AND ct.execution_type = ?
+    ORDER BY COALESCE(ct.visit_date, ''), COALESCE(ct.visit_time, ''), pt.position`)
+    .all(presentation.id, deliveryMode ? 'delivery' : 'visit');
   const clientLogo = database.prepare(`SELECT 1 AS present
     FROM campaign_presentation_client_logos WHERE presentation_id = ?`).get(presentation.id);
   const brand = getBrandSnapshot(presentation);
@@ -5205,15 +6177,26 @@ function readPresentation(token) {
       visitDate: visitsMode ? normalizedPresentationDate(row.visitDate) || '' : row.visitDate || '',
       visitTime: visitsMode ? normalizedPresentationTime(row.visitTime) : row.visitTime || '',
       visitCity: row.visitCity || '', visitBranch: row.visitBranch || '', visitAddress: row.visitAddress || '',
-      followers: String(followerAccount?.followers ?? '')
+      visitStatus: row.visitStatus || '',
+      followers: String(followerAccount?.followers ?? ''),
+      recipientName: row.recipientName || '',
+      recipientPhone: row.recipientPhone || '',
+      courierContact: row.courierContact || '',
+      deliveryCity: row.deliveryCity || '',
+      deliveryDistrict: row.deliveryDistrict || '',
+      deliveryAddress: row.deliveryAddress || '',
+      deliveryMapLink: row.deliveryMapLink || '',
+      orderDetails: row.orderDetails || '',
+      deliveryNotes: row.deliveryNotes || '',
+      giftDetails: row.giftDetails || ''
     };
     if (!visitsMode) values.price = String(row.campaignPrice || '');
-    if (!displayOptions.showInfluencerDetails) {
+    if (!visitsMode && !displayOptions.showInfluencerDetails) {
       values.name = '';
       values.profileImage = '';
       values.placeholderImage = '';
     }
-    if (!displayOptions.showSocialAccounts) {
+    if (!visitsMode && !displayOptions.showSocialAccounts) {
       values.platform = '';
       values.username = '';
     }
@@ -5238,7 +6221,7 @@ function readPresentation(token) {
       clientCompany: presentation.clientCompany
     },
     presentation: {
-      mode: visitsMode ? 'visits' : 'selecting',
+      mode: visitsMode ? 'visits' : deliveryMode ? 'delivery' : 'selecting',
       title: presentation.headerTitle || '',
       tagline: presentation.headerTagline || '',
       packageVisitsCount: visitsMode ? presentation.packageVisitsCount : null,
@@ -5360,14 +6343,13 @@ function catalogCoverageVideos(catalog) {
     JOIN campaigns c ON c.id = v.campaign_id
     JOIN client_catalog_items ci ON ci.influencer_id = v.influencer_id AND ci.catalog_id = ?
     JOIN influencers i ON i.id = v.influencer_id AND i.archived_at IS NULL
-    WHERE lower(trim(c.company_name)) = lower(trim(?))
+    WHERE lower(trim(c.company_name)) = lower(trim(?)) AND c.active = 1 AND v.active = 1
     ORDER BY ci.position, v.updated_at DESC, v.created_at DESC, v.id`)
     .all(catalog.id, catalog.company_name || '');
 }
 
 function catalogClientPresentation(catalog) {
   if (!catalog) return null;
-  const linkedAccount = database.prepare('SELECT account_id FROM client_account_catalogs WHERE catalog_id = ?').get(catalog.id);
   const items = database.prepare(`
     SELECT i.id, i.record_json, image.content_hash AS profileImageHash
     FROM client_catalog_items ci
@@ -5390,7 +6372,7 @@ function catalogClientPresentation(catalog) {
     offerName: catalog.offer_name || catalog.company_name,
     companyName: catalog.company_name,
     brand: getBrandSnapshot(catalog),
-    decisionsEnabled: !catalog.portal_linked && !linkedAccount,
+    decisionsEnabled: true,
     showCity: Boolean(catalog.show_city !== 0),
     showCategory: Boolean(catalog.show_category !== 0),
     showDetails: Boolean(catalog.show_details !== 0),
@@ -5429,7 +6411,7 @@ function catalogClientPresentation(catalog) {
         platform,
         bestPlatform: platform ? bestPlatformValue : '',
         mainUsername,
-        decision: catalog.portal_linked || linkedAccount ? 'pending' : decisionMap.get(id) || 'pending',
+        decision: decisionMap.get(id) || 'pending',
         instagramUsername: accountVisibility.Instagram === false ? '' : instagram.username,
         instagramFollowers: accountVisibility.Instagram === false ? '' : instagram.followers,
         tiktokUsername: accountVisibility.TikTok === false ? '' : tiktok.username,
@@ -5460,20 +6442,21 @@ function normalizeCatalogExpiry(value) {
 }
 
 function publicCatalog(token, { logAccess = false } = {}) {
-  const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status, portal_linked,
+  const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status,
       show_city, show_category, show_details, show_company_work, brand_id AS brandId,
-      brand_snapshot_json AS brandSnapshotJson, expires_at AS expiresAt, active
+      brand_snapshot_json AS brandSnapshotJson, expires_at AS expiresAt, active,
+      link_status AS linkStatus
     FROM client_catalogs
     WHERE token_hash = ?`).get(tokenHash(token));
   if (!catalog) return null;
   const expired = catalog.expiresAt && Date.parse(catalog.expiresAt) <= Date.now();
   const eventType = expired ? 'expired'
-    : catalog.active && catalog.offer_status === 'published' ? 'view' : 'unavailable';
+    : catalog.active && catalog.linkStatus === 'active' && catalog.offer_status === 'published' ? 'view' : 'unavailable';
   if (logAccess) {
     database.prepare(`INSERT INTO client_catalog_access_events (catalog_id, event_type, accessed_at)
       VALUES (?, ?, ?)`).run(catalog.id, eventType, new Date().toISOString());
   }
-  if (expired || !catalog.active || catalog.offer_status !== 'published') {
+  if (expired || !catalog.active || catalog.linkStatus !== 'active' || catalog.offer_status !== 'published') {
     return { unavailable: true, expired: Boolean(expired) };
   }
   return { catalog: catalogClientPresentation(catalog), expired: false };
@@ -5530,16 +6513,6 @@ function clientCatalogSummaries() {
     });
     decidedInfluencers.set(row.catalogId, records);
   }
-  const assignedAccounts = new Map();
-  for (const row of database.prepare(`SELECT ac.catalog_id AS catalogId,
-      a.id AS accountId, a.client_name AS clientName, a.client_type AS clientType
-    FROM client_account_catalogs ac
-    JOIN client_accounts a ON a.id = ac.account_id
-    ORDER BY a.client_name COLLATE NOCASE`).all()) {
-    const assigned = assignedAccounts.get(row.catalogId) || [];
-    assigned.push({ id: row.accountId, clientName: row.clientName, clientType: row.clientType });
-    assignedAccounts.set(row.catalogId, assigned);
-  }
   const catalogWorkVideos = new Map();
   for (const row of database.prepare(`SELECT cv.catalog_id AS catalogId, v.id, v.youtube_video_id AS videoId,
       v.video_url AS url, v.title, v.active
@@ -5556,6 +6529,8 @@ function clientCatalogSummaries() {
       c.show_city AS showCity, c.show_category AS showCategory, c.show_details AS showDetails,
       c.show_company_work AS showCompanyWork,
       c.offer_name AS offerName, c.offer_status AS offerStatus,
+      c.link_ciphertext AS linkCiphertext,
+      c.link_status AS linkStatus,
       c.expires_at AS expiresAt,
       c.active, c.created_at AS createdAt, c.updated_at AS updatedAt,
       COUNT(ci.influencer_id) AS influencerCount,
@@ -5568,9 +6543,12 @@ function clientCatalogSummaries() {
   `).all().map((row) => {
     const outcome = outcomes.get(row.id) || { acceptedCount: 0, rejectedCount: 0 };
     const influencerCount = Number(row.influencerCount || 0);
+    const { linkCiphertext, ...summary } = row;
     return {
-      ...row,
+      ...summary,
       brand: getBrandSnapshot(row),
+      linkNeedsReissue: row.offerStatus === 'published' && !linkCiphertext,
+      linkStatus: row.linkStatus || '',
       active: Boolean(row.active),
       showCity: Boolean(row.showCity !== 0),
       showCategory: Boolean(row.showCategory !== 0),
@@ -5583,96 +6561,7 @@ function clientCatalogSummaries() {
       rejectedCount: outcome.rejectedCount,
       acceptedInfluencerRecords: (decidedInfluencers.get(row.id) || { accepted: [], rejected: [] }).accepted,
       rejectedInfluencers: (decidedInfluencers.get(row.id) || { accepted: [], rejected: [] }).rejected,
-      pendingCount: Math.max(influencerCount - outcome.acceptedCount - outcome.rejectedCount, 0),
-      accounts: assignedAccounts.get(row.id) || []
-    };
-  });
-}
-
-function clientOfferPresentation(account) {
-  const visibleFields = new Set(account.portalConfig?.fields?.requestApproval || []);
-  const displayMode = displayModeFor(account);
-  return database.prepare(`SELECT c.id, c.offer_name AS offerName, c.client_name AS clientName,
-      c.company_name AS companyName, c.show_city AS showCity, c.show_category AS showCategory,
-      c.show_details AS showDetails, c.offer_status AS offerStatus
-    FROM client_account_catalogs ac
-    JOIN client_catalogs c ON c.id = ac.catalog_id
-    WHERE ac.account_id = ? AND c.active = 1 AND c.offer_status = 'published'
-    ORDER BY c.updated_at DESC, c.created_at DESC`).all(account.id).map((catalog) => {
-    const decisions = database.prepare(`SELECT d.influencer_id AS influencerId, d.decision,
-        d.created_at AS updatedAt
-      FROM client_catalog_decisions d
-      JOIN client_catalog_items ci ON ci.catalog_id = d.catalog_id AND ci.influencer_id = d.influencer_id
-      WHERE d.catalog_id = ?`).all(catalog.id);
-    const decisionMap = new Map(decisions.map((row) => [row.influencerId, row]));
-    const historyRows = database.prepare(`SELECT h.influencer_id AS influencerId,
-        h.event_type AS eventType, h.previous_decision AS previousDecision,
-        h.decision, h.actor_label AS actorLabel, a.username AS actorUsername,
-        h.created_at AS createdAt
-      FROM client_catalog_decision_history h
-      LEFT JOIN client_accounts a ON a.id = h.client_account_id
-      WHERE h.catalog_id = ?
-      ORDER BY h.created_at, h.id`).all(catalog.id);
-    const historyByInfluencer = new Map();
-    for (const row of historyRows) {
-      const entries = historyByInfluencer.get(row.influencerId) || [];
-      entries.push({
-        eventType: row.eventType,
-        previousDecision: row.previousDecision || '',
-        decision: row.decision || '',
-        actor: row.actorUsername || row.actorLabel || 'العميل',
-        createdAt: row.createdAt
-      });
-      historyByInfluencer.set(row.influencerId, entries);
-    }
-    const items = database.prepare(`SELECT i.id, i.record_json AS recordJson
-      FROM client_catalog_items ci JOIN influencers i ON i.id = ci.influencer_id
-      WHERE ci.catalog_id = ? ORDER BY ci.position, i.rowid DESC`).all(catalog.id);
-    return {
-      ...catalog,
-      brand: getBrandSnapshot(catalog),
-      showCity: Boolean(catalog.showCity),
-      showCategory: Boolean(catalog.showCategory),
-      showDetails: Boolean(catalog.showDetails),
-      decisionsEnabled: displayMode === 'selecting',
-      influencers: items.map(({ id, recordJson }) => {
-        const record = JSON.parse(recordJson || '{}');
-        const accountVisibility = catalogAccountVisibilityMap(catalog.id, id, record);
-        const decision = decisionMap.get(id);
-        const bestPlatform = String(record['Best Platform'] || '').trim().toLowerCase();
-        const platformName = bestPlatform.includes('tik') ? 'TikTok'
-          : bestPlatform.includes('snap') ? 'Snapchat'
-            : bestPlatform.includes('insta') ? 'Instagram' : '';
-        const platform = platformName && accountVisibility[platformName] === false ? '' : platformName;
-        const followerField = platformName === 'TikTok' ? 'Followers Count T'
-          : platformName === 'Snapchat' ? 'Followers Count S' : 'Followers Count I';
-        const hiddenUsernames = Object.entries(catalogAccountFields)
-          .filter(([name]) => accountVisibility[name] === false)
-          .map(([, fields]) => String(record[fields.username] || '').replace(/^@/, '').trim().toLowerCase())
-          .filter(Boolean);
-        const visibleUsernames = Object.entries(catalogAccountFields)
-          .filter(([name]) => accountVisibility[name] !== false)
-          .map(([, fields]) => String(record[fields.username] || '').replace(/^@/, '').trim().toLowerCase())
-          .filter(Boolean);
-        const mainUsernameValue = primaryUsername(record);
-        const normalizedMainUsername = mainUsernameValue.replace(/^@/, '').trim().toLowerCase();
-        const mainUsername = hiddenUsernames.includes(normalizedMainUsername)
-          && !visibleUsernames.includes(normalizedMainUsername) ? '' : mainUsernameValue;
-        return {
-          influencerId: id,
-          name: String(record.Name || ''),
-          ...(displayMode !== 'selecting' || visibleFields.has('platform') ? { platform } : {}),
-          ...(displayMode !== 'existing' && visibleFields.has('username') ? { mainUsername } : {}),
-          profiles: visitProfile(record).filter((profile) => accountVisibility[profile.platform] !== false),
-          decision: displayMode === 'selecting' ? decision?.decision || 'pending' : 'pending',
-          decisionUpdatedAt: displayMode === 'selecting' ? decision?.updatedAt || '' : '',
-          history: displayMode === 'selecting' ? historyByInfluencer.get(id) || [] : [],
-          ...(displayMode === 'selecting' && visibleFields.has('followers') && platform
-            ? { followers: String(record[followerField] || '') } : {}),
-          ...(visibleFields.has('accountLink') ? { accountLink: platform ? accountLinkForRecord(record) : '' } : {}),
-          details: {}
-        };
-      })
+      pendingCount: Math.max(influencerCount - outcome.acceptedCount - outcome.rejectedCount, 0)
     };
   });
 }
@@ -5720,9 +6609,10 @@ function campaignSummaries() {
       ct.delivery_district AS deliveryDistrict, ct.delivery_address AS deliveryAddress,
       ct.delivery_map_link AS deliveryMapLink, ct.delivery_order_details AS orderDetails,
       ct.delivery_notes AS deliveryNotes,
+      ct.gift_details AS giftDetails,
       ct.visit_location AS visitLocation,
       ct.shipping_carrier AS shippingCarrier, ct.tracking_number AS trackingNumber,
-      ct.delivery_date AS deliveryDate,
+      ct.delivery_date AS deliveryDate, ct.gift_details AS giftDetails,
       ct.coverage_status AS coverageStatus,
       ct.visited_at AS visitedAt
     FROM campaign_targets ct
@@ -5769,6 +6659,7 @@ function campaignSummaries() {
       deliveryMapLink: row.deliveryMapLink || '',
       orderDetails: row.orderDetails || '',
       deliveryNotes: row.deliveryNotes || '',
+      giftDetails: row.giftDetails || '',
       shippingCarrier: row.shippingCarrier || '',
       trackingNumber: row.trackingNumber || '',
       deliveryDate: row.deliveryDate || '',
@@ -5778,7 +6669,7 @@ function campaignSummaries() {
     targets.set(row.campaignId, entries);
   }
   return database.prepare(`
-    SELECT id, campaign_name AS campaignName, company_name AS companyName,
+    SELECT id, campaign_name AS campaignName, company_name AS companyName, active,
       campaign_type AS legacyCampaignType, execution_mode AS campaignType,
       execution_mode AS executionMode, qr_enabled AS qrEnabled, service_type AS serviceType,
       field_visibility AS fieldVisibility,
@@ -5788,6 +6679,7 @@ function campaignSummaries() {
     ORDER BY updated_at DESC, created_at DESC
   `).all().map((campaign) => ({
     ...campaign,
+    active: Boolean(campaign.active),
     qrEnabled: Boolean(campaign.qrEnabled),
     fieldVisibility: normalizeCampaignVisibility(campaign.fieldVisibility, campaign.campaignType),
     schedules: schedules.get(campaign.id) || [],
@@ -5836,388 +6728,6 @@ function validateCampaignVisibility(value, campaignType, fallback) {
   return result;
 }
 
-function recordClientActivity(accountId, actor, eventType, details = {}) {
-  database.prepare(`INSERT INTO client_account_activity
-    (id, account_id, actor_user_id, actor_username, event_type, detail_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(randomBytes(16).toString('hex'), accountId, actor?.id || null, actor?.username || '',
-      eventType, JSON.stringify(details), new Date().toISOString());
-}
-
-function clientAccountSummaries() {
-  const rows = database.prepare(`SELECT a.id, a.username, a.client_name AS clientName,
-      a.email, a.company_name AS companyName, a.internal_notes AS internalNotes,
-      a.active, a.portal_config AS portalConfig,
-      a.portal_status AS portalStatus, a.client_type AS clientType, a.display_mode AS displayMode,
-      a.created_at AS createdAt,
-      a.updated_at AS updatedAt, COUNT(ac.campaign_id) AS campaignCount
-    FROM client_accounts a
-    LEFT JOIN client_account_campaigns ac ON ac.account_id = a.id
-    GROUP BY a.id ORDER BY a.created_at DESC`).all();
-  const campaigns = new Map();
-  for (const row of database.prepare(`SELECT ac.account_id AS accountId, c.id,
-    c.campaign_name AS campaignName, c.execution_mode AS campaignType
-    FROM client_account_campaigns ac JOIN campaigns c ON c.id = ac.campaign_id
-    ORDER BY c.updated_at DESC`).all()) {
-    const list = campaigns.get(row.accountId) || [];
-    list.push({ id: row.id, campaignName: row.campaignName, campaignType: row.campaignType });
-    campaigns.set(row.accountId, list);
-  }
-  const catalogs = new Map();
-  for (const row of database.prepare(`SELECT ac.account_id AS accountId, c.id,
-      c.offer_name AS offerName, c.company_name AS companyName,
-      c.offer_status AS offerStatus
-    FROM client_account_catalogs ac
-    JOIN client_catalogs c ON c.id = ac.catalog_id
-    ORDER BY c.updated_at DESC, c.created_at DESC`).all()) {
-    const list = catalogs.get(row.accountId) || [];
-    list.push({ id: row.id, offerName: row.offerName, companyName: row.companyName, offerStatus: row.offerStatus });
-    catalogs.set(row.accountId, list);
-  }
-  return rows.map((row) => ({
-    ...row,
-    active: Boolean(row.active),
-    portalConfig: validatePortalConfig(row.portalConfig, defaultPortalConfig('request-approval', row.portalStatus)),
-    portalStatus: row.portalStatus,
-    clientType: row.clientType === 'prospective' ? 'prospective' : 'current',
-    displayMode: clientDisplayModes.has(row.displayMode) ? row.displayMode
-      : row.clientType === 'prospective' ? 'prospective' : 'selecting',
-    campaignCount: Number(row.campaignCount || 0),
-    campaigns: campaigns.get(row.id) || [],
-    offers: catalogs.get(row.id) || [],
-    lastActivityAt: database.prepare(`SELECT MAX(created_at) AS activityAt FROM (
-      SELECT h.created_at FROM client_catalog_decision_history h
-      JOIN client_account_catalogs ac ON ac.catalog_id = h.catalog_id WHERE ac.account_id = ?
-      UNION ALL
-      SELECT created_at FROM client_decision_history WHERE client_account_id = ?
-      UNION ALL
-      SELECT created_at FROM client_campaign_actions WHERE client_account_id = ?
-      UNION ALL
-      SELECT created_at FROM client_account_activity WHERE account_id = ?
-    )`).get(row.id, row.id, row.id, row.id).activityAt || row.updatedAt,
-    decisionHistoryCount: Number(database.prepare(`SELECT
-      (SELECT COUNT(*) FROM client_catalog_decision_history WHERE client_account_id = ?) +
-      (SELECT COUNT(*) FROM client_decision_history WHERE client_account_id = ?) AS count`).get(row.id, row.id).count || 0)
-  }));
-}
-
-function publishedClientVisitSchedule(accountId) {
-  const schedule = database.prepare(`SELECT id FROM client_visit_schedules
-    WHERE client_account_id = ? AND status = 'published'`).get(accountId);
-  if (!schedule) return null;
-  const rows = database.prepare(`SELECT v.visit_date AS visitDate, v.visit_time AS visitTime,
-      v.city, v.branch, i.record_json AS recordJson
-    FROM client_visits v JOIN influencers i ON i.id = v.influencer_id
-    WHERE v.schedule_id = ? ORDER BY v.visit_date, v.visit_time, v.id`).all(schedule.id);
-  return {
-    visits: rows.map((row) => {
-      const record = JSON.parse(row.recordJson || '{}');
-      const profiles = visitProfile(record);
-      return {
-        name: String(record.Name || ''),
-        profiles,
-        visitDate: row.visitDate,
-        visitTime: row.visitTime,
-        city: row.city,
-        branch: row.branch
-      };
-    })
-  };
-}
-
-function existingClientInfluencers(accountId) {
-  const rows = database.prepare(`SELECT DISTINCT i.id, i.record_json AS recordJson
-    FROM influencers i
-    WHERE i.id IN (
-      SELECT ci.influencer_id FROM client_account_catalogs ac
-      JOIN client_catalog_items ci ON ci.catalog_id = ac.catalog_id
-      JOIN client_catalogs c ON c.id = ac.catalog_id AND c.active = 1 AND c.offer_status = 'published'
-      WHERE ac.account_id = ?
-      UNION
-      SELECT ct.influencer_id FROM client_account_campaigns ac
-      JOIN campaign_targets ct ON ct.campaign_id = ac.campaign_id
-      WHERE ac.account_id = ?
-    )
-    ORDER BY json_extract(i.record_json, '$.Name') COLLATE NOCASE`).all(accountId, accountId);
-  return rows.map((row) => {
-    const record = JSON.parse(row.recordJson || '{}');
-    return { name: String(record.Name || ''), profiles: visitProfile(record) };
-  });
-}
-
-function internalClientVisitSchedule(accountId) {
-  const schedule = database.prepare(`SELECT id, status, created_at AS createdAt,
-      updated_at AS updatedAt, published_at AS publishedAt
-    FROM client_visit_schedules WHERE client_account_id = ?`).get(accountId);
-  if (!schedule) return { schedule: null, visits: [] };
-  const visits = database.prepare(`SELECT v.id, v.influencer_id AS influencerId,
-      v.visit_date AS visitDate, v.visit_time AS visitTime, v.city, v.branch,
-      i.record_json AS recordJson
-    FROM client_visits v JOIN influencers i ON i.id = v.influencer_id
-    WHERE v.schedule_id = ? ORDER BY v.visit_date, v.visit_time, v.id`).all(schedule.id)
-    .map((visit) => {
-      const record = JSON.parse(visit.recordJson || '{}');
-      return {
-        id: visit.id, influencerId: visit.influencerId,
-        name: String(record.Name || ''),
-        profiles: visitProfile(record),
-        visitDate: visit.visitDate, visitTime: visit.visitTime,
-        city: visit.city, branch: visit.branch
-      };
-    });
-  return { schedule, visits };
-}
-
-function ensureClientVisitSchedule(accountId) {
-  let schedule = database.prepare('SELECT id, status FROM client_visit_schedules WHERE client_account_id = ?').get(accountId);
-  if (!schedule) {
-    const now = new Date().toISOString();
-    const id = randomBytes(16).toString('hex');
-    database.prepare(`INSERT INTO client_visit_schedules
-      (id, client_account_id, status, created_at, updated_at) VALUES (?, ?, 'draft', ?, ?)`)
-      .run(id, accountId, now, now);
-    schedule = { id, status: 'draft' };
-  }
-  return schedule;
-}
-
-function validateClientVisitPayload(body) {
-  const influencerId = String(body.influencerId || '');
-  const visitDate = String(body.visitDate || '');
-  const visitTime = parseImportTime(body.visitTime);
-  const city = String(body.city || '').trim();
-  const branch = String(body.branch || '').trim();
-  if (!/^[a-f0-9]{32}$/i.test(influencerId)
-    || parseImportDate(visitDate) !== visitDate
-    || !visitTime || visitTime !== String(body.visitTime || '').trim()
-    || city.length > 100 || branch.length > 150) {
-    throw Object.assign(new Error('يلزم اختيار مؤثر موجود وتاريخ ووقت صالحين؛ المدينة والفرع اختياريان.'), { status: 400 });
-  }
-  if (!database.prepare('SELECT 1 FROM influencers WHERE id = ?').get(influencerId)) {
-    throw Object.assign(new Error('المؤثر المحدد غير موجود في قاعدة البيانات.'), { status: 400 });
-  }
-  return { influencerId, visitDate, visitTime, city, branch };
-}
-
-function clientPortalBrand(account) {
-  const brands = database.prepare(`SELECT c.brand_id AS brandId,
-      c.brand_snapshot_json AS brandSnapshotJson, c.updated_at AS updatedAt
-    FROM client_account_catalogs ac
-    JOIN client_catalogs c ON c.id = ac.catalog_id
-    WHERE ac.account_id = ? AND c.active = 1 AND c.offer_status = 'published'
-    UNION ALL
-    SELECT p.brand_id AS brandId, p.brand_snapshot_json AS brandSnapshotJson,
-      c.updated_at AS updatedAt
-    FROM campaign_presentations p
-    JOIN campaigns c ON c.id = p.campaign_id
-    WHERE p.client_account_id = ? AND p.active = 1
-    ORDER BY updatedAt DESC`).all(account.id, account.id);
-  const brandIds = new Set(brands.map((row) => row.brandId || 'fkretk'));
-  if (brandIds.size > 1) return {
-    id: 'neutral', nameAr: 'بوابة العميل', nameEn: 'Client Portal',
-    primaryColor: '#627269', secondaryColor: '#FFFFFF', accentColor: '#627269',
-    logoPath: '', logoMode: 'text-placeholder', contactEmail: ''
-  };
-  if (!brands.length) return defaultBrandSettings.fkretk;
-  return getBrandSnapshot(brands[0]);
-}
-
-function clientCampaignPresentation(account, { preview = false } = {}) {
-  const portalConfig = account.portalConfig
-    ? validatePortalConfig(account.portalConfig, defaultPortalConfig('request-approval', account.portalStatus))
-    : defaultPortalConfig();
-  if (portalConfig.status !== 'published' && !preview) {
-    throw Object.assign(new Error('بوابة العميل غير منشورة بعد.'), { status: 403 });
-  }
-  const campaigns = database.prepare(`SELECT c.id, c.campaign_name AS campaignName,
-      c.company_name AS companyName, c.execution_mode AS campaignType,
-      c.execution_mode AS executionMode,
-      c.service_type AS serviceType, c.start_date AS startDate, c.end_date AS endDate
-    FROM client_account_campaigns ac
-    JOIN campaigns c ON c.id = ac.campaign_id
-    WHERE ac.account_id = ? ORDER BY c.updated_at DESC, c.created_at DESC`).all(account.id);
-  const displayMode = displayModeFor(account);
-  const visitSchedule = displayMode === 'existing'
-    ? publishedClientVisitSchedule(account.id)
-    : null;
-  return {
-    brand: clientPortalBrand(account),
-    client: {
-      clientName: account.clientName,
-      companyName: account.companyName,
-      clientType: displayMode === 'prospective' ? 'prospective' : 'current',
-      displayMode
-    },
-    portal: {
-      template: portalConfig.template,
-      status: portalConfig.status,
-      sections: displayMode === 'selecting'
-        ? portalConfig.sections.filter((section) => section !== 'visitSchedule')
-        : displayMode === 'prospective' ? ['requestApproval'] : [],
-      fields: portalConfig.fields,
-      actions: displayMode === 'selecting'
-        ? { ...portalConfig.actions, allowDecisions: true, allowRevert: true,
-          allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-        : { ...portalConfig.actions, allowDecisions: false, allowRevert: false,
-          allowVisitConfirmation: false, allowVisitChangeRequest: false, allowShippingFollowUp: false }
-    },
-    offers: displayMode === 'existing' ? [] : clientOfferPresentation(account),
-    clientInfluencers: displayMode === 'existing' ? existingClientInfluencers(account.id) : [],
-    visits: visitSchedule,
-    campaigns: displayMode !== 'selecting' ? [] : campaigns.map((campaign) => {
-      const targets = database.prepare(`SELECT i.id AS influencerId,
-          i.record_json AS recordJson,
-          ct.execution_type AS executionType,
-          ct.visit_date AS visitDate, ct.visit_time AS visitTime,
-          ct.visit_city AS visitCity, ct.visit_branch AS visitBranch,
-          ct.visit_address AS visitAddress, ct.visit_status AS visitStatus,
-          ct.visit_notes AS visitNotes, ct.coverage_notes AS coverageNotes,
-          ct.visit_location AS visitLocation, ct.shipping_status AS shippingStatus,
-          ct.delivery_recipient_name AS recipientName,
-          ct.delivery_recipient_phone AS recipientPhone,
-          ct.delivery_courier_contact AS courierContact,
-          ct.delivery_city AS deliveryCity, ct.delivery_district AS deliveryDistrict,
-          ct.delivery_address AS deliveryAddress, ct.delivery_map_link AS deliveryMapLink,
-          ct.delivery_order_details AS orderDetails, ct.delivery_notes AS deliveryNotes,
-          ct.shipping_carrier AS shippingCarrier, ct.tracking_number AS trackingNumber,
-          ct.delivery_date AS deliveryDate, ct.coverage_status AS coverageStatus,
-          ct.visited_at AS visitedAt, d.decision
-        FROM campaign_targets ct
-        JOIN influencers i ON i.id = ct.influencer_id
-        LEFT JOIN campaign_target_decisions d
-          ON d.campaign_id = ct.campaign_id AND d.influencer_id = ct.influencer_id
-          AND d.client_account_id = ?
-        WHERE ct.campaign_id = ? ORDER BY ct.position`).all(account.id, campaign.id);
-      const executionTypes = new Set(targets.map((target) => target.executionType === 'delivery' ? 'delivery' : 'visit'));
-      const historyRows = database.prepare(`SELECT h.influencer_id AS influencerId,
-          h.event_type AS eventType, h.previous_decision AS previousDecision,
-          h.decision, h.created_at AS createdAt, a.username AS actorUsername
-        FROM client_decision_history h
-        LEFT JOIN client_accounts a ON a.id = h.client_account_id
-        WHERE h.client_account_id = ? AND h.campaign_id = ?
-        ORDER BY h.created_at, h.id`).all(account.id, campaign.id);
-      const history = new Map();
-      for (const entry of historyRows) {
-        const entries = history.get(entry.influencerId) || [];
-        entries.push({
-          eventType: entry.eventType,
-          previousDecision: entry.previousDecision || '',
-          decision: entry.decision || '',
-          actorUsername: entry.actorUsername || '',
-          createdAt: entry.createdAt
-        });
-        history.set(entry.influencerId, entries);
-      }
-      const actionRows = database.prepare(`SELECT influencer_id AS influencerId,
-          action_type AS actionType, details, created_at AS createdAt
-        FROM client_campaign_actions
-        WHERE client_account_id = ? AND campaign_id = ?
-        ORDER BY created_at, id`).all(account.id, campaign.id);
-      const actionHistory = new Map();
-      for (const entry of actionRows) {
-        const entries = actionHistory.get(entry.influencerId) || [];
-        entries.push({ actionType: entry.actionType, details: entry.details, createdAt: entry.createdAt });
-        actionHistory.set(entry.influencerId, entries);
-      }
-      const activeSections = portalConfig.sections;
-      const showRequest = activeSections.includes('requestApproval');
-      const showReport = activeSections.includes('campaignReport');
-      const presentedTargets = targets.map((target) => {
-        const executionType = target.executionType === 'delivery' ? 'delivery' : 'visit';
-        const sectionKey = executionType === 'visit' ? 'visitSchedule' : 'deliveryCampaign';
-        const campaignFields = portalConfig.fields[sectionKey] || [];
-        const showCampaignDetails = activeSections.includes(sectionKey) && sectionKey !== 'visitSchedule';
-        const record = JSON.parse(target.recordJson || '{}');
-        const bestPlatform = String(record['Best Platform'] || '');
-        const isTikTok = /tik/i.test(bestPlatform);
-        const isSnapchat = /snap/i.test(bestPlatform);
-        const isInstagram = /insta/i.test(bestPlatform);
-        const handle = String(record.Main_Username || '').replace(/^@/, '');
-        const accountHandle = String(isTikTok ? record['Username T'] : isSnapchat ? record.Username : isInstagram ? record['Username I'] : '').replace(/^@/, '');
-        const followerField = isTikTok ? 'Followers Count T' : isSnapchat ? 'Followers Count S' : 'Followers Count I';
-        const profile = {};
-        if (showRequest) {
-          for (const field of portalConfig.fields.requestApproval) {
-            if (field === 'name') profile.name = String(record.Name || '');
-            else if (field === 'username') profile.username = handle;
-            else if (field === 'platform') profile.platform = bestPlatform;
-            else if (field === 'accountLink' && accountHandle) {
-              const host = isTikTok ? 'www.tiktok.com/@' : isSnapchat ? 'www.snapchat.com/add/' : 'www.instagram.com/';
-              profile.accountLink = `https://${host}${encodeURIComponent(accountHandle)}`;
-            } else if (field === 'followers') profile.followers = String(record[followerField] || '');
-            // Never expose internal costs or notes through the client portal.
-          }
-        }
-        const presented = {
-          influencerId: target.influencerId,
-          executionType,
-          decision: target.decision || 'pending',
-          history: history.get(target.influencerId) || [],
-          clientActions: actionHistory.get(target.influencerId) || []
-        };
-        if (showRequest) presented.profile = profile;
-        if (showCampaignDetails) {
-          for (const field of campaignFields) {
-            if (field === 'name') presented.name = String(record.Name || '');
-            else if (field === 'username') presented.username = handle;
-            else if (field === 'visitDate') presented.visitDate = target.visitDate || '';
-            else if (field === 'visitTime') presented.visitTime = target.visitTime || '';
-            else if (field === 'visitCity') presented.visitCity = target.visitCity || '';
-            else if (field === 'visitBranch') presented.visitBranch = target.visitBranch || '';
-            else if (field === 'visitAddress') presented.visitAddress = target.visitAddress || target.visitLocation || '';
-            else if (field === 'visitStatus') presented.visitStatus = target.visitStatus || 'pending_confirmation';
-            else if (field === 'visitNotes') presented.visitNotes = target.visitNotes || '';
-            else if (field === 'coverageStatus') presented.coverageStatus = target.coverageStatus || 'pending';
-            else if (field === 'coverageNotes') presented.coverageNotes = target.coverageNotes || '';
-            else if (field === 'recipientName') presented.recipientName = target.recipientName || '';
-            else if (field === 'recipientPhone') presented.recipientPhone = target.recipientPhone || '';
-            else if (field === 'courierContact') presented.courierContact = target.courierContact || '';
-            else if (field === 'deliveryCity') presented.deliveryCity = target.deliveryCity || '';
-            else if (field === 'deliveryDistrict') presented.deliveryDistrict = target.deliveryDistrict || '';
-            else if (field === 'deliveryAddress') presented.deliveryAddress = target.deliveryAddress || '';
-            else if (field === 'deliveryMapLink') presented.deliveryMapLink = target.deliveryMapLink || '';
-            else if (field === 'orderDetails') presented.orderDetails = target.orderDetails || '';
-            else if (field === 'deliveryNotes') presented.deliveryNotes = target.deliveryNotes || '';
-            else if (field === 'shippingStatus') presented.shippingStatus = target.shippingStatus || 'pending_preparation';
-            else if (field === 'shippingCarrier') presented.shippingCarrier = target.shippingCarrier || '';
-            else if (field === 'trackingNumber') presented.trackingNumber = target.trackingNumber || '';
-            else if (field === 'deliveryDate') presented.deliveryDate = target.deliveryDate || '';
-          }
-        }
-        if (showReport) {
-          const reportFields = portalConfig.fields.campaignReport;
-          presented.report = {};
-          if (reportFields.includes('campaignSummary')) presented.report.campaignSummary = `${campaign.campaignName} · ${campaign.startDate} – ${campaign.endDate}`;
-          if (reportFields.includes('targetCount')) presented.report.targetCount = targets.length;
-          if (reportFields.includes('coverageSummary')) presented.report.coverageSummary = {
-            completed: targets.filter((row) => row.coverageStatus === 'completed').length,
-            pending: targets.filter((row) => row.coverageStatus === 'pending').length,
-            notCompleted: targets.filter((row) => row.coverageStatus === 'not_completed').length
-          };
-          if (reportFields.includes('deliverySummary') && executionTypes.has('delivery')) presented.report.deliverySummary = {
-            pendingPreparation: targets.filter((row) => row.executionType === 'delivery' && ['not_shipped', 'pending_preparation'].includes(row.shippingStatus)).length,
-            ready: targets.filter((row) => row.executionType === 'delivery' && row.shippingStatus === 'ready').length,
-            shipped: targets.filter((row) => row.executionType === 'delivery' && ['in_progress', 'shipped'].includes(row.shippingStatus)).length,
-            delivered: targets.filter((row) => row.executionType === 'delivery' && row.shippingStatus === 'delivered').length,
-            failed: targets.filter((row) => row.executionType === 'delivery' && row.shippingStatus === 'failed').length
-          };
-        }
-        return presented;
-      });
-      return {
-        ...campaign,
-        sections: activeSections.filter((section) => {
-          if (section === 'visitSchedule') return false;
-          if (section === 'deliveryCampaign') return executionTypes.has('delivery');
-          return true;
-        }),
-        actions: portalConfig.actions,
-        targets: presentedTargets
-      };
-    })
-  };
-}
-
 function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
   const rawTargets = Array.isArray(body.targets) ? body.targets : [];
   const targetIds = Array.isArray(body.targetIds) ? body.targetIds : rawTargets.map((target) => target?.id);
@@ -6250,6 +6760,7 @@ function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
     const deliveryMapLink = String(detail.deliveryMapLink || '').trim();
     const orderDetails = String(detail.orderDetails || '').trim();
     const deliveryNotes = String(detail.deliveryNotes || '').trim();
+    const giftDetails = String(detail.giftDetails || '').trim();
     const shippingCarrier = String(detail.shippingCarrier || '').trim();
     const trackingNumber = String(detail.trackingNumber || '').trim();
     const deliveryDate = String(detail.deliveryDate || '').trim();
@@ -6264,7 +6775,7 @@ function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
       [visitCity,100], [visitBranch,150], [visitLocation,500], [visitAddress,500], [visitNotes,2000], [coverageNotes,2000],
       [recipientName,150], [recipientPhone,40], [courierContact,150], [deliveryCity,100],
       [deliveryDistrict,120], [deliveryAddress,500], [deliveryMapLink,1000], [orderDetails,2000],
-      [deliveryNotes,2000], [shippingCarrier,100], [trackingNumber,150]
+      [deliveryNotes,2000], [giftDetails,2000], [shippingCarrier,100], [trackingNumber,150]
     ];
     if (lengths.some(([value, max]) => value.length > max)) throw Object.assign(new Error('أحد تفاصيل الزيارة أو التوصيل يتجاوز الحد المسموح.'), { status: 400 });
     if (deliveryMapLink) {
@@ -6305,6 +6816,7 @@ function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
       deliveryMapLink: executionType === 'delivery' ? deliveryMapLink : '',
       orderDetails: executionType === 'delivery' ? orderDetails : '',
       deliveryNotes: executionType === 'delivery' ? deliveryNotes : '',
+      giftDetails: executionType === 'delivery' ? giftDetails : '',
       shippingCarrier: executionType === 'delivery' ? shippingCarrier : '',
       trackingNumber: executionType === 'delivery' ? trackingNumber : '',
       deliveryDate: executionType === 'delivery' ? deliveryDate : '',
@@ -6375,10 +6887,28 @@ function saveInfluencer(id, record) {
   }
   deriveMainAccountFields(record, fallback);
   const phoneKey = normalizePhone(record);
-  database.prepare(`
-    INSERT INTO influencers (id, record_json, phone_key) VALUES (?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET record_json = excluded.record_json, phone_key = excluded.phone_key
-  `).run(id, JSON.stringify(record), phoneKey);
+  if (!existing && influencerQrSchemaReady) {
+    const credentials = newPublicVisitCheckinCredentials();
+    if (credentials) {
+      const qrId = randomBytes(16).toString('hex');
+      const qrUrl = `/visit-checkin/${decryptLinkToken(credentials.linkCiphertext)}`;
+      database.prepare(`
+        INSERT INTO influencers
+          (id, record_json, phone_key, qr_token_hash, qr_link_ciphertext, qr_id, qr_url, qr_enabled, qr_issued_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+      `).run(id, JSON.stringify(record), phoneKey, credentials.tokenHash,
+        credentials.linkCiphertext, qrId, qrUrl, new Date().toISOString());
+    } else {
+      database.prepare(`
+        INSERT INTO influencers (id, record_json, phone_key) VALUES (?, ?, ?)
+      `).run(id, JSON.stringify(record), phoneKey);
+    }
+  } else {
+    database.prepare(`
+      INSERT INTO influencers (id, record_json, phone_key) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET record_json = excluded.record_json, phone_key = excluded.phone_key
+    `).run(id, JSON.stringify(record), phoneKey);
+  }
   return { ...record, id };
 }
 
@@ -6469,7 +6999,17 @@ function allowResetAttempt(ip, action, limit, windowMs) {
 async function handleApi(request, response, url) {
   const pathname = url.pathname;
   const method = request.method || 'GET';
+  if (/^\/api\/client-(?:accounts|portal)(?:\/|$)/.test(pathname)
+    || pathname === '/api/client-portal-templates' || pathname.startsWith('/api/client-portal-templates/')) {
+    json(response, 410, { error: 'واجهات حسابات العملاء القديمة لم تعد متاحة. استخدم روابط العروض العامة المستقلة.' });
+    return;
+  }
   const usersCount = database.prepare('SELECT COUNT(*) AS count FROM users').get().count;
+
+  if (pathname === '/api/app-info' && method === 'GET') {
+    json(response, 200, { version: appVersion, commit: appCommit });
+    return;
+  }
 
   if (method !== 'GET' && !verifySameOrigin(request)) {
     json(response, 403, { error: 'تم رفض الطلب لمصدر غير موثوق. تأكد أن FIKRATAK_ALLOWED_ORIGINS يطابق عنوان HTTPS في المتصفح تمامًا، بما في ذلك www إن وُجدت، ثم أعد تشغيل الخدمة.' });
@@ -6481,10 +7021,10 @@ async function handleApi(request, response, url) {
     const logo = database.prepare(`SELECT logo.mime_type AS mimeType, logo.file_data AS fileData
       FROM campaign_presentations p
       JOIN campaign_presentation_client_logos logo ON logo.presentation_id = p.id
-      JOIN campaigns c ON c.id = p.campaign_id AND c.execution_mode IN ('visit', 'mix')
-      JOIN client_account_campaigns ac ON ac.campaign_id = c.id AND ac.account_id = p.client_account_id
-      JOIN client_accounts a ON a.id = p.client_account_id AND a.active = 1
-      WHERE p.token_hash = ? AND p.active = 1`).get(tokenHash(presentationLogoMatch[1]));
+      JOIN campaigns c ON c.id = p.campaign_id AND c.execution_mode IN ('visit', 'delivery', 'mix')
+        AND (c.active = 1 OR p.presentation_mode = 'visits')
+      WHERE p.token_hash = ? AND p.active = 1 AND p.link_status = 'active'`)
+      .get(tokenHash(presentationLogoMatch[1]));
     if (!logo) { json(response, 404, { error: 'شعار العميل غير متاح.' }); return; }
     response.writeHead(200, {
       'Content-Type': logo.mimeType,
@@ -6497,10 +7037,304 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  const publicVisitScheduleMatch = pathname.match(/^\/api\/public-visit-schedules\/([A-Za-z0-9_-]{40,60})$/);
+  if (publicVisitScheduleMatch && method === 'GET') {
+    const schedule = publicVisitSchedule(publicVisitScheduleMatch[1]);
+    if (!schedule) { json(response, 404, { error: 'هذا الرابط غير متاح حالياً' }); return; }
+    json(response, 200, schedule);
+    return;
+  }
+
+  const publicVisitCheckinMatch = pathname.match(/^\/api\/public-visit-checkin\/([A-Za-z0-9_-]{40,60})$/);
+  if (publicVisitCheckinMatch && method === 'POST') {
+    const token = publicVisitCheckinMatch[1];
+    if (!visitQrSchemaReady) {
+      json(response, 200, { status: 'invalid' });
+      return;
+    }
+    let target = database.prepare(`SELECT v.id, v.visit_date AS visitDate,
+        v.status_override AS statusOverride, v.confirmed_at AS confirmedAt,
+        v.qr_enabled AS qrEnabled, i.record_json AS recordJson,
+        s.active AS scheduleActive, s.status AS scheduleStatus
+      FROM public_visits v
+      JOIN public_visit_schedules s ON s.id = v.schedule_id
+      JOIN influencers i ON i.id = v.influencer_id
+      WHERE v.qr_token_hash = ? AND i.archived_at IS NULL`)
+      .get(tokenHash(token));
+    if (!target && influencerQrSchemaReady) {
+      const influencer = database.prepare(`SELECT id, record_json AS recordJson, qr_enabled AS qrEnabled
+        FROM influencers
+        WHERE qr_token_hash = ? AND archived_at IS NULL`)
+        .get(tokenHash(token));
+      if (influencer) {
+        const now = riyadhClock();
+        const appointment = publicInfluencerQrAppointments(influencer.id, now)[0];
+        if (appointment) {
+          target = {
+            id: appointment.visitId,
+            visitDate: appointment.visitDate,
+            visitTime: appointment.visitTime,
+            visitEndTime: appointment.visitEndTime,
+            visitBranch: appointment.branchName,
+            placeName: appointment.placeName,
+            brandName: appointment.brandName,
+            city: appointment.city,
+            statusOverride: appointment.statusOverride || null,
+            confirmedAt: appointment.confirmedAt || null,
+            qrEnabled: Boolean(influencer.qrEnabled),
+            recordJson: influencer.recordJson,
+            scheduleActive: 1,
+            scheduleStatus: 'published',
+            permanentInfluencerId: influencer.id
+          };
+        } else {
+          target = {
+            id: '', visitDate: now.date, statusOverride: null, confirmedAt: null,
+            qrEnabled: Boolean(influencer.qrEnabled), recordJson: influencer.recordJson,
+            scheduleActive: 1, scheduleStatus: 'published', permanentNoVisit: true,
+            permanentInfluencerId: influencer.id
+          };
+        }
+      }
+    }
+    const address = requestAddress(request);
+    const allowed = addPublicVisitCheckinAttempt(address);
+    if (!allowed) {
+      if (target) {
+        const attemptedAt = new Date().toISOString();
+        if (target.permanentNoVisit) {
+          database.prepare(`INSERT INTO influencer_qr_scan_attempts
+            (id, influencer_id, outcome, reason, attempted_at, device_type)
+            VALUES (?, ?, 'rate_limited', 'rate_limited', ?, ?)`)
+            .run(randomBytes(16).toString('hex'), target.permanentInfluencerId,
+              attemptedAt, visitDeviceType(request.headers['user-agent']));
+        } else {
+        database.prepare(`INSERT INTO public_visit_scan_attempts
+          (id, visit_id, outcome, reason, attempted_at, geolocation_status, device_type)
+          VALUES (?, ?, 'rejected', 'rate_limited', ?, 'unavailable', ?)`)
+          .run(randomBytes(16).toString('hex'), target.id, attemptedAt,
+            visitDeviceType(request.headers['user-agent']));
+        }
+      }
+      json(response, 200, { status: 'invalid' });
+      return;
+    }
+    if (!target) {
+      json(response, 200, { status: 'invalid' });
+      return;
+    }
+    if (target.permanentNoVisit) {
+      const attemptedAt = new Date().toISOString();
+      database.prepare(`INSERT INTO influencer_qr_scan_attempts
+        (id, influencer_id, outcome, reason, attempted_at, device_type)
+        VALUES (?, ?, 'no_visit', 'no_visit_today', ?, ?)`)
+        .run(randomBytes(16).toString('hex'), target.permanentInfluencerId,
+          attemptedAt, visitDeviceType(request.headers['user-agent']));
+      json(response, 200, { status: 'no_visit', message: 'لا توجد زيارة مؤهلة اليوم' });
+      return;
+    }
+    if (target.permanentInfluencerId) {
+      let body = {};
+      try { body = await readJson(request); } catch {}
+      const attemptedAt = new Date().toISOString();
+      const latitude = Number(body.latitude);
+      const longitude = Number(body.longitude);
+      const accuracy = Number(body.accuracy);
+      const validGeo = body.locationAvailable === true
+        && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
+        && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180
+        && Number.isFinite(accuracy) && accuracy >= 0;
+      const record = JSON.parse(target.recordJson || '{}');
+      const deviceType = visitDeviceType(request.headers['user-agent']);
+      if (!target.qrEnabled || !target.scheduleActive || target.scheduleStatus !== 'published') {
+        database.prepare(`INSERT INTO influencer_qr_scan_attempts
+          (id, influencer_id, visit_id, outcome, reason, attempted_at, device_type, latitude, longitude, accuracy)
+          VALUES (?, ?, ?, 'invalid', 'code_disabled', ?, ?, ?, ?, ?)`)
+          .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
+            attemptedAt, deviceType, validGeo ? latitude : null, validGeo ? longitude : null,
+            validGeo ? accuracy : null);
+        json(response, 200, { status: 'invalid', message: 'الكود غير صالح أو موقوف' });
+        return;
+      }
+      if (target.statusOverride === 'cancelled') {
+        database.prepare(`INSERT INTO influencer_qr_scan_attempts
+          (id, influencer_id, visit_id, outcome, reason, attempted_at, device_type, latitude, longitude, accuracy)
+          VALUES (?, ?, ?, 'cancelled', 'cancelled', ?, ?, ?, ?, ?)`)
+          .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
+            attemptedAt, deviceType, validGeo ? latitude : null, validGeo ? longitude : null,
+            validGeo ? accuracy : null);
+        json(response, 200, { status: 'cancelled', message: 'الزيارة ملغاة' });
+        return;
+      }
+      if (target.confirmedAt || target.statusOverride === 'completed') {
+        database.prepare(`INSERT INTO influencer_qr_scan_attempts
+          (id, influencer_id, visit_id, outcome, reason, attempted_at, device_type)
+          VALUES (?, ?, ?, 'already_confirmed', 'already_confirmed', ?, ?)`)
+          .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
+            attemptedAt, deviceType);
+        json(response, 200, {
+          status: 'already_confirmed',
+          message: 'تم التأكيد مسبقاً',
+          influencerName: String(record.Name || ''),
+          restaurantName: String(target.placeName || target.visitBranch || ''),
+          branchName: String(target.visitBranch || ''),
+          visitDate: String(target.visitDate || ''),
+          visitTime: String(target.visitTime || '')
+        });
+        return;
+      }
+      database.exec('BEGIN IMMEDIATE');
+      let confirmed = false;
+      try {
+        if (target.id && !target.id.includes(':')) {
+          const update = database.prepare(`UPDATE public_visits SET confirmed_at = ?,
+            confirmation_source = 'qr', confirmation_actor_username = 'QR',
+            updated_at = ? WHERE id = ? AND confirmed_at IS NULL
+            AND COALESCE(status_override, '') != 'cancelled'`);
+          confirmed = update.run(attemptedAt, attemptedAt, target.id).changes > 0;
+        } else if (target.id && target.id.includes(':')) {
+          const [campaignId, influencerId] = target.id.split(':');
+          const update = database.prepare(`UPDATE campaign_targets SET visit_status = 'completed',
+            visited_at = COALESCE(visited_at, ?), confirmation_source = 'qr',
+            confirmation_actor_username = 'QR', updated_at = ? WHERE campaign_id = ? AND influencer_id = ?
+            AND COALESCE(visit_status, '') != 'cancelled' AND COALESCE(visit_status, '') != 'completed'`);
+          confirmed = update.run(attemptedAt, attemptedAt, campaignId, influencerId).changes > 0;
+        }
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+      if (!confirmed) {
+        database.prepare(`INSERT INTO influencer_qr_scan_attempts
+          (id, influencer_id, visit_id, outcome, reason, attempted_at, device_type)
+          VALUES (?, ?, ?, 'already_confirmed', 'already_confirmed', ?, ?)`)
+          .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
+            attemptedAt, deviceType);
+        json(response, 200, { status: 'already_confirmed', message: 'تم التأكيد مسبقاً' });
+        return;
+      }
+      database.prepare(`INSERT INTO influencer_qr_scan_attempts
+        (id, influencer_id, visit_id, outcome, reason, attempted_at, device_type, latitude, longitude, accuracy)
+        VALUES (?, ?, ?, 'confirmed', 'scan_registered', ?, ?, ?, ?, ?)`)
+        .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
+          attemptedAt, deviceType, validGeo ? latitude : null, validGeo ? longitude : null,
+          validGeo ? accuracy : null);
+      json(response, 200, {
+        status: 'confirmed',
+        message: 'تم تأكيد الزيارة',
+        influencerName: String(record.Name || ''),
+        influencerImage: profileImageSourceUrl(record) || '',
+        brandName: String(target.brandName || defaultBrandSettings.fkretk.nameAr),
+        restaurantName: String(target.placeName || target.scheduleTitle || target.clientName || target.visitBranch || ''),
+        branchName: String(target.visitBranch || ''),
+        city: String(target.city || ''),
+        visitDate: String(target.visitDate || ''),
+        visitTime: String(target.visitTime || ''),
+        visitEndTime: String(target.visitEndTime || '')
+      });
+      return;
+    }
+    let body;
+    try { body = await readJson(request); }
+    catch {
+      const attemptedAt = new Date().toISOString();
+      database.prepare(`INSERT INTO public_visit_scan_attempts
+        (id, visit_id, outcome, reason, attempted_at, geolocation_status, device_type)
+        VALUES (?, ?, 'rejected', 'invalid_payload', ?, 'unavailable', ?)`)
+        .run(randomBytes(16).toString('hex'), target.id, attemptedAt,
+          visitDeviceType(request.headers['user-agent']));
+      json(response, 200, { status: 'invalid' });
+      return;
+    }
+
+    const attemptedAt = new Date().toISOString();
+    if (!target.qrEnabled || !target.scheduleActive || target.scheduleStatus !== 'published') {
+      database.prepare(`INSERT INTO public_visit_scan_attempts
+        (id, visit_id, outcome, reason, attempted_at, geolocation_status, device_type)
+        VALUES (?, ?, 'rejected', 'code_disabled', ?, 'unavailable', ?)`)
+        .run(randomBytes(16).toString('hex'), target.id, attemptedAt,
+          visitDeviceType(request.headers['user-agent']));
+      json(response, 200, { status: 'invalid', message: 'الكود غير صالح أو موقوف' });
+      return;
+    }
+    const latitude = Number(body.latitude);
+    const longitude = Number(body.longitude);
+    const accuracy = Number(body.accuracy);
+    const geoTimestamp = Number(body.geoTimestamp);
+    const validGeo = body.locationAvailable === true
+      && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
+      && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180
+      && Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= 100000
+      && Number.isFinite(geoTimestamp)
+      && geoTimestamp >= Date.now() - 10 * 60 * 1000
+      && geoTimestamp <= Date.now() + 30 * 1000;
+    const deviceType = visitDeviceType(request.headers['user-agent']);
+    const scanLocation = validGeo ? {
+      latitude, longitude, accuracy, geolocationAt: new Date(geoTimestamp).toISOString()
+    } : { latitude: null, longitude: null, accuracy: null, geolocationAt: null };
+    const insertAttempt = (outcome, reason = '') => {
+      database.prepare(`INSERT INTO public_visit_scan_attempts
+        (id, visit_id, outcome, reason, attempted_at, latitude, longitude, accuracy,
+         geolocation_at, geolocation_status, device_type)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(randomBytes(16).toString('hex'), target.id, outcome, reason, attemptedAt,
+          scanLocation.latitude, scanLocation.longitude, scanLocation.accuracy,
+          scanLocation.geolocationAt, validGeo ? 'available' : 'unavailable', deviceType);
+      if (target.permanentInfluencerId) {
+        const permanentOutcome = outcome === 'accepted' ? 'confirmed'
+          : outcome === 'already_confirmed' ? 'already_confirmed'
+          : reason === 'cancelled' ? 'cancelled' : 'invalid';
+        database.prepare(`INSERT INTO influencer_qr_scan_attempts
+          (id, influencer_id, visit_id, outcome, reason, attempted_at, device_type, latitude, longitude, accuracy)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
+            permanentOutcome, reason, attemptedAt, deviceType,
+            scanLocation.latitude, scanLocation.longitude, scanLocation.accuracy);
+      }
+    };
+
+    if (target.statusOverride === 'cancelled') {
+      insertAttempt('rejected', 'cancelled');
+      json(response, 200, { status: 'cancelled', message: 'الزيارة ملغاة' });
+      return;
+    }
+    if (!isVisitDateTodayInRiyadh(target.visitDate)) {
+      insertAttempt('rejected', 'wrong_visit_day');
+      json(response, 200, { status: 'wrong_day', message: 'خارج وقت الزيارة' });
+      return;
+    }
+    if (target.confirmedAt || target.statusOverride === 'completed') {
+      insertAttempt('already_confirmed', 'already_confirmed');
+      json(response, 200, { status: 'already_confirmed', message: 'تم تأكيد الزيارة مسبقاً' });
+      return;
+    }
+
+    const influencerName = String(JSON.parse(target.recordJson || '{}').Name || '').slice(0, 150);
+    database.prepare(`UPDATE public_visits SET confirmed_at = ?, confirmation_source = 'qr',
+      confirmation_actor_user_id = NULL, confirmation_actor_username = 'QR',
+      confirmation_reason = '', status_override = CASE WHEN status_override = 'not_done' THEN NULL ELSE status_override END,
+      status_override_updated_at = CASE WHEN status_override = 'not_done' THEN NULL ELSE status_override_updated_at END,
+      updated_at = ? WHERE id = ? AND confirmed_at IS NULL AND COALESCE(status_override, '') != 'cancelled'`)
+      .run(attemptedAt, attemptedAt, target.id);
+    const changed = database.prepare('SELECT changes() AS count').get().count;
+    if (!changed) {
+      insertAttempt('already_confirmed', 'already_confirmed');
+      json(response, 200, { status: 'already_confirmed', message: 'تم تأكيد الزيارة مسبقاً' });
+      return;
+    }
+    insertAttempt('accepted');
+    recordPublicVisitChange({
+      visitId: target.id, eventType: 'qr_confirm', eventAt: attemptedAt
+    });
+    json(response, 200, { status: 'confirmed', message: 'تم تأكيد الزيارة', influencerName });
+    return;
+  }
+
   const publicPresentationMatch = pathname.match(/^\/api\/campaign-presentations\/([A-Za-z0-9_-]{40,60})$/);
   if (publicPresentationMatch && method === 'GET') {
     const presentation = readPresentation(publicPresentationMatch[1]);
-    if (!presentation) { json(response, 404, { error: 'العرض غير متاح.' }); return; }
+    if (!presentation) { json(response, 404, { error: 'هذا الرابط غير متاح حالياً' }); return; }
     json(response, 200, presentation);
     return;
   }
@@ -6520,14 +7354,9 @@ async function handleApi(request, response, url) {
   if (publicDecisionsMatch && method === 'POST') {
     const result = publicCatalog(publicDecisionsMatch[1]);
     if (!result?.catalog) { json(response, result?.expired ? 410 : 404, { error: 'رابط العرض غير متاح.' }); return; }
-    const catalog = result.catalog;
-    const catalogRow = database.prepare('SELECT id, portal_linked FROM client_catalogs WHERE token_hash = ? AND active = 1')
+    const catalogRow = database.prepare(`SELECT id FROM client_catalogs
+      WHERE token_hash = ? AND active = 1 AND link_status = 'active'`)
       .get(tokenHash(publicDecisionsMatch[1]));
-    if (catalogRow.portal_linked
-      || database.prepare('SELECT 1 FROM client_account_catalogs WHERE catalog_id = ?').get(catalogRow.id)) {
-      json(response, 403, { error: 'اتخذ القرار من بوابة العميل بعد تسجيل الدخول.' });
-      return;
-    }
     const body = await readJson(request);
     if (!Array.isArray(body.decisions) || !body.decisions.length || body.decisions.length > 5000) {
       json(response, 400, { error: 'قائمة الاختيارات غير صالحة.' });
@@ -6609,7 +7438,9 @@ async function handleApi(request, response, url) {
       json(response, 400, { error: 'أدخل الاسم ووسيلة تواصل صحيحة.' });
       return;
     }
-    const catalogRow = database.prepare('SELECT id FROM client_catalogs WHERE token_hash = ? AND active = 1').get(tokenHash(publicInquiryMatch[1]));
+    const catalogRow = database.prepare(`SELECT id FROM client_catalogs
+      WHERE token_hash = ? AND active = 1 AND link_status = 'active'`).get(tokenHash(publicInquiryMatch[1]));
+    if (!catalogRow) { json(response, 404, { error: 'رابط العرض غير متاح.' }); return; }
     const selectedInfluencer = database.prepare(`
       SELECT i.id FROM client_catalog_items ci
       JOIN influencers i ON i.id = ci.influencer_id
@@ -6635,12 +7466,9 @@ async function handleApi(request, response, url) {
       json(response, 400, { error: 'اختيار الموافقة أو الرفض غير صالح.' });
       return;
     }
-    const catalogRow = database.prepare('SELECT id, portal_linked FROM client_catalogs WHERE token_hash = ? AND active = 1').get(tokenHash(publicDecisionMatch[1]));
+    const catalogRow = database.prepare(`SELECT id FROM client_catalogs
+      WHERE token_hash = ? AND active = 1 AND link_status = 'active'`).get(tokenHash(publicDecisionMatch[1]));
     if (!catalogRow) { json(response, 404, { error: 'رابط العرض غير متاح.' }); return; }
-    if (catalogRow.portal_linked || database.prepare('SELECT 1 FROM client_account_catalogs WHERE catalog_id = ?').get(catalogRow.id)) {
-      json(response, 403, { error: 'اتخذ القرار من بوابة العميل بعد تسجيل الدخول.' });
-      return;
-    }
     const selectedInfluencer = database.prepare(`
       SELECT i.id
       FROM client_catalog_items ci
@@ -6683,414 +7511,6 @@ async function handleApi(request, response, url) {
       throw error;
     }
     json(response, 200, { ok: true, decision: decision === 'reverted' ? 'pending' : decision });
-    return;
-  }
-
-  if (pathname === '/api/client-portal/session' && method === 'GET') {
-    const account = getClientSessionAccount(request);
-    json(response, 200, {
-      account: account ? {
-        clientName: account.clientName,
-        companyName: account.companyName,
-        clientType: account.clientType,
-        displayMode: account.displayMode,
-        email: account.email || '',
-        brand: clientPortalBrand(account)
-      } : null
-    });
-    return;
-  }
-
-  if (pathname === '/api/client-portal/login' && method === 'POST') {
-    const ip = `client:${requestAddress(request)}`;
-    const limit = loginLimit(ip);
-    if (!limit.allowed) {
-      logLoginAttempt('client-portal', 'locked', ip.slice('client:'.length), { retryAfter: limit.seconds });
-      json(response, 429, { code: 'LOGIN_LOCKED', error: loginLockedMessage(limit.seconds), retryAfter: limit.seconds });
-      return;
-    }
-    const body = await readJson(request);
-    const identifier = normalizeUsername(body.email || body.username);
-    const useEmail = identifier.includes('@');
-    const account = database.prepare(`SELECT id, username, email, client_name AS clientName,
-      company_name AS companyName, client_type AS clientType, display_mode AS displayMode,
-      salt, password_hash, active
-      FROM client_accounts WHERE ${useEmail ? 'email' : 'username'} = ? COLLATE NOCASE`)
-      .get(useEmail ? normalizeEmail(identifier) : identifier);
-    const password = typeof body.password === 'string' ? body.password : '';
-    const valid = validateLoginPassword(password) && await checkPassword(password, account);
-    if (!account || !valid || !account.active) {
-      const failure = recordLoginFailure(ip);
-      logLoginAttempt('client-portal', 'bad_credentials', ip.slice('client:'.length), {
-        attempts: failure.count, maxAttempts: loginMaxAttempts
-      });
-      json(response, 401, { error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' });
-      return;
-    }
-    clearLoginFailures(ip);
-    const token = randomBytes(32).toString('base64url');
-    clientSessions.set(token, { accountId: account.id, expiresAt: Date.now() + sessionDurationMs });
-    response.setHeader('Set-Cookie', clientCookieHeader(token));
-    json(response, 200, {
-      account: {
-        clientName: account.clientName,
-        companyName: account.companyName,
-        clientType: account.clientType,
-        displayMode: account.displayMode,
-        email: account.email || '',
-        brand: clientPortalBrand(account)
-      }
-    });
-    return;
-  }
-
-  if (pathname === '/api/client-portal/logout' && method === 'POST') {
-    clientSessions.delete(requestCookie(request, 'client_sid'));
-    json(response, 200, { ok: true }, { 'Set-Cookie': clearClientCookieHeader() });
-    return;
-  }
-
-  if (pathname === '/api/client-portal/showcases' && method === 'GET') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (account.portalStatus !== 'published') { json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return; }
-    const lists = database.prepare(`SELECT c.id, c.offer_name AS title, c.company_name AS companyName,
-      COUNT(ci.influencer_id) AS total,
-      (SELECT COUNT(*) FROM client_showcase_feedback sf
-        WHERE sf.account_id = ac.account_id AND sf.catalog_id = c.id AND sf.is_favorite = 1) AS favoriteCount
-      FROM client_account_catalogs ac
-      JOIN client_catalogs c ON c.id = ac.catalog_id
-      LEFT JOIN client_catalog_items ci ON ci.catalog_id = c.id
-      WHERE ac.account_id = ? AND c.active = 1 AND c.offer_status = 'published'
-      GROUP BY c.id ORDER BY c.updated_at DESC, c.created_at DESC`).all(account.id)
-      .map((list) => ({ ...list, total: Number(list.total || 0), favoriteCount: Number(list.favoriteCount || 0) }));
-    json(response, 200, { client: { name: account.clientName, company: account.companyName }, lists });
-    return;
-  }
-
-  const clientShowcaseMatch = pathname.match(/^\/api\/client-portal\/showcases\/([a-f0-9]{32})(?:\/feedback\/([a-f0-9]{32}))?$/);
-  if (clientShowcaseMatch && method === 'GET') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (account.portalStatus !== 'published') { json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return; }
-    const catalogId = clientShowcaseMatch[1];
-    const list = database.prepare(`SELECT c.id, c.offer_name AS title, c.company_name AS companyName,
-        c.brand_id AS brandId,
-        (SELECT COUNT(*) FROM client_catalog_items ci JOIN influencers i ON i.id = ci.influencer_id
-          WHERE ci.catalog_id = c.id AND i.archived_at IS NULL) AS total
-      FROM client_account_catalogs ac JOIN client_catalogs c ON c.id = ac.catalog_id
-      WHERE ac.account_id = ? AND c.id = ? AND c.active = 1 AND c.offer_status = 'published'`)
-      .get(account.id, catalogId);
-    if (!list) { json(response, 404, { error: 'القائمة غير متاحة لهذا الحساب.' }); return; }
-
-    const query = new URL(request.url, 'http://127.0.0.1').searchParams;
-    const clauses = ['ci.catalog_id = ?', 'i.archived_at IS NULL'];
-    const values = [catalogId];
-    const search = String(query.get('q') || '').trim().slice(0, 120).toLocaleLowerCase();
-    if (search) {
-      const searchable = ['Name', 'Main_Username', 'Username I', 'Username T', 'Username', 'City', 'Area'];
-      clauses.push(`(${searchable.map((field) => `instr(lower(COALESCE(json_extract(i.record_json, '$."${field}"'), '')), ?) > 0`).join(' OR ')})`);
-      values.push(...searchable.map(() => search));
-    }
-    const category = String(query.get('category') || '').trim().slice(0, 100);
-    if (category) {
-      clauses.push(`(
-        EXISTS (SELECT 1 FROM json_each(i.record_json, '$."Interests"') AS selected_interest
-          WHERE lower(trim(CAST(selected_interest.value AS TEXT))) = lower(?))
-        OR EXISTS (SELECT 1 FROM json_each(i.record_json, '$."Unmapped Interests"') AS legacy_interest
-          WHERE lower(trim(CAST(legacy_interest.value AS TEXT))) = lower(?))
-      )`);
-      values.push(category, category);
-    }
-    const city = String(query.get('city') || '').trim().slice(0, 100);
-    if (city) { clauses.push(`lower(trim(COALESCE(json_extract(i.record_json, '$."City"'), ''))) = lower(?)`); values.push(city); }
-    const platform = String(query.get('platform') || '');
-    const platformUsername = { TikTok: 'Username T', Instagram: 'Username I', Snapchat: 'Username' }[platform];
-    if (platformUsername) { clauses.push(`trim(COALESCE(json_extract(i.record_json, '$."${platformUsername}"'), '')) <> ''`); }
-    const tier = String(query.get('tier') || '').trim();
-    if (followerTiers.includes(tier)) {
-      const accountFollowerFields = platform === 'Instagram' ? ['Followers Count I']
-        : platform === 'TikTok' ? ['Followers Count T']
-          : platform === 'Snapchat' ? ['Followers Count S']
-            : ['Followers Count I', 'Followers Count T', 'Followers Count S'];
-      clauses.push(`(${accountFollowerFields.map((field) => `follower_tier(json_extract(i.record_json, '$."${field}"')) = ?`).join(' OR ')})`);
-      values.push(...accountFollowerFields.map(() => tier));
-    }
-    if (query.get('favorites') === '1') {
-      clauses.push('EXISTS (SELECT 1 FROM client_showcase_feedback sf WHERE sf.account_id = ? AND sf.catalog_id = ci.catalog_id AND sf.influencer_id = ci.influencer_id AND sf.is_favorite = 1)');
-      values.push(account.id);
-    }
-    const where = clauses.join(' AND ');
-    const total = Number(database.prepare(`SELECT COUNT(*) AS count FROM client_catalog_items ci
-      JOIN influencers i ON i.id = ci.influencer_id WHERE ${where}`).get(...values).count);
-    const pageSize = Math.max(1, Math.min(48, Number.parseInt(query.get('pageSize') || '24', 10) || 24));
-    const pageCount = Math.max(1, Math.ceil(total / pageSize));
-    const page = Math.min(Math.max(1, Number.parseInt(query.get('page') || '1', 10) || 1), pageCount);
-    const sort = query.get('sort') === 'name'
-      ? `json_extract(i.record_json, '$."Name"') COLLATE NOCASE ASC, ci.position ASC`
-      : query.get('sort') === 'followers'
-        ? `MAX(follower_count(json_extract(i.record_json, '$."Followers Count T"')), follower_count(json_extract(i.record_json, '$."Followers Count I"')), follower_count(json_extract(i.record_json, '$."Followers Count S"'))) DESC, ci.position ASC`
-        : 'ci.position ASC';
-    const rows = database.prepare(`SELECT i.id, i.record_json, sf.is_favorite AS isFavorite, sf.comment
-      FROM client_catalog_items ci JOIN influencers i ON i.id = ci.influencer_id
-      LEFT JOIN client_showcase_feedback sf ON sf.account_id = ? AND sf.catalog_id = ci.catalog_id AND sf.influencer_id = i.id
-      WHERE ${where} ORDER BY ${sort} LIMIT ? OFFSET ?`)
-      .all(account.id, ...values, pageSize, (page - 1) * pageSize);
-    const categories = database.prepare(`SELECT DISTINCT label FROM (
-      SELECT trim(CAST(interest.value AS TEXT)) AS label FROM client_catalog_items ci JOIN influencers i ON i.id = ci.influencer_id, json_each(i.record_json, '$."Interests"') AS interest WHERE ci.catalog_id = ? AND i.archived_at IS NULL UNION ALL
-      SELECT trim(CAST(interest.value AS TEXT)) AS label FROM client_catalog_items ci JOIN influencers i ON i.id = ci.influencer_id, json_each(i.record_json, '$."Unmapped Interests"') AS interest WHERE ci.catalog_id = ? AND i.archived_at IS NULL
-    ) WHERE label <> '' ORDER BY label`).all(catalogId, catalogId).map((row) => row.label);
-    const cities = database.prepare(`SELECT DISTINCT trim(json_extract(i.record_json, '$."City"')) AS label
-      FROM client_catalog_items ci JOIN influencers i ON i.id = ci.influencer_id
-      WHERE ci.catalog_id = ? AND trim(COALESCE(json_extract(i.record_json, '$."City"'), '')) <> '' ORDER BY label`).all(catalogId).map((row) => row.label);
-    json(response, 200, {
-      list: { ...list, total: Number(list.total || 0) }, total, page, pageSize, pageCount, categories, cities,
-      coverageVideos: catalogCoverageVideos({ id: catalogId, company_name: list.companyName, brandId: list.brandId }),
-      items: rows.map((row) => {
-        const record = JSON.parse(row.record_json || '{}');
-        return {
-          id: row.id,
-          ...clientShowcaseRecord(record, { isFavorite: row.isFavorite, comment: row.comment },
-            catalogAccountVisibilityMap(catalogId, row.id, record))
-        };
-      })
-    });
-    return;
-  }
-
-  if (clientShowcaseMatch && method === 'PUT' && clientShowcaseMatch[2]) {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (account.portalStatus !== 'published') { json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return; }
-    const [, catalogId, influencerId] = clientShowcaseMatch;
-    const assigned = database.prepare(`SELECT 1 FROM client_account_catalogs ac
-      JOIN client_catalogs c ON c.id = ac.catalog_id
-      JOIN client_catalog_items ci ON ci.catalog_id = c.id
-      WHERE ac.account_id = ? AND c.id = ? AND c.active = 1 AND c.offer_status = 'published' AND ci.influencer_id = ?`)
-      .get(account.id, catalogId, influencerId);
-    if (!assigned) { json(response, 404, { error: 'المؤثر غير موجود في قوائم هذا الحساب.' }); return; }
-    const body = await readJson(request);
-    if (typeof body.favorite !== 'boolean') { json(response, 400, { error: 'حالة المفضلة غير صالحة.' }); return; }
-    const comment = String(body.comment || '').trim();
-    if (comment.length > 600) { json(response, 400, { error: 'يجب ألا يتجاوز التعليق 600 حرف.' }); return; }
-    const updatedAt = new Date().toISOString();
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      database.prepare(`INSERT INTO client_showcase_feedback
-        (account_id, catalog_id, influencer_id, is_favorite, comment, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(account_id, catalog_id, influencer_id) DO UPDATE SET
-          is_favorite = excluded.is_favorite, comment = excluded.comment, updated_at = excluded.updated_at`)
-        .run(account.id, catalogId, influencerId, Number(body.favorite), comment, updatedAt);
-      recordClientActivity(account.id, { username: account.username }, 'showcase_feedback_updated', {
-        catalogId, influencerId, favorite: body.favorite, comment
-      });
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      throw error;
-    }
-    json(response, 200, { ok: true, favorite: body.favorite, comment, updatedAt });
-    return;
-  }
-
-  if (pathname === '/api/client-portal/campaigns' && method === 'GET') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    json(response, 200, clientCampaignPresentation(account));
-    return;
-  }
-
-  if (pathname === '/api/client-portal/visits' && method === 'GET') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (displayModeFor(account) !== 'existing') {
-      json(response, 403, { error: 'جدول الزيارات متاح للعملاء الموجودين فقط.' }); return;
-    }
-    if (account.portalStatus !== 'published') {
-      json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return;
-    }
-    json(response, 200, { schedule: publishedClientVisitSchedule(account.id) });
-    return;
-  }
-
-  const portalOfferDecisionMatch = pathname.match(/^\/api\/client-portal\/offers\/([a-f0-9]{32})\/targets\/([a-f0-9]{32})\/decision$/);
-  if (portalOfferDecisionMatch && method === 'POST') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (account.portalStatus !== 'published') { json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return; }
-    if (displayModeFor(account) !== 'selecting') {
-      json(response, 403, { error: 'طريقة عرض هذا العميل مخصصة للمشاهدة فقط ولا تسمح بالقرارات.' }); return;
-    }
-    const [, catalogId, influencerId] = portalOfferDecisionMatch;
-    const body = await readJson(request);
-    const decision = String(body.decision || '');
-    if (!['accepted', 'rejected', 'reverted'].includes(decision)) {
-      json(response, 400, { error: 'القرار غير صالح.' });
-      return;
-    }
-    const assigned = database.prepare(`SELECT c.id
-      FROM client_account_catalogs ac
-      JOIN client_catalogs c ON c.id = ac.catalog_id
-      JOIN client_catalog_items ci ON ci.catalog_id = c.id
-      WHERE ac.account_id = ? AND c.id = ? AND c.active = 1
-        AND c.offer_status = 'published' AND ci.influencer_id = ?`).get(account.id, catalogId, influencerId);
-    if (!assigned) { json(response, 404, { error: 'العرض أو المؤثر غير موجود ضمن حساب العميل.' }); return; }
-    const now = new Date().toISOString();
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      const previous = database.prepare(`SELECT decision FROM client_catalog_decisions
-        WHERE catalog_id = ? AND influencer_id = ?`).get(catalogId, influencerId)?.decision || null;
-      if (decision === 'reverted' && !previous) {
-        database.exec('ROLLBACK');
-        json(response, 409, { error: 'لا يوجد قرار سابق للتراجع عنه.' });
-        return;
-      }
-      if (decision !== 'reverted' && previous === decision) {
-        database.exec('COMMIT');
-        json(response, 200, { ok: true, decision, unchanged: true });
-        return;
-      }
-      if (decision === 'reverted') {
-        database.prepare('DELETE FROM client_catalog_decisions WHERE catalog_id = ? AND influencer_id = ?')
-          .run(catalogId, influencerId);
-      } else {
-        database.prepare(`INSERT INTO client_catalog_decisions (id, catalog_id, influencer_id, decision, created_at)
-          VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(catalog_id, influencer_id) DO UPDATE SET decision = excluded.decision, created_at = excluded.created_at`)
-          .run(randomBytes(16).toString('hex'), catalogId, influencerId, decision, now);
-      }
-      database.prepare(`INSERT INTO client_catalog_decision_history
-        (id, catalog_id, influencer_id, client_account_id, actor_label, event_type,
-         previous_decision, decision, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(randomBytes(16).toString('hex'), catalogId, influencerId, account.id,
-          account.username, decision, previous, decision === 'reverted' ? null : decision, now);
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      throw error;
-    }
-    json(response, 200, { ok: true, decision: decision === 'reverted' ? 'pending' : decision });
-    return;
-  }
-
-  const portalActionMatch = pathname.match(/^\/api\/client-portal\/campaigns\/([a-f0-9]{32})\/targets\/([a-f0-9]{32})\/action$/);
-  if (portalActionMatch && method === 'POST') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (account.portalStatus !== 'published') { json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return; }
-    if (displayModeFor(account) !== 'selecting') {
-      json(response, 403, { error: 'هذه طريقة عرض للقراءة فقط ولا تسمح بإجراءات على الزيارات أو الشحن.' }); return;
-    }
-    const [, campaignId, influencerId] = portalActionMatch;
-    const body = await readJson(request);
-    const actionType = String(body.action || '');
-    if (actionType.startsWith('visit_')) {
-      json(response, 403, { error: 'لا يمكن للعميل تعديل أو تأكيد جدول الزيارات من البوابة.' }); return;
-    }
-    const allowedAction = {
-      visit_confirmed: account.portalConfig.actions.allowVisitConfirmation,
-      visit_change_requested: account.portalConfig.actions.allowVisitChangeRequest,
-      shipping_followup: account.portalConfig.actions.allowShippingFollowUp
-    }[actionType];
-    if (allowedAction !== true) { json(response, 403, { error: 'هذا الإجراء غير مفعّل في صفحة العميل.' }); return; }
-    const campaign = database.prepare(`SELECT c.id, c.execution_mode AS campaignType,
-        ct.execution_type AS executionType
-      FROM client_account_campaigns ac JOIN campaigns c ON c.id = ac.campaign_id
-      JOIN campaign_targets ct ON ct.campaign_id = c.id
-      WHERE ac.account_id = ? AND c.id = ? AND ct.influencer_id = ?`).get(account.id, campaignId, influencerId);
-    if (!campaign) { json(response, 404, { error: 'الحملة أو المؤثر غير موجود ضمن حساب العميل.' }); return; }
-    if ((actionType.startsWith('visit_') && campaign.executionType !== 'visit')
-      || (actionType === 'shipping_followup' && campaign.executionType !== 'delivery')) {
-      json(response, 400, { error: 'نوع الإجراء لا يطابق نوع الحملة.' }); return;
-    }
-    const details = String(body.details || '').trim();
-    if (details.length > 500) { json(response, 400, { error: 'التفاصيل تتجاوز الحد المسموح.' }); return; }
-    const now = new Date().toISOString();
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      if (actionType === 'visit_confirmed') {
-        const changed = database.prepare(`UPDATE campaign_targets
-          SET visit_status = 'confirmed'
-          WHERE campaign_id = ? AND influencer_id = ? AND visit_status = 'pending_confirmation'`)
-          .run(campaignId, influencerId);
-        if (!changed.changes) {
-          database.exec('ROLLBACK');
-          const status = database.prepare('SELECT visit_status AS visitStatus FROM campaign_targets WHERE campaign_id = ? AND influencer_id = ?').get(campaignId, influencerId)?.visitStatus;
-          json(response, status === 'confirmed' ? 200 : 409, { ok: status === 'confirmed', action: status === 'confirmed' ? actionType : '', message: status === 'confirmed' ? 'تم تأكيد الزيارة مسبقًا.' : 'لا يمكن تأكيد هذه الزيارة بحالتها الحالية.' });
-          return;
-        }
-      }
-      database.prepare(`INSERT INTO client_campaign_actions
-        (id, campaign_id, influencer_id, client_account_id, action_type, details, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(randomBytes(16).toString('hex'), campaignId, influencerId, account.id, actionType, details, now);
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      throw error;
-    }
-    json(response, 201, { ok: true, action: actionType, createdAt: now });
-    return;
-  }
-
-  const portalDecisionMatch = pathname.match(/^\/api\/client-portal\/campaigns\/([a-f0-9]{32})\/targets\/([a-f0-9]{32})\/decision$/);
-  if (portalDecisionMatch && method === 'POST') {
-    const account = getClientSessionAccount(request);
-    if (!account) { json(response, 401, { error: 'يلزم تسجيل الدخول إلى بوابة العميل.' }); return; }
-    if (account.portalStatus !== 'published') { json(response, 403, { error: 'بوابة العميل غير منشورة.' }); return; }
-    const [, campaignId, influencerId] = portalDecisionMatch;
-    if (displayModeFor(account) !== 'selecting') {
-      json(response, 403, { error: 'طريقة عرض هذا العميل لا تسمح بتغيير القرارات.' }); return;
-    }
-    const body = await readJson(request);
-    const decision = String(body.decision || '').trim();
-    if (!['accepted', 'rejected', 'reverted', 'pending'].includes(decision)) {
-      json(response, 400, { error: 'القرار غير صالح.' });
-      return;
-    }
-    const reverting = decision === 'reverted' || decision === 'pending';
-    const assignment = database.prepare(`SELECT ct.campaign_id
-      FROM client_account_campaigns ac
-      JOIN campaigns c ON c.id = ac.campaign_id
-      JOIN campaign_targets ct ON ct.campaign_id = c.id
-      WHERE ac.account_id = ? AND c.id = ? AND ct.influencer_id = ?`).get(account.id, campaignId, influencerId);
-    if (!assignment) { json(response, 404, { error: 'الحملة أو المؤثر غير موجود ضمن حساب العميل.' }); return; }
-    const now = new Date().toISOString();
-    const isRevert = reverting;
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      const current = database.prepare(`SELECT id, decision FROM campaign_target_decisions
-        WHERE client_account_id = ? AND campaign_id = ? AND influencer_id = ?`)
-        .get(account.id, campaignId, influencerId);
-      const next = isRevert ? '' : decision;
-      if ((current?.decision || '') !== next) {
-        if (isRevert) {
-          if (current) database.prepare('DELETE FROM campaign_target_decisions WHERE id = ?').run(current.id);
-        } else {
-          database.prepare(`INSERT INTO campaign_target_decisions
-            (id, campaign_id, influencer_id, client_account_id, decision, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(client_account_id, campaign_id, influencer_id) DO UPDATE SET
-              decision = excluded.decision, updated_at = excluded.updated_at`)
-            .run(randomBytes(16).toString('hex'), campaignId, influencerId, account.id, decision, now, now);
-        }
-        database.prepare(`INSERT INTO client_decision_history
-          (id, campaign_id, influencer_id, client_account_id, event_type,
-           previous_decision, decision, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(
-            randomBytes(16).toString('hex'), campaignId, influencerId, account.id,
-            isRevert ? 'reverted' : decision, current?.decision || null, next || null, now
-          );
-      }
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      throw error;
-    }
-    json(response, 200, { ok: true, decision: isRevert ? 'pending' : decision });
     return;
   }
 
@@ -7225,6 +7645,9 @@ async function handleApi(request, response, url) {
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(randomBytes(16).toString('hex'), target.campaignId, target.influencerId,
           actionType, user.id, user.username, checkedAt);
+      if (actionType === 'visit') {
+        updateCampaignCollaborationStatus(target.campaignId, target.influencerId, checkedAt);
+      }
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -7391,13 +7814,22 @@ async function handleApi(request, response, url) {
   const user = getSessionUser(request);
   if (!user) { json(response, 401, { error: 'يلزم تسجيل الدخول للمتابعة.' }); return; }
 
+  if (pathname === '/api/link-key-status' && method === 'GET') {
+    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'حالة مفتاح الروابط متاحة للمدير والمحرر فقط.' }); return; }
+    json(response, 200, {
+      configured: Boolean(linkEncryptionKey),
+      message: linkEncryptionKey ? '' : linkEncryptionUnavailableMessage
+    });
+    return;
+  }
+
   const catalogPreviewMatch = pathname.match(/^\/api\/client-catalogs\/([a-f0-9]{32})\/client-preview$/);
   if (catalogPreviewMatch && method === 'GET') {
     if (!requireRole(user, ['admin', 'editor'])) {
       json(response, 403, { error: 'معاينة عرض العميل متاحة للفريق فقط.' });
       return;
     }
-    const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status, portal_linked,
+    const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status,
         show_city, show_category, show_details, show_company_work, brand_id AS brandId,
         brand_snapshot_json AS brandSnapshotJson
       FROM client_catalogs WHERE id = ?`).get(catalogPreviewMatch[1]);
@@ -7648,11 +8080,14 @@ async function handleApi(request, response, url) {
       return;
     }
     const video = videoId ? database.prepare(`SELECT id, youtube_video_id AS videoId,
-        video_url AS url, title, description, influencer_id AS influencerId,
+        video_url AS url, title, description, active, influencer_id AS influencerId,
         campaign_id AS campaignId FROM coverage_videos WHERE id = ?`).get(videoId) : null;
     if (videoId && !video) { json(response, 404, { error: 'فيديو Coverage غير موجود.' }); return; }
     if (videoId && method === 'PATCH') {
       const body = await readJson(request);
+      if (body.active !== undefined && typeof body.active !== 'boolean') {
+        json(response, 400, { error: 'حالة فيديو Coverage غير صالحة.' }); return;
+      }
       const parsed = body.url === undefined ? { videoId: video.videoId, url: video.url } : parseYouTubeVideoUrl(body.url);
       const title = body.title === undefined ? video.title : body.title;
       const description = body.description === undefined ? video.description : body.description;
@@ -7665,8 +8100,9 @@ async function handleApi(request, response, url) {
       try { references = coverageReferenceIds(body, video); }
       catch (error) { json(response, error.status || 400, { error: error.message }); return; }
       database.prepare(`UPDATE coverage_videos SET youtube_video_id = ?, video_url = ?, title = ?,
-        description = ?, influencer_id = ?, campaign_id = ?, updated_at = ? WHERE id = ?`)
+        description = ?, active = ?, influencer_id = ?, campaign_id = ?, updated_at = ? WHERE id = ?`)
         .run(parsed.videoId, parsed.url, title.trim(), description.trim(),
+          Number(body.active === undefined ? Boolean(video.active) : body.active),
           references.influencerId, references.campaignId, new Date().toISOString(), videoId);
       json(response, 200, { video: coverageVideoById(videoId) });
       return;
@@ -7907,6 +8343,83 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  const influencerCollaborationsMatch = pathname.match(/^\/api\/influencers\/([a-f0-9]{32})\/collaborations$/);
+  const influencerCollaborationMatch = pathname.match(/^\/api\/influencers\/([a-f0-9]{32})\/collaborations\/([a-f0-9]{32})$/);
+  if ((influencerCollaborationsMatch && method === 'GET') || (influencerCollaborationMatch && method === 'PATCH')) {
+    if (!requireCollaborationSchema(response)) return;
+    const influencerId = influencerCollaborationsMatch?.[1] || influencerCollaborationMatch[1];
+    if (!database.prepare('SELECT 1 FROM influencers WHERE id = ?').get(influencerId)) {
+      json(response, 404, { error: 'المؤثر غير موجود.' });
+      return;
+    }
+    if (method === 'GET') {
+      const collaborations = database.prepare(`SELECT id, campaign_id AS campaignId,
+          campaign_name AS campaignName, client_name AS clientName, added_at AS addedAt,
+          added_at_is_approximate AS addedAtIsApproximate, legacy_migrated AS legacyMigrated,
+          participation_type AS participationType, status, internal_note AS internalNote,
+          removed_at AS removedAt, campaign_deleted_at AS campaignDeletedAt
+        FROM influencer_collaborations WHERE influencer_id = ?
+        ORDER BY (added_at IS NULL), added_at DESC, campaign_name COLLATE NOCASE`)
+        .all(influencerId)
+        .map((row) => ({
+          ...row,
+          addedAtIsApproximate: Boolean(row.addedAtIsApproximate),
+          legacyMigrated: Boolean(row.legacyMigrated),
+          campaignDeleted: Boolean(row.campaignDeletedAt)
+        }));
+      json(response, 200, { collaborations });
+      return;
+    }
+    if (!requireRole(user, ['admin', 'editor'])) {
+      json(response, 403, { error: 'تعديل سجل التعاون متاح للمدير والمحرر فقط.' });
+      return;
+    }
+    const campaignId = influencerCollaborationMatch[2];
+    const existing = database.prepare(`SELECT id FROM influencer_collaborations
+      WHERE influencer_id = ? AND campaign_id = ?`).get(influencerId, campaignId);
+    if (!existing) { json(response, 404, { error: 'سجل التعاون غير موجود.' }); return; }
+    const body = await readJson(request);
+    const allowedKeys = new Set(['participationType', 'internalNote']);
+    if (Object.keys(body).some((key) => !allowedKeys.has(key))
+      || !Object.keys(body).length) {
+      json(response, 400, { error: 'حقول تعديل سجل التعاون غير صالحة.' });
+      return;
+    }
+    const participationType = body.participationType === undefined
+      ? null
+      : String(body.participationType);
+    const internalNote = body.internalNote === undefined ? null
+      : typeof body.internalNote === 'string' ? body.internalNote.trim() : null;
+    if (participationType !== null && !['visit', 'ugc', 'coverage', 'other'].includes(participationType)) {
+      json(response, 400, { error: 'نوع المشاركة غير صالح.' });
+      return;
+    }
+    if (body.internalNote !== undefined && (internalNote === null || internalNote.length > 5000)) {
+      json(response, 400, { error: 'الملاحظة الداخلية يجب ألا تتجاوز 5000 حرف.' });
+      return;
+    }
+    const updatedAt = new Date().toISOString();
+    database.prepare(`UPDATE influencer_collaborations SET
+      participation_type = COALESCE(?, participation_type),
+      internal_note = COALESCE(?, internal_note), updated_at = ?
+      WHERE influencer_id = ? AND campaign_id = ?`)
+      .run(participationType, internalNote, updatedAt, influencerId, campaignId);
+    const collaboration = database.prepare(`SELECT id, campaign_id AS campaignId,
+        campaign_name AS campaignName, client_name AS clientName, added_at AS addedAt,
+        added_at_is_approximate AS addedAtIsApproximate, legacy_migrated AS legacyMigrated,
+        participation_type AS participationType, status, internal_note AS internalNote,
+        removed_at AS removedAt, campaign_deleted_at AS campaignDeletedAt
+      FROM influencer_collaborations WHERE influencer_id = ? AND campaign_id = ?`)
+      .get(influencerId, campaignId);
+    json(response, 200, { collaboration: {
+      ...collaboration,
+      addedAtIsApproximate: Boolean(collaboration.addedAtIsApproximate),
+      legacyMigrated: Boolean(collaboration.legacyMigrated),
+      campaignDeleted: Boolean(collaboration.campaignDeletedAt)
+    } });
+    return;
+  }
+
   if (pathname === '/api/influencers/filter-options' && method === 'GET') {
     json(response, 200, { filters: getInfluencerFilterOptions() });
     return;
@@ -7965,13 +8478,29 @@ async function handleApi(request, response, url) {
     const scope = ['catalog', 'campaign', 'lookup'].includes(url.searchParams.get('scope'))
       ? url.searchParams.get('scope')
       : 'database';
+    const previousCollaboration = url.searchParams.get('previousCollaboration') || '';
+    if (previousCollaboration && (!collaborationSchemaReady || scope !== 'database')) {
+      json(response, 503, { error: 'تصفية سجل التعاون غير متاحة قبل تطبيق ترحيل سجل التعاون.' });
+      return;
+    }
     const params = new URLSearchParams(url.searchParams);
     if (params.get('status') === 'Archived' && !canManageData(user)) params.set('status', '');
     const result = getInfluencerPage(params, scope, {
       defaultPageSize: scope === 'lookup' ? 20 : 50,
       maxPageSize: scope === 'lookup' ? 50 : 100
     });
-    Object.assign(result, getInfluencerPageMetadata(result.rows, ['admin', 'editor'].includes(user.role)));
+    const { collaborationSummaries, ...metadata } = getInfluencerPageMetadata(
+      result.rows, ['admin', 'editor'].includes(user.role)
+    );
+    Object.assign(result, metadata, { collaborationsEnabled: collaborationSchemaReady });
+    if (collaborationSchemaReady) {
+      result.rows = result.rows.map((row) => ({
+        ...row,
+        collaborationSummary: collaborationSummaries[row.id] || {
+          campaignCount: 0, confirmedVisits: 0, lastCampaignName: ''
+        }
+      }));
+    }
     json(response, 200, result);
     return;
   }
@@ -8038,45 +8567,37 @@ async function handleApi(request, response, url) {
     const campaign = database.prepare('SELECT id, company_name AS companyName FROM campaigns WHERE id = ?').get(campaignId);
     if (!campaign) { json(response, 404, { error: 'Campaign not found.' }); return; }
     if (method === 'GET' && !noteId) {
-      const advertisers = database.prepare(`SELECT a.id, a.client_name AS clientName, a.company_name AS companyName
-        FROM client_account_campaigns ac JOIN client_accounts a ON a.id = ac.account_id
-        WHERE ac.campaign_id = ? ORDER BY a.company_name, a.client_name`).all(campaignId);
-      const notes = database.prepare(`SELECT n.id, n.client_account_id AS clientAccountId, n.advertiser_key AS advertiserKey,
-        n.advertiser_name AS advertiserName, n.note_text AS noteText, n.updated_at AS updatedAt,
-        EXISTS (SELECT 1 FROM client_account_campaigns ac WHERE ac.campaign_id = n.campaign_id AND ac.account_id = n.client_account_id) AS linked
-        FROM campaign_advertiser_notes n WHERE n.campaign_id = ? ORDER BY n.advertiser_name`).all(campaignId)
-        .map((note) => ({ ...note, linked: Boolean(note.linked) }));
+      const notes = database.prepare(`SELECT n.id, n.advertiser_name AS advertiserName,
+        n.note_text AS noteText, n.updated_at AS updatedAt
+        FROM campaign_advertiser_notes n WHERE n.campaign_id = ? ORDER BY n.advertiser_name`).all(campaignId);
+      const advertisers = [...new Set([campaign.companyName, ...notes.map((note) => note.advertiserName)].filter(Boolean))]
+        .map((name) => ({ clientName: name, companyName: name }));
       json(response, 200, { advertisers, notes, campaignName: campaign.companyName }); return;
     }
     if (method === 'POST' && !noteId) {
       const body = await readJson(request);
-      const clientAccountId = body.clientAccountId ? String(body.clientAccountId) : null;
       const noteText = String(body.noteText || '');
+      const advertiserName = String(body.advertiserName || '').trim() || campaign.companyName;
       if (noteText.length > 20000) { json(response, 400, { error: 'ملاحظات المعلن تتجاوز 20000 حرف.' }); return; }
-      let advertiserName = campaign.companyName;
-      let advertiserKey = 'campaign';
-      if (clientAccountId) {
-        const account = database.prepare(`SELECT a.company_name AS companyName FROM client_account_campaigns ac
-          JOIN client_accounts a ON a.id = ac.account_id WHERE ac.campaign_id = ? AND ac.account_id = ?`).get(campaignId, clientAccountId);
-        if (!account) { json(response, 400, { error: 'المعلن غير مرتبط بهذه الحملة.' }); return; }
-        advertiserName = account.companyName; advertiserKey = `account:${clientAccountId}`;
-      }
+      if (advertiserName.length > 150) { json(response, 400, { error: 'اسم المعلن يتجاوز 150 حرفًا.' }); return; }
+      const advertiserKey = advertiserName === campaign.companyName
+        ? 'campaign' : `name:${advertiserName.toLocaleLowerCase()}`;
       const existing = database.prepare(`SELECT id FROM campaign_advertiser_notes WHERE campaign_id = ? AND advertiser_key = ?`).get(campaignId, advertiserKey);
       const updatedAt = new Date().toISOString();
       if (existing) {
         database.prepare(`UPDATE campaign_advertiser_notes SET note_text = ?, updated_by = ?, updated_at = ? WHERE id = ? AND campaign_id = ?`)
           .run(noteText, user.id, updatedAt, existing.id, campaignId);
-        json(response, 200, { note: { id: existing.id, clientAccountId, advertiserKey, advertiserName, noteText, updatedAt } }); return;
+        json(response, 200, { note: { id: existing.id, advertiserName, noteText, updatedAt } }); return;
       }
       const id = randomBytes(16).toString('hex');
       database.prepare(`INSERT INTO campaign_advertiser_notes
         (id, campaign_id, client_account_id, advertiser_key, advertiser_name, note_text, updated_by, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, campaignId, clientAccountId, advertiserKey, advertiserName, noteText, user.id, updatedAt);
-      json(response, 201, { note: { id, clientAccountId, advertiserKey, advertiserName, noteText, updatedAt } }); return;
+        .run(id, campaignId, null, advertiserKey, advertiserName, noteText, user.id, updatedAt);
+      json(response, 201, { note: { id, advertiserName, noteText, updatedAt } }); return;
     }
-    const savedNote = noteId ? database.prepare(`SELECT id, client_account_id AS clientAccountId, advertiser_key AS advertiserKey,
-      advertiser_name AS advertiserName, note_text AS noteText, updated_at AS updatedAt FROM campaign_advertiser_notes
+    const savedNote = noteId ? database.prepare(`SELECT id, advertiser_name AS advertiserName,
+      note_text AS noteText, updated_at AS updatedAt FROM campaign_advertiser_notes
       WHERE id = ? AND campaign_id = ?`).get(noteId, campaignId) : null;
     if (noteId && !savedNote) { json(response, 404, { error: 'Advertiser note not found.' }); return; }
     if (method === 'PATCH' && savedNote) {
@@ -8098,16 +8619,8 @@ async function handleApi(request, response, url) {
     if (!campaign) { json(response, 404, { error: 'Campaign not found.' }); return; }
     if (method === 'GET' && !briefId) {
       const now = new Date().toISOString();
-      const linked = database.prepare(`SELECT a.id, a.company_name AS companyName FROM client_account_campaigns ac
-        JOIN client_accounts a ON a.id = ac.account_id WHERE ac.campaign_id = ? ORDER BY a.company_name, a.client_name`).all(campaignId);
       const insert = database.prepare(`INSERT INTO campaign_briefs (id, campaign_id, client_account_id, advertiser_name, content_json, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`);
-      for (const account of linked) {
-        const existing = database.prepare('SELECT 1 FROM campaign_briefs WHERE campaign_id = ? AND client_account_id = ?').get(campaignId, account.id);
-        if (!existing) database.prepare(`INSERT INTO campaign_briefs
-          (id, campaign_id, client_account_id, advertiser_name, content_json, created_at, updated_at) VALUES (?, ?, ?, ?, '{}', ?, ?)`)
-          .run(randomBytes(16).toString('hex'), campaignId, account.id, account.companyName, now, now);
-      }
       const legacy = database.prepare('SELECT content_json AS contentJson FROM campaign_workspaces WHERE campaign_id = ?').get(campaignId);
       const old = legacy ? JSON.parse(legacy.contentJson) : {};
       const oldText = [old.briefAr, old.briefEn, old.creatorBriefAr, old.creatorBriefEn, old.instructionsAr, old.instructionsEn].filter(Boolean).join('\n\n');
@@ -8116,7 +8629,7 @@ async function handleApi(request, response, url) {
           _legacyContent: old, instructions: old.instructionsAr || old.instructionsEn || '', script: [old.briefAr, old.briefEn, old.creatorBriefAr, old.creatorBriefEn].filter(Boolean).join('\n\n')
         }), now, now);
       }
-      const briefRows = database.prepare(`SELECT id, client_account_id AS clientAccountId, advertiser_name AS advertiserName,
+      const briefRows = database.prepare(`SELECT id, advertiser_name AS advertiserName,
         content_json AS contentJson, created_at AS createdAt, updated_at AS updatedAt FROM campaign_briefs WHERE campaign_id = ? AND archived = 0 ORDER BY created_at, advertiser_name`).all(campaignId);
       let briefs = briefRows.map((row) => {
         const content = JSON.parse(row.contentJson);
@@ -8137,21 +8650,19 @@ async function handleApi(request, response, url) {
         const id = randomBytes(16).toString('hex');
         database.prepare(`INSERT INTO campaign_briefs (id, campaign_id, advertiser_name, content_json, created_at, updated_at) VALUES (?, ?, ?, '{}', ?, ?)`)
           .run(id, campaignId, campaign.companyName, now, now);
-        briefs = [{ id, clientAccountId: null, advertiserName: campaign.companyName, content: {}, createdAt: now, updatedAt: now }];
+        briefs = [{ id, advertiserName: campaign.companyName, content: {}, createdAt: now, updatedAt: now }];
       }
       json(response, 200, { briefs }); return;
     }
     if (method === 'POST' && !briefId) {
       const body = await readJson(request); const advertiserName = String(body.advertiserName || '').trim() || 'بريف جديد';
-      const accountId = body.clientAccountId ? String(body.clientAccountId) : null;
       if (advertiserName.length > 150) { json(response, 400, { error: 'Brief title must be 150 characters or fewer.' }); return; }
-      if (accountId && !database.prepare('SELECT 1 FROM client_account_campaigns WHERE campaign_id = ? AND account_id = ?').get(campaignId, accountId)) { json(response, 400, { error: 'Advertiser is not linked to this campaign.' }); return; }
       const now = new Date().toISOString(); const id = randomBytes(16).toString('hex');
       database.prepare(`INSERT INTO campaign_briefs (id, campaign_id, client_account_id, advertiser_name, content_json, created_at, updated_at) VALUES (?, ?, ?, ?, '{"body":""}', ?, ?)`)
-        .run(id, campaignId, accountId, advertiserName, now, now);
-      json(response, 201, { brief: { id, clientAccountId: accountId, advertiserName, content: { body: '' }, updatedAt: now } }); return;
+        .run(id, campaignId, null, advertiserName, now, now);
+      json(response, 201, { brief: { id, advertiserName, content: { body: '' }, updatedAt: now } }); return;
     }
-    const brief = briefId ? database.prepare(`SELECT id, client_account_id AS clientAccountId, advertiser_name AS advertiserName,
+    const brief = briefId ? database.prepare(`SELECT id, advertiser_name AS advertiserName,
       content_json AS contentJson FROM campaign_briefs WHERE id = ? AND campaign_id = ? AND archived = 0`).get(briefId, campaignId) : null;
     if (briefId && !brief) { json(response, 404, { error: 'Brief not found.' }); return; }
     if (method === 'PATCH' && brief) {
@@ -8168,7 +8679,7 @@ async function handleApi(request, response, url) {
       const updatedAt = new Date().toISOString();
       database.prepare('UPDATE campaign_briefs SET advertiser_name = ?, content_json = ?, updated_at = ? WHERE id = ? AND campaign_id = ?')
         .run(advertiserName, JSON.stringify(content), updatedAt, briefId, campaignId);
-      json(response, 200, { brief: { id: brief.id, clientAccountId: brief.clientAccountId, advertiserName, content, updatedAt } }); return;
+      json(response, 200, { brief: { id: brief.id, advertiserName, content, updatedAt } }); return;
     }
     if (method === 'DELETE' && brief) { database.prepare('UPDATE campaign_briefs SET archived = 1, updated_at = ? WHERE id = ? AND campaign_id = ?').run(new Date().toISOString(), briefId, campaignId); json(response, 200, { ok: true }); return; }
     json(response, 405, { error: 'Method not allowed.' }); return;
@@ -8325,30 +8836,597 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  const presentationsMatch = pathname.match(/^\/api\/campaigns\/([a-f0-9]{32})\/presentations(?:\/([a-f0-9]{32})(?:\/(reissue))?)?$/);
+  if (pathname === '/api/visit-schedules' && method === 'GET') {
+    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'جداول الزيارات متاحة للمدير والمحرر فقط.' }); return; }
+    const schedules = database.prepare(`SELECT s.id, s.title,
+        s.client_name AS clientName, s.client_company AS clientCompany,
+        s.campaign_id AS campaignId, s.client_note AS clientNote, s.status, s.active,
+        ${publicVisitScheduleQrColumnSql()}
+        s.link_ciphertext AS linkCiphertext, s.created_at AS createdAt, s.updated_at AS updatedAt,
+        c.campaign_name AS campaignName
+      FROM public_visit_schedules s
+      LEFT JOIN campaigns c ON c.id = s.campaign_id
+      ORDER BY s.updated_at DESC, s.created_at DESC`).all().map(publicVisitScheduleAdminSummary);
+    const campaigns = database.prepare(`SELECT id, campaign_name AS name FROM campaigns
+      WHERE active = 1 ORDER BY campaign_name COLLATE NOCASE`).all();
+    json(response, 200, {
+      schedules, campaigns, keyConfigured: Boolean(linkEncryptionKey),
+      visitQrEnabled: visitQrSchemaReady
+    });
+    return;
+  }
+
+  if (pathname === '/api/visit-schedules' && method === 'POST') {
+    if (!canManageData(user)) { json(response, 403, { error: 'إنشاء جدول زيارات متاح للمدير والمحرر.' }); return; }
+    const body = await readJson(request);
+    const title = String(body.title || '').trim();
+    const clientName = String(body.clientName || '').trim();
+    const clientCompany = String(body.clientCompany || body.companyName || '').trim();
+    const campaignId = String(body.campaignId || '').trim() || null;
+    const clientNote = String(body.clientNote || '').trim();
+    if (!title || title.length > 150 || clientName.length > 100 || clientCompany.length > 150 || clientNote.length > 2000) {
+      json(response, 400, { error: 'أدخل عنوانًا صالحًا، واسم عميل وشركة ضمن الحدود، وملاحظة لا تتجاوز 2000 حرف.' }); return;
+    }
+    if (campaignId && !database.prepare('SELECT id FROM campaigns WHERE id = ?').get(campaignId)) {
+      json(response, 400, { error: 'الحملة المحددة غير موجودة.' }); return;
+    }
+    const campaignCompany = campaignId
+      ? database.prepare('SELECT company_name AS companyName FROM campaigns WHERE id = ?').get(campaignId)?.companyName || ''
+      : '';
+    const id = randomBytes(16).toString('hex');
+    const now = new Date().toISOString();
+    database.prepare(`INSERT INTO public_visit_schedules
+      (id, client_name, client_company, campaign_id, title, client_note, status, active, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'draft', 1, ?, ?, ?)`)
+      .run(id, clientName || campaignCompany, clientCompany || campaignCompany,
+        campaignId, title, clientNote, user.id, now, now);
+    const schedule = database.prepare(`SELECT s.id, s.title,
+        s.client_name AS clientName, s.client_company AS clientCompany,
+        s.campaign_id AS campaignId, s.client_note AS clientNote, s.status, s.active,
+        ${publicVisitScheduleQrColumnSql()}
+        s.link_ciphertext AS linkCiphertext, s.created_at AS createdAt, s.updated_at AS updatedAt,
+        c.campaign_name AS campaignName
+      FROM public_visit_schedules s
+      LEFT JOIN campaigns c ON c.id = s.campaign_id WHERE s.id = ?`).get(id);
+    json(response, 201, { schedule: publicVisitScheduleAdminSummary(schedule) });
+    return;
+  }
+
+  if (pathname === '/api/visit-schedules/import-confirm' && method === 'POST') {
+    if (!canManageData(user)) { json(response, 403, { error: 'تأكيد استيراد جدول الزيارات متاح للمدير والمحرر.' }); return; }
+    const body = await readJson(request);
+    const previewId = String(body.previewId || '');
+    const preview = publicVisitImportPreviews.get(previewId);
+    if (!preview || preview.expiresAt <= Date.now() || preview.userId !== user.id) {
+      json(response, 410, { error: 'انتهت صلاحية المعاينة؛ أعد رفع الملف.' }); return;
+    }
+    if (!database.prepare('SELECT id FROM public_visit_schedules WHERE id = ?').get(preview.scheduleId)) {
+      publicVisitImportPreviews.delete(previewId);
+      json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return;
+    }
+    const rows = preview.rows.filter((row) => row.status === 'matched');
+    if (!rows.length) { json(response, 400, { error: 'لا توجد مطابقة صالحة للإضافة؛ راجع الصفوف غير الموجودة أو الملتبسة.' }); return; }
+    const ids = [...new Set(rows.map((row) => row.influencerId))];
+    const availableIds = new Set(database.prepare(`SELECT id FROM influencers
+      WHERE archived_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((row) => row.id));
+    if (availableIds.size !== ids.length) {
+      json(response, 409, { error: 'تغيّرت بعض السجلات منذ المعاينة؛ أعد رفع الملف لمراجعتها.' }); return;
+    }
+    const now = new Date().toISOString();
+    let added = 0;
+    let codesMissing = 0;
+    for (const row of rows) {
+      const result = insertPublicVisit({
+        id: randomBytes(16).toString('hex'), scheduleId: preview.scheduleId,
+        influencerId: row.influencerId, date: row.date || null,
+        startTime: row.startTime || null, endTime: row.endTime || null, now
+      });
+      if (result.inserted) added += 1;
+      if (result.inserted && result.codeRequired && !result.qrIssued) codesMissing += 1;
+    }
+    database.prepare('UPDATE public_visit_schedules SET updated_at = ? WHERE id = ?').run(now, preview.scheduleId);
+    publicVisitImportPreviews.delete(previewId);
+    json(response, 200, { added, alreadyScheduled: rows.length - added, codesMissing });
+    return;
+  }
+
+  const scheduleSearchMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})\/influencer-search$/);
+  if (scheduleSearchMatch && method === 'GET') {
+    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'البحث لمؤثري الزيارات متاح للمدير والمحرر فقط.' }); return; }
+    const scheduleId = scheduleSearchMatch[1];
+    if (!database.prepare('SELECT id FROM public_visit_schedules WHERE id = ?').get(scheduleId)) {
+      json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return;
+    }
+    const query = String(url.searchParams.get('q') || '').trim().toLocaleLowerCase();
+    const candidates = database.prepare(`SELECT id, record_json AS recordJson FROM influencers
+      WHERE archived_at IS NULL ORDER BY rowid DESC LIMIT 5000`).all()
+      .map((row) => {
+        const record = JSON.parse(row.recordJson || '{}');
+        return { id: row.id, ...visitInfluencerIdentity(record), search: JSON.stringify(record).toLocaleLowerCase() };
+      })
+      .filter((record) => !query || record.search.includes(query))
+      .slice(0, 40)
+      .map(({ search, ...record }) => record);
+    json(response, 200, { candidates });
+    return;
+  }
+
+  const scheduleImportMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})\/import-preview$/);
+  if (scheduleImportMatch && method === 'POST') {
+    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'معاينة شيت الزيارات متاحة للمدير والمحرر فقط.' }); return; }
+    const scheduleId = scheduleImportMatch[1];
+    if (!database.prepare('SELECT id FROM public_visit_schedules WHERE id = ?').get(scheduleId)) {
+      json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return;
+    }
+    const body = await readJson(request);
+    let sourceRows;
+    try { sourceRows = readPublicVisitScheduleSheet(body.fileName, body.fileBase64); }
+    catch (error) { json(response, error.status || 400, { error: error.message }); return; }
+    const rows = matchPublicVisitScheduleRows(sourceRows, scheduleId);
+    const counts = Object.fromEntries(['matched', 'duplicate', 'unmatched', 'ambiguous', 'invalid', 'already-in-schedule']
+      .map((status) => [status, rows.filter((row) => row.status === status).length]));
+    const previewId = savePublicVisitImportPreview({ userId: user.id, scheduleId, rows });
+    json(response, 200, { previewId, rows, counts, expiresInSeconds: 600 });
+    return;
+  }
+
+  const scheduleVisitsMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})\/visits$/);
+  if (scheduleVisitsMatch && method === 'POST') {
+    if (!canManageData(user)) { json(response, 403, { error: 'إضافة الزيارات متاحة للمدير والمحرر.' }); return; }
+    const scheduleId = scheduleVisitsMatch[1];
+    if (!database.prepare('SELECT id FROM public_visit_schedules WHERE id = ?').get(scheduleId)) {
+      json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return;
+    }
+    const body = await readJson(request);
+    if (!Array.isArray(body.visits) || !body.visits.length || body.visits.length > 500) {
+      json(response, 400, { error: 'اختر من مؤثر واحد إلى 500 مؤثر.' }); return;
+    }
+    const visits = [];
+    for (const row of body.visits) {
+      if (!/^[a-f0-9]{32}$/i.test(String(row?.influencerId || ''))) {
+        json(response, 400, { error: 'تضمن الاختيار مؤثرًا غير صالح.' }); return;
+      }
+      let normalized;
+      try { normalized = normalizePublicVisitInput(row); }
+      catch (error) { json(response, error.status || 400, { error: error.message }); return; }
+      const branchName = String(row.branchName || '').trim();
+      const internalNotes = String(row.internalNotes || '').trim();
+      if (branchName.length > 200 || internalNotes.length > 2000) {
+        json(response, 400, { error: 'اسم الفرع يجب ألا يتجاوز 200 حرفًا والملاحظة الداخلية 2000 حرف.' }); return;
+      }
+      visits.push({ influencerId: String(row.influencerId), ...normalized, branchName, internalNotes });
+    }
+    const ids = [...new Set(visits.map((visit) => visit.influencerId))];
+    if (ids.length !== visits.length) { json(response, 400, { error: 'تضمن الاختيار مؤثرًا مكررًا.' }); return; }
+    const availableIds = new Set(database.prepare(`SELECT id FROM influencers
+      WHERE archived_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((row) => row.id));
+    if (availableIds.size !== ids.length) { json(response, 400, { error: 'بعض المؤثرين غير موجودين أو مؤرشفون.' }); return; }
+    const now = new Date().toISOString();
+    let added = 0;
+    let codesMissing = 0;
+    for (const visit of visits) {
+      const result = insertPublicVisit({
+        id: randomBytes(16).toString('hex'), scheduleId, influencerId: visit.influencerId,
+        date: visit.date, startTime: visit.startTime, endTime: visit.endTime,
+        branchName: visit.branchName, internalNotes: visit.internalNotes, now
+      });
+      if (result.inserted) added += 1;
+      if (result.inserted && result.codeRequired && !result.qrIssued) codesMissing += 1;
+    }
+    database.prepare('UPDATE public_visit_schedules SET updated_at = ? WHERE id = ?').run(now, scheduleId);
+    json(response, 200, { added, alreadyScheduled: visits.length - added, codesMissing });
+    return;
+  }
+
+  const scheduleVisitItemMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})\/visits\/([a-f0-9]{32})$/);
+  if (scheduleVisitItemMatch && (method === 'PATCH' || method === 'DELETE')) {
+    if (!canManageData(user)) { json(response, 403, { error: 'تعديل الزيارات متاح للمدير والمحرر.' }); return; }
+    const [, scheduleId, visitId] = scheduleVisitItemMatch;
+    const privateColumns = visitQrSchemaReady
+      ? `, branch_name AS branchName, internal_notes AS internalNotes,
+        confirmed_at AS confirmedAt, qr_token_hash AS qrTokenHash,
+        qr_link_ciphertext AS qrLinkCiphertext`
+      : '';
+    const visit = database.prepare(`SELECT id, visit_date AS date, start_time AS startTime,
+      end_time AS endTime, status_override AS statusOverride,
+      status_override_updated_at AS statusOverrideUpdatedAt${privateColumns} FROM public_visits
+      WHERE id = ? AND schedule_id = ?`).get(visitId, scheduleId);
+    if (!visit) { json(response, 404, { error: 'الزيارة غير موجودة.' }); return; }
+    if (method === 'DELETE') {
+      database.prepare('DELETE FROM public_visits WHERE id = ? AND schedule_id = ?').run(visitId, scheduleId);
+      database.prepare('UPDATE public_visit_schedules SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), scheduleId);
+      json(response, 200, { ok: true });
+      return;
+    }
+    const body = await readJson(request);
+    let normalized;
+    try {
+      normalized = normalizePublicVisitInput({
+        date: body.date === undefined ? visit.date : body.date,
+        startTime: body.startTime === undefined ? visit.startTime : body.startTime,
+        endTime: body.endTime === undefined ? visit.endTime : body.endTime
+      });
+    } catch (error) { json(response, error.status || 400, { error: error.message }); return; }
+    let statusOverride = visit.statusOverride;
+    if (body.statusOverride !== undefined) {
+      statusOverride = String(body.statusOverride || '');
+      if (!['', 'completed', 'not_done', 'cancelled'].includes(statusOverride)) {
+        json(response, 400, { error: 'حالة الزيارة غير صالحة.' }); return;
+      }
+      statusOverride = statusOverride || null;
+    }
+    const statusChanged = statusOverride !== visit.statusOverride;
+    const reason = String(body.reason || '').trim();
+    if (statusChanged && statusOverride && (!reason || reason.length > 1000)) {
+      json(response, 400, { error: 'اكتب سببًا داخليًا للحالة اليدوية لا يتجاوز 1000 حرف.' }); return;
+    }
+    const branchName = body.branchName === undefined ? visit.branchName || '' : String(body.branchName || '').trim();
+    const internalNotes = body.internalNotes === undefined ? visit.internalNotes || '' : String(body.internalNotes || '').trim();
+    if (branchName.length > 200 || internalNotes.length > 2000) {
+      json(response, 400, { error: 'اسم الفرع يجب ألا يتجاوز 200 حرفًا والملاحظة الداخلية 2000 حرف.' }); return;
+    }
+    const now = new Date().toISOString();
+    if (visitQrSchemaReady) {
+      const newQr = normalized.date && normalized.startTime && !visit.qrTokenHash
+        ? newPublicVisitCheckinCredentials()
+        : null;
+      database.prepare(`UPDATE public_visits SET visit_date = ?, start_time = ?, end_time = ?,
+        branch_name = ?, internal_notes = ?, status_override = ?,
+        status_override_updated_at = ?, updated_at = ?,
+        qr_token_hash = COALESCE(qr_token_hash, ?),
+        qr_link_ciphertext = COALESCE(qr_link_ciphertext, ?),
+        qr_enabled = CASE WHEN qr_token_hash IS NULL AND ? IS NOT NULL THEN 1 ELSE qr_enabled END,
+        confirmed_at = CASE WHEN ? = 'completed' THEN COALESCE(confirmed_at, ?) ELSE confirmed_at END,
+        confirmation_source = CASE WHEN ? = 'completed' THEN COALESCE(confirmation_source, 'manual') ELSE confirmation_source END,
+        confirmation_actor_user_id = CASE WHEN ? = 'completed' AND confirmed_at IS NULL THEN ? ELSE confirmation_actor_user_id END,
+        confirmation_actor_username = CASE WHEN ? = 'completed' AND confirmed_at IS NULL THEN ? ELSE confirmation_actor_username END,
+        confirmation_reason = CASE WHEN ? = 'completed' AND confirmed_at IS NULL THEN ? ELSE confirmation_reason END
+        WHERE id = ? AND schedule_id = ?`)
+        .run(normalized.date, normalized.startTime, normalized.endTime, branchName, internalNotes,
+          statusOverride, statusChanged ? (statusOverride ? now : null) : visit.statusOverrideUpdatedAt || null,
+          now, newQr?.tokenHash || null, newQr?.linkCiphertext || null, newQr?.tokenHash || null,
+          statusOverride, now, statusOverride, statusOverride, user.id,
+          statusOverride, user.username, statusOverride, reason, visitId, scheduleId);
+    } else {
+      database.prepare(`UPDATE public_visits SET visit_date = ?, start_time = ?, end_time = ?,
+        status_override = ?, status_override_updated_at = ?, updated_at = ?
+        WHERE id = ? AND schedule_id = ?`)
+        .run(normalized.date, normalized.startTime, normalized.endTime, statusOverride,
+          statusChanged ? (statusOverride ? now : null) : visit.statusOverrideUpdatedAt || null,
+          now, visitId, scheduleId);
+    }
+    const appointmentChanged = normalized.date !== visit.date
+      || normalized.startTime !== visit.startTime || normalized.endTime !== visit.endTime;
+    if (visitQrSchemaReady && appointmentChanged) {
+      recordPublicVisitChange({
+        visitId, eventType: 'appointment_updated', eventAt: now, user,
+        oldVisit: visit, newVisit: normalized
+      });
+    }
+    if (visitQrSchemaReady && statusChanged) {
+      recordPublicVisitChange({
+        visitId, eventType: 'status_updated', eventAt: now, user, reason,
+        oldStatus: visit.statusOverride || publicVisitState({
+          visit_date: visit.date, start_time: visit.startTime, end_time: visit.endTime,
+          status_override: visit.statusOverride, confirmed_at: visit.confirmedAt
+        }),
+        newStatus: statusOverride || publicVisitState({
+          visit_date: normalized.date, start_time: normalized.startTime, end_time: normalized.endTime,
+          status_override: null, confirmed_at: statusOverride === 'completed' ? now : visit.confirmedAt
+        })
+      });
+    }
+    database.prepare('UPDATE public_visit_schedules SET updated_at = ? WHERE id = ?').run(now, scheduleId);
+    json(response, 200, { ok: true });
+    return;
+  }
+
+  const visitQrActionMatch = pathname.match(
+    /^\/api\/visit-schedules\/([a-f0-9]{32})\/visits\/([a-f0-9]{32})\/(checkin-link|qr\.svg|qr\.png|qr\/reissue|qr\/disable|qr\/enable|attempts|confirm)$/
+  );
+  if (visitQrActionMatch) {
+    if (!canManageData(user)) { json(response, 403, { error: 'إدارة تأكيدات الزيارات متاحة للمدير والمحرر.' }); return; }
+    if (!visitQrSchemaReady) { json(response, 503, { error: 'فعّل ترحيل QR بعد النسخة الاحتياطية قبل إدارة أكواد الزيارات.' }); return; }
+    const [, scheduleId, visitId, action] = visitQrActionMatch;
+    const visit = database.prepare(`SELECT v.id, v.visit_date AS date, v.start_time AS startTime,
+        v.end_time AS endTime, v.status_override AS statusOverride,
+        v.qr_token_hash AS qrTokenHash, v.qr_link_ciphertext AS qrLinkCiphertext,
+        v.qr_enabled AS qrEnabled, v.confirmed_at AS confirmedAt
+      FROM public_visits v WHERE v.id = ? AND v.schedule_id = ?`).get(visitId, scheduleId);
+    if (!visit) { json(response, 404, { error: 'الزيارة غير موجودة.' }); return; }
+
+    if (action === 'checkin-link' && method === 'GET') {
+      if (!visit.qrEnabled || !visit.qrLinkCiphertext) {
+        json(response, 409, { error: 'كود الزيارة غير متاح أو موقوف.' }); return;
+      }
+      const token = decryptLinkToken(visit.qrLinkCiphertext);
+      json(response, 200, { checkinPath: publicLink(`/visit-checkin/${token}`) });
+      return;
+    }
+
+    if ((action === 'qr.svg' || action === 'qr.png') && method === 'GET') {
+      if (!visit.qrEnabled || !visit.qrLinkCiphertext) {
+        json(response, 409, { error: 'كود الزيارة غير متاح أو موقوف.' }); return;
+      }
+      const token = decryptLinkToken(visit.qrLinkCiphertext);
+      const checkinUrl = publicVisitCheckinUrl(request, token);
+      const svg = action === 'qr.svg';
+      const image = svg ? createQrSvg(checkinUrl) : createQrPng(checkinUrl);
+      response.writeHead(200, {
+        'Content-Type': svg ? 'image/svg+xml; charset=utf-8' : 'image/png',
+        'Content-Length': image.length,
+        'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; filename="visit-${visitId}-qr.${svg ? 'svg' : 'png'}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive'
+      });
+      response.end(image);
+      return;
+    }
+
+    if (action === 'attempts' && method === 'GET') {
+      const attempts = database.prepare(`SELECT outcome, reason, attempted_at AS attemptedAt,
+          latitude, longitude, accuracy, geolocation_at AS geolocationAt,
+          geolocation_status AS geolocationStatus, device_type AS deviceType
+        FROM public_visit_scan_attempts WHERE visit_id = ?
+        ORDER BY attempted_at DESC LIMIT 200`).all(visitId).map((attempt) => ({
+        ...attempt,
+        mapUrl: attempt.latitude !== null && attempt.longitude !== null
+          ? `https://maps.google.com/?q=${encodeURIComponent(`${attempt.latitude},${attempt.longitude}`)}`
+          : ''
+      }));
+      const changes = database.prepare(`SELECT event_type AS eventType, old_date AS oldDate,
+          old_start_time AS oldStartTime, old_end_time AS oldEndTime,
+          new_date AS newDate, new_start_time AS newStartTime, new_end_time AS newEndTime,
+          old_status AS oldStatus, new_status AS newStatus, reason,
+          actor_username AS actorUsername, event_at AS eventAt
+        FROM public_visit_change_history WHERE visit_id = ?
+        ORDER BY event_at DESC LIMIT 200`).all(visitId);
+      json(response, 200, { attempts, changes });
+      return;
+    }
+
+    if (action === 'confirm' && method === 'POST') {
+      const body = await readJson(request);
+      const reason = String(body.reason || '').trim();
+      const localTime = String(body.confirmedAt || '');
+      const match = localTime.match(/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/);
+      const parsedAt = match ? Date.parse(`${match[1]}T${match[2]}:${match[3]}:00+03:00`) : NaN;
+      if (!reason || reason.length > 1000) {
+        json(response, 400, { error: 'سبب التأكيد اليدوي إلزامي وبحد أقصى 1000 حرف.' }); return;
+      }
+      if (!match || !Number.isFinite(parsedAt)) {
+        json(response, 400, { error: 'حدد تاريخ ووقت التأكيد بتوقيت الرياض.' }); return;
+      }
+      if (visit.statusOverride === 'cancelled') {
+        json(response, 409, { error: 'لا يمكن تأكيد زيارة ملغاة.' }); return;
+      }
+      if (visit.confirmedAt || visit.statusOverride === 'completed') {
+        json(response, 409, { error: 'الزيارة مؤكدة بالفعل.' }); return;
+      }
+      const confirmedAt = new Date(parsedAt).toISOString();
+      const updated = database.prepare(`UPDATE public_visits SET confirmed_at = ?,
+        confirmation_source = 'manual', confirmation_actor_user_id = ?,
+        confirmation_actor_username = ?, confirmation_reason = ?,
+        status_override = CASE WHEN status_override = 'not_done' THEN NULL ELSE status_override END,
+        status_override_updated_at = CASE WHEN status_override = 'not_done' THEN NULL ELSE status_override_updated_at END,
+        updated_at = ? WHERE id = ? AND confirmed_at IS NULL
+          AND COALESCE(status_override, '') != 'cancelled'`)
+        .run(confirmedAt, user.id, user.username, reason, new Date().toISOString(), visitId);
+      if (!updated.changes) { json(response, 409, { error: 'تغيرت حالة الزيارة؛ حدّث الصفحة ثم أعد المحاولة.' }); return; }
+      recordPublicVisitChange({
+        visitId, eventType: 'manual_confirm', eventAt: confirmedAt, user, reason
+      });
+      json(response, 200, { ok: true, confirmedAt });
+      return;
+    }
+
+    if (action === 'qr/reissue' && method === 'POST') {
+      const credentials = newPublicVisitCheckinCredentials();
+      if (!credentials) { json(response, 503, { error: linkEncryptionUnavailableMessage }); return; }
+      const updatedAt = new Date().toISOString();
+      database.prepare(`UPDATE public_visits SET qr_token_hash = ?, qr_link_ciphertext = ?,
+        qr_enabled = 1, updated_at = ? WHERE id = ? AND schedule_id = ?`)
+        .run(credentials.tokenHash, credentials.linkCiphertext, updatedAt, visitId, scheduleId);
+      recordPublicVisitChange({ visitId, eventType: 'qr_reissued', eventAt: updatedAt, user });
+      json(response, 200, { checkinPath: publicLink(`/visit-checkin/${decryptLinkToken(credentials.linkCiphertext)}`) });
+      return;
+    }
+
+    if (action === 'qr/disable' && method === 'POST') {
+      const updatedAt = new Date().toISOString();
+      database.prepare(`UPDATE public_visits SET qr_enabled = 0, updated_at = ?
+        WHERE id = ? AND schedule_id = ?`).run(updatedAt, visitId, scheduleId);
+      recordPublicVisitChange({ visitId, eventType: 'qr_disabled', eventAt: updatedAt, user });
+      json(response, 200, { ok: true, qrEnabled: false });
+      return;
+    }
+
+    if (action === 'qr/enable' && method === 'POST') {
+      if (!visit.qrTokenHash || !visit.qrLinkCiphertext) {
+        json(response, 409, { error: 'أعد إصدار الكود أولاً قبل تفعيله.' }); return;
+      }
+      const updatedAt = new Date().toISOString();
+      database.prepare(`UPDATE public_visits SET qr_enabled = 1, updated_at = ?
+        WHERE id = ? AND schedule_id = ?`).run(updatedAt, visitId, scheduleId);
+      json(response, 200, { ok: true, qrEnabled: true });
+      return;
+    }
+  }
+
+  const visitQrBundleMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})\/qr-bundle\.zip$/);
+  if (visitQrBundleMatch && method === 'GET') {
+    if (!canManageData(user)) { json(response, 403, { error: 'تنزيل أكواد الزيارات متاح للمدير والمحرر.' }); return; }
+    if (!visitQrSchemaReady) { json(response, 503, { error: 'فعّل ترحيل QR بعد النسخة الاحتياطية قبل تنزيل الأكواد.' }); return; }
+    const scheduleId = visitQrBundleMatch[1];
+    const schedule = database.prepare(`SELECT s.id, s.title, s.client_name AS clientName
+      FROM public_visit_schedules s
+      WHERE s.id = ?`).get(scheduleId);
+    if (!schedule) { json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return; }
+    const visits = database.prepare(`SELECT v.id, v.visit_date AS date, v.start_time AS startTime,
+        v.end_time AS endTime, v.branch_name AS branchName,
+        v.qr_token_hash AS qrTokenHash, v.qr_link_ciphertext AS qrLinkCiphertext,
+        v.qr_enabled AS qrEnabled, i.record_json AS recordJson
+      FROM public_visits v JOIN influencers i ON i.id = v.influencer_id
+      WHERE v.schedule_id = ? AND v.visit_date IS NOT NULL AND v.start_time IS NOT NULL
+      ORDER BY v.visit_date, v.start_time, i.rowid`).all(scheduleId);
+    if (!visits.length) { json(response, 409, { error: 'لا توجد زيارات مجدولة لتنزيل أكوادها.' }); return; }
+    if (visits.some((visit) => !visit.qrEnabled || !visit.qrTokenHash || !visit.qrLinkCiphertext)) {
+      json(response, 409, { error: 'تأكد من إصدار وتفعيل كود لكل زيارة مجدولة قبل التنزيل.' }); return;
+    }
+    const files = visits.map((visit) => {
+      const token = decryptLinkToken(visit.qrLinkCiphertext);
+      const checkinUrl = publicVisitCheckinUrl(request, token);
+      const identity = visitInfluencerIdentity(JSON.parse(visit.recordJson || '{}'));
+      const label = schedule.clientName || visit.branchName || schedule.title;
+      return {
+        name: `visits/${visit.id}.svg`,
+        data: visitQrCardSvg({ ...identity, ...visit }, label, checkinUrl)
+      };
+    });
+    const archive = createZipArchive(files);
+    response.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Length': archive.length,
+      'Content-Disposition': `attachment; filename="visit-qr-${scheduleId}.zip"`,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff'
+    });
+    response.end(archive);
+    return;
+  }
+
+  const scheduleActionMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})\/(publish|reissue|link|draft)$/);
+  if (scheduleActionMatch) {
+    if (!canManageData(user)) { json(response, 403, { error: 'إدارة روابط الزيارات متاحة للمدير والمحرر.' }); return; }
+    const [, scheduleId, action] = scheduleActionMatch;
+    const schedule = database.prepare(`SELECT id, status, active, link_ciphertext AS linkCiphertext
+      FROM public_visit_schedules WHERE id = ?`).get(scheduleId);
+    if (!schedule) { json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return; }
+    if (action === 'link' && method === 'GET') {
+      if (!schedule.linkCiphertext) { json(response, 409, { error: 'لا يوجد رابط صادر لهذا الجدول؛ انشره بعد ضبط مفتاح الروابط.' }); return; }
+      const token = decryptLinkToken(schedule.linkCiphertext);
+      json(response, 200, { url: publicLink(`/visit-schedule/${token}`) });
+      return;
+    }
+    if (action === 'draft' && method === 'POST') {
+      database.prepare(`UPDATE public_visit_schedules SET status = 'draft', active = 0,
+        token_hash = NULL, link_ciphertext = NULL, updated_at = ? WHERE id = ?`)
+        .run(new Date().toISOString(), scheduleId);
+      json(response, 200, { ok: true });
+      return;
+    }
+    if (action === 'publish' && method === 'POST' && schedule.status === 'published') {
+      json(response, 409, { error: 'الجدول منشور بالفعل؛ استخدم إعادة إصدار الرابط لتغيير رابطه.' }); return;
+    }
+    if ((action === 'publish' || action === 'reissue') && method === 'POST') {
+      const token = randomBytes(32).toString('base64url');
+      const linkCiphertext = encryptLinkToken(token);
+      database.prepare(`UPDATE public_visit_schedules SET status = 'published', active = 1,
+        token_hash = ?, link_ciphertext = ?, updated_at = ? WHERE id = ?`)
+        .run(tokenHash(token), linkCiphertext, new Date().toISOString(), scheduleId);
+      json(response, 200, { url: publicLink(`/visit-schedule/${token}`) });
+      return;
+    }
+  }
+
+  const scheduleItemMatch = pathname.match(/^\/api\/visit-schedules\/([a-f0-9]{32})$/);
+  if (scheduleItemMatch && (method === 'PATCH' || method === 'DELETE')) {
+    if (!canManageData(user)) { json(response, 403, { error: 'إدارة جداول الزيارات متاحة للمدير والمحرر.' }); return; }
+    const scheduleId = scheduleItemMatch[1];
+    if (!database.prepare('SELECT id FROM public_visit_schedules WHERE id = ?').get(scheduleId)) {
+      json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return;
+    }
+    if (method === 'DELETE') {
+      database.prepare('DELETE FROM public_visit_schedules WHERE id = ?').run(scheduleId);
+      json(response, 200, { ok: true });
+      return;
+    }
+    const body = await readJson(request);
+    const updates = [];
+    const values = [];
+    if (body.title !== undefined) {
+      const title = String(body.title || '').trim();
+      if (!title || title.length > 150) { json(response, 400, { error: 'عنوان الجدول مطلوب وبحد أقصى 150 حرفًا.' }); return; }
+      updates.push('title = ?'); values.push(title);
+    }
+    if (body.clientNote !== undefined) {
+      const clientNote = String(body.clientNote || '').trim();
+      if (clientNote.length > 2000) { json(response, 400, { error: 'ملاحظة العميل تتجاوز 2000 حرف.' }); return; }
+      updates.push('client_note = ?'); values.push(clientNote);
+    }
+    for (const [field, column, table, label] of [
+      ['clientAccountId', 'client_account_id', 'client_accounts', 'حساب العميل'],
+      ['campaignId', 'campaign_id', 'campaigns', 'الحملة']
+    ]) {
+      if (body[field] === undefined) continue;
+      const value = String(body[field] || '').trim() || null;
+      if (value && !database.prepare(`SELECT id FROM ${table} WHERE id = ?`).get(value)) {
+        json(response, 400, { error: `${label} المحدد غير موجود.` }); return;
+      }
+      updates.push(`${column} = ?`); values.push(value);
+    }
+    if (body.active !== undefined) {
+      const active = asBoolean(body.active, null);
+      if (active === null) { json(response, 400, { error: 'حالة الرابط غير صالحة.' }); return; }
+      updates.push('active = ?'); values.push(Number(active));
+    }
+    if (body.clientLatitude !== undefined || body.clientLongitude !== undefined) {
+      if (!visitQrSchemaReady) {
+        json(response, 503, { error: 'فعّل ترحيل QR قبل حفظ موقع العميل.' }); return;
+      }
+      const rawLatitude = String(body.clientLatitude ?? '').trim();
+      const rawLongitude = String(body.clientLongitude ?? '').trim();
+      if (Boolean(rawLatitude) !== Boolean(rawLongitude)) {
+        json(response, 400, { error: 'أدخل إحداثيي العميل معًا أو اتركهما فارغين.' }); return;
+      }
+      const latitude = rawLatitude ? Number(rawLatitude) : null;
+      const longitude = rawLongitude ? Number(rawLongitude) : null;
+      if ((latitude !== null && (!Number.isFinite(latitude) || latitude < -90 || latitude > 90))
+        || (longitude !== null && (!Number.isFinite(longitude) || longitude < -180 || longitude > 180))) {
+        json(response, 400, { error: 'إحداثيات موقع العميل غير صالحة.' }); return;
+      }
+      updates.push('client_latitude = ?'); values.push(latitude);
+      updates.push('client_longitude = ?'); values.push(longitude);
+    }
+    if (!updates.length) { json(response, 400, { error: 'لا توجد تغييرات صالحة.' }); return; }
+    updates.push('updated_at = ?'); values.push(new Date().toISOString());
+    database.prepare(`UPDATE public_visit_schedules SET ${updates.join(', ')} WHERE id = ?`).run(...values, scheduleId);
+    json(response, 200, { ok: true });
+    return;
+  }
+
+  const presentationsMatch = pathname.match(/^\/api\/campaigns\/([a-f0-9]{32})\/presentations(?:\/([a-f0-9]{32})(?:\/(reissue|link))?)?$/);
   if (presentationsMatch) {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'إدارة عروض مواعيد العميل متاحة للمدير والمحرر فقط.' }); return; }
     const [, campaignId, presentationId, action] = presentationsMatch;
-    const campaign = database.prepare('SELECT id, campaign_name AS campaignName, execution_mode AS executionMode FROM campaigns WHERE id = ?').get(campaignId);
+    const campaign = database.prepare(`SELECT id, campaign_name AS campaignName,
+      company_name AS companyName, execution_mode AS executionMode FROM campaigns WHERE id = ?`).get(campaignId);
     if (!campaign) { json(response, 404, { error: 'الكامبين غير موجود.' }); return; }
-    if (!['visit', 'mix'].includes(campaign.executionMode)) { json(response, 409, { error: 'عرض مواعيد العميل متاح لحملات الزيارة أو الميكس فقط.' }); return; }
+    if (!['visit', 'delivery', 'mix'].includes(campaign.executionMode)) { json(response, 409, { error: 'عرض العميل متاح لحملات الزيارة أو التوصيل أو الميكس فقط.' }); return; }
     if (!presentationId && method === 'GET') {
-      const rows = database.prepare(`SELECT p.id, p.client_account_id AS clientAccountId, p.active,
+      const rows = database.prepare(`SELECT p.id, p.active,
           p.fields_json AS fieldsJson, p.created_at AS createdAt, p.updated_at AS updatedAt,
           p.brand_id AS brandId, p.brand_snapshot_json AS brandSnapshotJson,
           p.presentation_mode AS presentationMode, p.header_title AS headerTitle,
           p.header_tagline AS headerTagline, p.package_visits_count AS packageVisitsCount,
+          p.client_name AS savedClientName, p.client_company AS savedClientCompany,
+          p.link_ciphertext AS linkCiphertext, p.link_status AS linkStatus,
           EXISTS(SELECT 1 FROM campaign_presentation_client_logos logo
             WHERE logo.presentation_id = p.id) AS hasClientLogo,
-          a.client_name AS clientName
-        FROM campaign_presentations p JOIN client_accounts a ON a.id = p.client_account_id
+          c.company_name AS campaignCompany
+        FROM campaign_presentations p
+        JOIN campaigns c ON c.id = p.campaign_id
         WHERE p.campaign_id = ? ORDER BY p.created_at DESC`).all(campaignId);
       json(response, 200, { presentations: rows.map((row) => ({ id: row.id,
-        clientAccountId: row.clientAccountId, clientName: row.clientName, active: Boolean(row.active),
+        clientName: row.savedClientName || row.campaignCompany,
+        clientCompany: row.savedClientCompany || row.campaignCompany,
+        active: Boolean(row.active), linkStatus: row.linkStatus || '',
         brandId: row.brandId, brand: getBrandSnapshot(row),
         presentationMode: row.presentationMode, headerTitle: row.headerTitle,
         headerTagline: row.headerTagline, packageVisitsCount: row.packageVisitsCount,
         hasClientLogo: Boolean(row.hasClientLogo),
+        linkNeedsReissue: !row.linkCiphertext,
         fields: JSON.parse(row.fieldsJson || '[]'), createdAt: row.createdAt, updatedAt: row.updatedAt,
         displayOptions: presentationDisplayOptions(row.id),
         companyWorkVideoIds: database.prepare('SELECT video_id AS id FROM campaign_presentation_work_videos WHERE presentation_id = ? ORDER BY position')
@@ -8361,6 +9439,10 @@ async function handleApi(request, response, url) {
     if (!presentationId && method === 'POST') {
       const body = await readJson(request);
       const brandId = String(body.brandId || '');
+      const offerType = String(body.offerType || 'prospective');
+      if (!['prospective', 'visits', 'delivery'].includes(offerType)) {
+        json(response, 400, { error: 'نوع عرض العملاء غير صالح.' }); return;
+      }
       const brand = getBrandSettings(brandId);
       if (!brand) { json(response, 400, { error: 'اختر هوية تجارية صالحة قبل إنشاء العرض.' }); return; }
       let settings;
@@ -8372,15 +9454,20 @@ async function handleApi(request, response, url) {
       if (settings.mode === 'selecting' && body.packageVisitsCount !== undefined && body.packageVisitsCount !== null && body.packageVisitsCount !== '') {
         json(response, 400, { error: 'مؤشر الباقة متاح في وضع الزيارات فقط.' }); return;
       }
-      const clientAccountId = String(body.clientAccountId || '');
-      const account = database.prepare(`SELECT a.id FROM client_accounts a
-        JOIN client_account_campaigns ac ON ac.account_id = a.id AND ac.campaign_id = ?
-        WHERE a.id = ? AND a.active = 1 AND a.client_type = 'current'`).get(campaignId, clientAccountId);
-      if (!account) { json(response, 400, { error: 'اربط الكامبين بحساب عميل حالي قبل إنشاء العرض.' }); return; }
+      const clientName = String(body.clientName || campaign.companyName).trim();
+      const clientCompany = String(body.clientCompany || body.companyName || campaign.companyName).trim();
+      if (!clientName || clientName.length > 100 || !clientCompany || clientCompany.length > 150) {
+        json(response, 400, { error: 'اسم العميل والشركة مطلوبان ضمن الحدود المسموحة.' }); return;
+      }
       const influencerIds = Array.isArray(body.influencerIds) ? [...new Set(body.influencerIds.filter((id) => typeof id === 'string'))] : [];
       if (!influencerIds.length || influencerIds.length > 500) { json(response, 400, { error: 'اختر من مؤثر واحد إلى 500 مؤثر للعرض.' }); return; }
       const fields = Array.isArray(body.fields) ? [...new Set(body.fields.filter((field) => presentationFieldKeys.has(field)))] : [];
-      if (!fields.includes('name') || !fields.some((field) => ['visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress'].includes(field))) {
+      const requiredVisitField = settings.mode === 'visits'
+        && fields.some((field) => ['visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress'].includes(field));
+      const requiredDeliveryField = settings.mode === 'delivery'
+        && fields.some((field) => ['recipientName', 'recipientPhone', 'deliveryAddress', 'deliveryMapLink', 'giftDetails'].includes(field));
+      if (!fields.includes('name') || (settings.mode === 'visits' && !requiredVisitField)
+        || (settings.mode === 'delivery' && !requiredDeliveryField)) {
         json(response, 400, { error: 'يجب عرض اسم المؤثر وموعد زيارة واحد على الأقل.' }); return;
       }
       let videos;
@@ -8395,20 +9482,32 @@ async function handleApi(request, response, url) {
       if (brandId === 'ryfaq' && (videos.length || displayOptions.showCompanyWork || companyWorkVideoIds.length)) {
         json(response, 400, { error: 'مراجع وأعمال فكرتك غير متاحة في عروض رفاق.' }); return;
       }
-      const visitIds = new Set(database.prepare(`SELECT influencer_id FROM campaign_targets
-        WHERE campaign_id = ? AND execution_type = 'visit'`).all(campaignId).map((row) => row.influencer_id));
-      if (influencerIds.some((id) => !visitIds.has(id))) { json(response, 400, { error: 'يحتوي الاختيار على مؤثر غير مجدول للزيارة في هذه الكامبين.' }); return; }
+      const executionType = settings.mode === 'delivery' ? 'delivery' : 'visit';
+      const eligibleIds = new Set(database.prepare(`SELECT influencer_id FROM campaign_targets
+        WHERE campaign_id = ? AND execution_type = ?`).all(campaignId, executionType).map((row) => row.influencer_id));
+      if (settings.mode === 'selecting') {
+        eligibleIds.clear();
+        database.prepare(`SELECT influencer_id FROM campaign_targets WHERE campaign_id = ?`)
+          .all(campaignId).forEach((row) => eligibleIds.add(row.influencer_id));
+      }
+      if (influencerIds.some((id) => !eligibleIds.has(id))) {
+        json(response, 400, { error: `يحتوي الاختيار على مؤثر غير مضاف لمسار ${executionType === 'delivery' ? 'التوصيل' : 'الزيارة'} في هذه الحملة.` });
+        return;
+      }
       const id = randomBytes(16).toString('hex');
       const token = randomBytes(32).toString('base64url');
+      const linkCiphertext = encryptLinkToken(token);
       const now = new Date().toISOString();
       database.exec('BEGIN IMMEDIATE');
       try {
         database.prepare(`INSERT INTO campaign_presentations
-          (id, campaign_id, client_account_id, token_hash, fields_json, active, created_by, created_at, updated_at,
-           brand_id, brand_snapshot_json, presentation_mode, header_title, header_tagline, package_visits_count)
-          VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(id, campaignId, clientAccountId, tokenHash(token), JSON.stringify(fields), user.id, now, now,
-            brandId, JSON.stringify(brand), settings.mode, settings.title, settings.tagline, settings.packageVisitsCount);
+          (id, campaign_id, token_hash, link_ciphertext, fields_json, active, link_status,
+           client_name, client_company, created_by, created_at, updated_at, brand_id, brand_snapshot_json,
+           presentation_mode, header_title, header_tagline, package_visits_count)
+          VALUES (?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` )
+          .run(id, campaignId, tokenHash(token), linkCiphertext, JSON.stringify(fields),
+            clientName, clientCompany, user.id, now, now, brandId, JSON.stringify(brand), settings.mode,
+            settings.title, settings.tagline, settings.packageVisitsCount);
         const insert = database.prepare(`INSERT INTO campaign_presentation_targets
           (presentation_id, campaign_id, influencer_id, position) VALUES (?, ?, ?, ?)`);
         influencerIds.forEach((influencerId, position) => insert.run(id, campaignId, influencerId, position));
@@ -8418,21 +9517,54 @@ async function handleApi(request, response, url) {
         savePresentationClientLogo(id, clientLogo, now);
         database.exec('COMMIT');
       } catch (error) { database.exec('ROLLBACK'); throw error; }
-      json(response, 201, { id, token, url: `/campaign-presentation/${token}` });
+      json(response, 201, { id, token, linkStatus: 'active', url: publicLink(`/campaign-presentation/${token}`) });
       return;
     }
-    const presentation = presentationId ? database.prepare(`SELECT id, active, brand_id AS brandId
+    const presentation = presentationId ? database.prepare(`SELECT id, active, link_status AS linkStatus,
+        brand_id AS brandId, link_ciphertext AS linkCiphertext
       FROM campaign_presentations WHERE id = ? AND campaign_id = ?`).get(presentationId, campaignId) : null;
     if (presentationId && !presentation) { json(response, 404, { error: 'العرض غير موجود لهذه الكامبين.' }); return; }
+    if (action === 'link' && method === 'GET') {
+      if (!presentation.linkCiphertext || presentation.linkStatus === 'cancelled') {
+        json(response, 409, { error: 'هذا رابط قديم لا يمكن نسخه بعد الترقية. أعد إصدار الرابط صراحةً؛ سيبقى الرابط الحالي صالحًا حتى نجاح الإصدار.' });
+        return;
+      }
+      const token = decryptLinkToken(presentation.linkCiphertext);
+      json(response, 200, { url: publicLink(`/campaign-presentation/${token}`), linkStatus: presentation.linkStatus || 'active' });
+      return;
+    }
     if (action === 'reissue' && method === 'POST') {
       const token = randomBytes(32).toString('base64url');
-      database.prepare('UPDATE campaign_presentations SET token_hash = ?, active = 1, updated_at = ? WHERE id = ?')
-        .run(tokenHash(token), new Date().toISOString(), presentationId);
-      json(response, 200, { id: presentationId, token, url: `/campaign-presentation/${token}` });
+      const linkCiphertext = encryptLinkToken(token);
+      database.prepare(`UPDATE campaign_presentations SET token_hash = ?, link_ciphertext = ?,
+        active = 1, link_status = 'active', updated_at = ? WHERE id = ?`)
+        .run(tokenHash(token), linkCiphertext, new Date().toISOString(), presentationId);
+      json(response, 200, { id: presentationId, token, linkStatus: 'active', url: publicLink(`/campaign-presentation/${token}`) });
       return;
     }
     if (presentationId && method === 'PATCH') {
       const body = await readJson(request);
+      if (body.linkStatus !== undefined) {
+        const linkStatus = String(body.linkStatus || '');
+        if (!['active', 'paused', 'cancelled'].includes(linkStatus)) {
+          json(response, 400, { error: 'حالة الرابط غير صالحة.' }); return;
+        }
+        if (linkStatus === 'active' && (!presentation.linkCiphertext || presentation.linkStatus === 'cancelled')) {
+          json(response, 409, { error: 'أصدر رابطًا جديدًا قبل إعادة التفعيل.' }); return;
+        }
+        if (linkStatus === 'paused' && !presentation.linkCiphertext) {
+          json(response, 409, { error: 'لا يوجد رابط لإيقافه مؤقتًا.' }); return;
+        }
+        const revokedHash = linkStatus === 'cancelled' ? tokenHash(randomBytes(32).toString('base64url')) : null;
+        database.prepare(`UPDATE campaign_presentations SET link_status = ?, active = ?,
+          token_hash = COALESCE(?, token_hash),
+          link_ciphertext = CASE WHEN ? = 'cancelled' THEN NULL ELSE link_ciphertext END,
+          updated_at = ? WHERE id = ?`)
+          .run(linkStatus, Number(linkStatus === 'active'), revokedHash, linkStatus,
+            new Date().toISOString(), presentationId);
+        json(response, 200, { id: presentationId, linkStatus, active: linkStatus === 'active' });
+        return;
+      }
       let videos;
       let displayOptions;
       let companyWorkVideoIds;
@@ -8441,7 +9573,9 @@ async function handleApi(request, response, url) {
       const currentCompanyWorkVideoIds = database.prepare(`SELECT video_id AS id
         FROM campaign_presentation_work_videos WHERE presentation_id = ? ORDER BY position`)
         .all(presentationId).map((row) => row.id);
-      const current = database.prepare(`SELECT fields_json AS fieldsJson, client_account_id AS clientAccountId,
+      const current = database.prepare(`SELECT fields_json AS fieldsJson,
+          client_name AS clientName, client_company AS clientCompany,
+          link_status AS linkStatus, link_ciphertext AS linkCiphertext,
           presentation_mode AS presentationMode, header_title AS headerTitle,
           header_tagline AS headerTagline, package_visits_count AS packageVisitsCount
         FROM campaign_presentations WHERE id = ?`).get(presentationId);
@@ -8465,34 +9599,62 @@ async function handleApi(request, response, url) {
       try {
         displayOptions = validatePresentationDisplayOptions(body.displayOptions, presentationDisplayOptions(presentationId));
       } catch (error) { json(response, error.status || 400, { error: error.message }); return; }
-      const updateTargets = body.fields !== undefined || body.influencerIds !== undefined || body.clientAccountId !== undefined;
+      const updateTargets = body.fields !== undefined || body.influencerIds !== undefined
+        || body.clientName !== undefined || body.clientCompany !== undefined;
       let fields = JSON.parse(current.fieldsJson || '[]');
       let influencerIds = database.prepare('SELECT influencer_id AS id FROM campaign_presentation_targets WHERE presentation_id = ? ORDER BY position').all(presentationId).map((row) => row.id);
-      let nextAccountId = current.clientAccountId;
+      let nextClientName = current.clientName || '';
+      let nextClientCompany = current.clientCompany || '';
+      if (body.clientName !== undefined) {
+        nextClientName = String(body.clientName || '').trim();
+        if (!nextClientName || nextClientName.length > 100) {
+          json(response, 400, { error: 'اسم العميل مطلوب وبحد أقصى 100 حرف.' }); return;
+        }
+      }
+      if (body.clientCompany !== undefined) {
+        nextClientCompany = String(body.clientCompany || '').trim();
+        if (!nextClientCompany || nextClientCompany.length > 150) {
+          json(response, 400, { error: 'اسم الشركة مطلوب وبحد أقصى 150 حرفًا.' }); return;
+        }
+      }
       if (updateTargets) {
         fields = body.fields === undefined ? fields : [...new Set((Array.isArray(body.fields) ? body.fields : []).filter((field) => presentationFieldKeys.has(field)))];
         influencerIds = body.influencerIds === undefined
           ? database.prepare('SELECT influencer_id AS id FROM campaign_presentation_targets WHERE presentation_id = ? ORDER BY position').all(presentationId).map((row) => row.id)
           : [...new Set((Array.isArray(body.influencerIds) ? body.influencerIds : []).filter((id) => typeof id === 'string'))];
-        const visitIds = new Set(database.prepare(`SELECT influencer_id FROM campaign_targets WHERE campaign_id = ? AND execution_type = 'visit'`).all(campaignId).map((row) => row.influencer_id));
-        if (!fields.includes('name') || !fields.some((field) => ['visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress'].includes(field)) || !influencerIds.length || influencerIds.length > 500 || influencerIds.some((id) => !visitIds.has(id))) {
+        const requiredFields = settings.mode === 'visits'
+          ? ['visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress']
+          : settings.mode === 'delivery'
+            ? ['recipientName', 'recipientPhone', 'deliveryAddress', 'deliveryMapLink', 'giftDetails'] : [];
+        const requiredFieldSelected = !requiredFields.length || fields.some((field) => requiredFields.includes(field));
+        const executionType = settings.mode === 'delivery' ? 'delivery' : 'visit';
+        const eligibleIds = new Set(database.prepare(`SELECT influencer_id FROM campaign_targets
+          WHERE campaign_id = ?${settings.mode === 'selecting' ? '' : ' AND execution_type = ?'}`)
+          .all(...(settings.mode === 'selecting' ? [campaignId] : [campaignId, executionType]))
+          .map((row) => row.influencer_id));
+        if (!fields.includes('name') || !requiredFieldSelected || !influencerIds.length || influencerIds.length > 500
+          || influencerIds.some((id) => !eligibleIds.has(id))) {
           json(response, 400, { error: 'اختيارات العرض غير صالحة.' }); return;
         }
-        if (body.clientAccountId !== undefined) {
-          nextAccountId = String(body.clientAccountId || '');
-          const nextAccount = database.prepare(`SELECT a.id FROM client_accounts a
-            JOIN client_account_campaigns ac ON ac.account_id = a.id AND ac.campaign_id = ?
-            WHERE a.id = ? AND a.active = 1 AND a.client_type = 'current'`).get(campaignId, nextAccountId);
-          if (!nextAccount) { json(response, 400, { error: 'العميل المحدد غير مرتبط بهذه الكامبين.' }); return; }
-        }
       }
+      const nextActive = body.active === undefined ? null : body.active ? 1 : 0;
+      if (nextActive !== null && current.linkStatus === 'cancelled') {
+        json(response, 409, { error: 'الرابط ملغي؛ أعد إصداره قبل تغيير حالته.' }); return;
+      }
+      if (nextActive === 1 && !current.linkCiphertext) {
+        json(response, 409, { error: 'أصدر رابطًا جديدًا قبل إعادة التفعيل.' }); return;
+      }
+      const nextLinkStatus = nextActive === null || !current.linkCiphertext
+        ? null : nextActive ? 'active' : 'paused';
       const now = new Date().toISOString();
       database.exec('BEGIN IMMEDIATE');
       try {
         database.prepare(`UPDATE campaign_presentations SET active = COALESCE(?, active),
-          client_account_id = ?, fields_json = ?, presentation_mode = ?, header_title = ?,
+          link_status = COALESCE(?, link_status), client_name = ?, client_company = ?,
+          fields_json = ?, presentation_mode = ?, header_title = ?,
           header_tagline = ?, package_visits_count = ?, updated_at = ? WHERE id = ?`)
-          .run(body.active === undefined ? null : body.active ? 1 : 0, nextAccountId,
+          .run(nextActive, nextLinkStatus,
+            nextClientName, nextClientCompany,
             JSON.stringify(fields), settings.mode, settings.title, settings.tagline,
             settings.packageVisitsCount, now, presentationId);
         if (updateTargets) {
@@ -8506,7 +9668,8 @@ async function handleApi(request, response, url) {
         savePresentationClientLogo(presentationId, clientLogo, now);
         database.exec('COMMIT');
       } catch (error) { database.exec('ROLLBACK'); throw error; }
-      json(response, 200, { id: presentationId, active: Boolean(database.prepare('SELECT active FROM campaign_presentations WHERE id = ?').get(presentationId).active) });
+      const updatedLink = database.prepare('SELECT active, link_status AS linkStatus FROM campaign_presentations WHERE id = ?').get(presentationId);
+      json(response, 200, { id: presentationId, active: Boolean(updatedLink.active), linkStatus: updatedLink.linkStatus || '' });
       return;
     }
     if (presentationId && method === 'DELETE') {
@@ -8525,550 +9688,6 @@ async function handleApi(request, response, url) {
       return;
     }
     json(response, 405, { error: 'العملية غير مدعومة.' });
-    return;
-  }
-
-  const clientVisitRoute = pathname.match(/^\/api\/client-accounts\/([a-f0-9]{32})\/visits(?:\/(import-preview|import-confirm|publish|unpublish|influencer-search|([a-f0-9]{32})))?$/);
-  if (clientVisitRoute) {
-    if (!requireRole(user, ['admin', 'editor'])) {
-      json(response, 403, { error: 'إدارة جداول الزيارات متاحة للمدير والمحرر فقط.' }); return;
-    }
-    const accountId = clientVisitRoute[1];
-    const action = clientVisitRoute[2] || '';
-    const visitId = clientVisitRoute[3] || '';
-    const account = database.prepare(`SELECT id, display_mode AS displayMode, client_type AS clientType
-      FROM client_accounts WHERE id = ?`).get(accountId);
-    if (!account) { json(response, 404, { error: 'حساب العميل غير موجود.' }); return; }
-    if (displayModeFor(account) !== 'existing') {
-      json(response, 409, {
-        error: 'تُدار الزيارات للعملاء الموجودين فقط. غيّر «طريقة عرض العميل» أولًا ثم أعد فتح جدول الزيارات.',
-        displayMode: displayModeFor(account)
-      }); return;
-    }
-
-    if (method === 'GET' && action === 'influencer-search') {
-      const query = String(url.searchParams.get('q') || '').trim().toLocaleLowerCase();
-      if (query.length < 2 || query.length > 100) { json(response, 200, { influencers: [] }); return; }
-      const pattern = `%${query.replace(/[%_\\]/g, '\\$&')}%`;
-      const influencers = database.prepare(`SELECT id, record_json AS recordJson FROM influencers
-        WHERE lower(json_extract(record_json, '$.Name')) LIKE ? ESCAPE '\\'
-          OR lower(json_extract(record_json, '$."Username I"')) LIKE ? ESCAPE '\\'
-          OR lower(json_extract(record_json, '$."Username T"')) LIKE ? ESCAPE '\\'
-          OR lower(json_extract(record_json, '$.Username')) LIKE ? ESCAPE '\\'
-        ORDER BY json_extract(record_json, '$.Name') COLLATE NOCASE LIMIT 30`)
-        .all(pattern, pattern, pattern, pattern).map((row) => {
-          const record = JSON.parse(row.recordJson || '{}');
-          return { id: row.id, name: String(record.Name || ''), profiles: visitProfile(record) };
-        });
-      json(response, 200, { influencers });
-      return;
-    }
-    if (method === 'GET' && !action) {
-      const schedule = internalClientVisitSchedule(accountId);
-      json(response, 200, schedule);
-      return;
-    }
-
-    if (action === 'import-preview' && method === 'POST') {
-      const body = await readJson(request);
-      if (!String(body.fileName || '').toLocaleLowerCase().endsWith('.xlsx')) {
-        json(response, 400, { error: 'ارفع ملف Excel بامتداد .xlsx.' }); return;
-      }
-      const rows = matchVisitImportRows(readXlsxRows(body.fileBase64));
-      const current = internalClientVisitSchedule(accountId).visits;
-      const oldByInfluencer = new Map(current.map((visit) => [visit.influencerId, visit]));
-      const matched = rows.filter((row) => row.influencerId && row.status === 'matched');
-      const incomingIds = new Set(matched.map((row) => row.influencerId));
-      const changes = {
-        added: matched.filter((row) => !oldByInfluencer.has(row.influencerId)).length,
-        updated: matched.filter((row) => {
-          const old = oldByInfluencer.get(row.influencerId);
-          return old && (old.visitDate !== row.visitDate || old.visitTime !== row.visitTime
-            || old.city !== row.city || old.branch !== row.branch);
-        }).length,
-        unchanged: matched.filter((row) => {
-          const old = oldByInfluencer.get(row.influencerId);
-          return old && old.visitDate === row.visitDate && old.visitTime === row.visitTime
-            && old.city === row.city && old.branch === row.branch;
-        }).length,
-        removed: current.filter((visit) => !incomingIds.has(visit.influencerId)).length
-      };
-      const previewToken = randomBytes(24).toString('base64url');
-      for (const [token, saved] of visitImportPreviews) {
-        if (saved.expiresAt < Date.now()) visitImportPreviews.delete(token);
-      }
-      visitImportPreviews.set(previewToken, {
-        accountId, rows, expiresAt: Date.now() + 15 * 60 * 1000
-      });
-      json(response, 200, {
-        previewToken, rows, changes,
-        validRows: rows.filter((row) => row.status === 'matched').length,
-        unresolvedRows: rows.filter((row) => row.status !== 'matched').length,
-        issues: {
-          duplicateRows: rows.filter((row) => row.status === 'duplicate').length,
-          invalidRows: rows.filter((row) => row.status === 'invalid').length,
-          ambiguousRows: rows.filter((row) => row.status === 'ambiguous').length,
-          unmatchedRows: rows.filter((row) => row.status === 'unmatched').length
-        },
-        existingSchedule: current.length > 0,
-        existingVisits: current.map(({ influencerId, visitDate, visitTime, city, branch }) =>
-          ({ influencerId, visitDate, visitTime, city, branch }))
-      });
-      return;
-    }
-
-    if (action === 'import-confirm' && method === 'POST') {
-      const body = await readJson(request);
-      const preview = visitImportPreviews.get(String(body.previewToken || ''));
-      if (!preview || preview.expiresAt < Date.now() || preview.accountId !== accountId) {
-        json(response, 409, { error: 'معاينة الاستيراد انتهت أو لا تخص هذا العميل؛ أعد رفع الملف.' }); return;
-      }
-      const existing = internalClientVisitSchedule(accountId).visits;
-      if (existing.length && body.replaceExisting !== true) {
-        json(response, 409, { error: 'يوجد جدول محفوظ. راجع ملخص الاستبدال وأكد استبدال الجدول صراحةً.' }); return;
-      }
-      if (!Array.isArray(body.rows) || body.rows.length < 1 || body.rows.length > 5000) {
-        json(response, 400, { error: 'اختر صف زيارة صالحًا واحدًا على الأقل للاستيراد.' }); return;
-      }
-      const previewRows = new Map(preview.rows.map((row) => [row.rowNumber, row]));
-      let entries;
-      try {
-        entries = body.rows.map((row) => {
-          const source = previewRows.get(Number(row.rowNumber));
-          if (!source) throw Object.assign(new Error('يتضمن التأكيد صفًا غير موجود في المعاينة.'), { status: 400 });
-          const visit = validateClientVisitPayload(row);
-          return visit;
-        });
-      } catch (error) {
-        json(response, error.status || 400, { error: error.message }); return;
-      }
-      const uniqueIds = new Set(entries.map((visit) => visit.influencerId));
-      if (uniqueIds.size !== entries.length) { json(response, 409, { error: 'لا يمكن إدراج المؤثر نفسه أكثر من مرة؛ راجع الصفوف المكررة.' }); return; }
-      const existingById = new Map(existing.map((visit) => [visit.influencerId, visit]));
-      const added = entries.filter((visit) => !existingById.has(visit.influencerId)).length;
-      const updated = entries.filter((visit) => {
-        const old = existingById.get(visit.influencerId);
-        return old && (old.visitDate !== visit.visitDate || old.visitTime !== visit.visitTime
-          || old.city !== visit.city || old.branch !== visit.branch);
-      }).length;
-      const unchanged = entries.length - added - updated;
-      const removed = existing.filter((visit) => !uniqueIds.has(visit.influencerId)).length;
-      const rejectedRows = preview.rows.length - entries.length;
-      const now = new Date().toISOString();
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        const schedule = ensureClientVisitSchedule(accountId);
-        const deleteVisit = database.prepare('DELETE FROM client_visits WHERE id = ? AND schedule_id = ?');
-        existing.filter((visit) => !uniqueIds.has(visit.influencerId))
-          .forEach((visit) => deleteVisit.run(visit.id, schedule.id));
-        const insert = database.prepare(`INSERT INTO client_visits
-          (id, schedule_id, influencer_id, visit_date, visit_time, city, branch, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-        const update = database.prepare(`UPDATE client_visits SET visit_date = ?, visit_time = ?,
-          city = ?, branch = ?, updated_at = ? WHERE id = ? AND schedule_id = ?`);
-        entries.forEach((visit) => {
-          const old = existingById.get(visit.influencerId);
-          if (!old) insert.run(randomBytes(16).toString('hex'), schedule.id,
-            visit.influencerId, visit.visitDate, visit.visitTime, visit.city, visit.branch, now, now);
-          else if (old.visitDate !== visit.visitDate || old.visitTime !== visit.visitTime
-            || old.city !== visit.city || old.branch !== visit.branch) {
-            update.run(visit.visitDate, visit.visitTime, visit.city, visit.branch, now, old.id, schedule.id);
-          }
-        });
-        database.prepare(`UPDATE client_visit_schedules SET status = 'draft', updated_at = ?, published_at = NULL
-          WHERE id = ?`).run(now, schedule.id);
-        recordClientActivity(accountId, user, 'visit_schedule_imported', { added, updated, unchanged, removed, rejectedRows });
-        database.exec('COMMIT');
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
-      }
-      visitImportPreviews.delete(String(body.previewToken));
-      const issues = {
-        duplicateRows: preview.rows.filter((row) => row.status === 'duplicate').length,
-        invalidRows: preview.rows.filter((row) => row.status === 'invalid').length,
-        ambiguousRows: preview.rows.filter((row) => row.status === 'ambiguous').length,
-        unmatchedRows: preview.rows.filter((row) => row.status === 'unmatched').length
-      };
-      json(response, 200, { ok: true, changes: { added, updated, unchanged, removed, rejectedRows }, issues, status: 'draft' });
-      return;
-    }
-
-    if (action === 'publish' && method === 'POST') {
-      const schedule = database.prepare('SELECT id FROM client_visit_schedules WHERE client_account_id = ?').get(accountId);
-      if (!schedule) { json(response, 409, { error: 'لا يوجد جدول زيارات لحفظه.' }); return; }
-      const count = database.prepare('SELECT COUNT(*) AS count FROM client_visits WHERE schedule_id = ?').get(schedule.id).count;
-      if (!count) { json(response, 409, { error: 'أضف زيارة واحدة على الأقل قبل النشر.' }); return; }
-      const now = new Date().toISOString();
-      database.prepare(`UPDATE client_visit_schedules SET status = 'published', updated_at = ?, published_at = ? WHERE id = ?`)
-        .run(now, now, schedule.id);
-      recordClientActivity(accountId, user, 'visit_schedule_published', { visitCount: count });
-      json(response, 200, { ok: true, status: 'published' });
-      return;
-    }
-    if (action === 'unpublish' && method === 'POST') {
-      const now = new Date().toISOString();
-      database.prepare(`UPDATE client_visit_schedules SET status = 'draft', updated_at = ?, published_at = NULL
-        WHERE client_account_id = ?`).run(now, accountId);
-      recordClientActivity(accountId, user, 'visit_schedule_unpublished');
-      json(response, 200, { ok: true, status: 'draft' });
-      return;
-    }
-    if (!action && method === 'POST') {
-      const body = await readJson(request);
-      let visit;
-      try { visit = validateClientVisitPayload(body); }
-      catch (error) { json(response, error.status || 400, { error: error.message }); return; }
-      const now = new Date().toISOString();
-      const schedule = ensureClientVisitSchedule(accountId);
-      try {
-        const id = randomBytes(16).toString('hex');
-        database.prepare(`INSERT INTO client_visits
-          (id, schedule_id, influencer_id, visit_date, visit_time, city, branch, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, schedule.id, visit.influencerId,
-          visit.visitDate, visit.visitTime, visit.city, visit.branch, now, now);
-        database.prepare(`UPDATE client_visit_schedules SET status = 'draft', updated_at = ?, published_at = NULL WHERE id = ?`)
-          .run(now, schedule.id);
-        recordClientActivity(accountId, user, 'visit_created', { influencerId: visit.influencerId });
-        json(response, 201, { ok: true, id });
-      } catch (error) {
-        if (String(error.message).includes('UNIQUE')) { json(response, 409, { error: 'يوجد موعد لهذا المؤثر؛ عدّله بدل إضافة موعد مكرر.' }); return; }
-        throw error;
-      }
-      return;
-    }
-    if (visitId && method === 'PATCH') {
-      const body = await readJson(request);
-      let visit;
-      try { visit = validateClientVisitPayload(body); }
-      catch (error) { json(response, error.status || 400, { error: error.message }); return; }
-      const schedule = database.prepare('SELECT id FROM client_visit_schedules WHERE client_account_id = ?').get(accountId);
-      const now = new Date().toISOString();
-      let changed = 0;
-      try {
-        changed = schedule ? database.prepare(`UPDATE client_visits SET influencer_id = ?, visit_date = ?,
-          visit_time = ?, city = ?, branch = ?, updated_at = ? WHERE id = ? AND schedule_id = ?`)
-          .run(visit.influencerId, visit.visitDate, visit.visitTime, visit.city, visit.branch, now, visitId, schedule.id).changes : 0;
-      } catch (error) {
-        if (String(error.message).includes('UNIQUE')) { json(response, 409, { error: 'يوجد موعد مسجل للمؤثر المحدد بالفعل.' }); return; }
-        throw error;
-      }
-      if (!changed) { json(response, 404, { error: 'موعد الزيارة غير موجود لهذا العميل.' }); return; }
-      database.prepare(`UPDATE client_visit_schedules SET status = 'draft', updated_at = ?, published_at = NULL WHERE id = ?`)
-        .run(now, schedule.id);
-      recordClientActivity(accountId, user, 'visit_updated', { visitId, influencerId: visit.influencerId });
-      json(response, 200, { ok: true });
-      return;
-    }
-    if (visitId && method === 'DELETE') {
-      const schedule = database.prepare('SELECT id FROM client_visit_schedules WHERE client_account_id = ?').get(accountId);
-      if (!schedule) { json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return; }
-      const changed = database.prepare('DELETE FROM client_visits WHERE id = ? AND schedule_id = ?')
-        .run(visitId, schedule.id).changes;
-      if (!changed) { json(response, 404, { error: 'موعد الزيارة غير موجود لهذا العميل.' }); return; }
-      const now = new Date().toISOString();
-      database.prepare(`UPDATE client_visit_schedules SET status = 'draft', updated_at = ?, published_at = NULL WHERE id = ?`)
-        .run(now, schedule.id);
-      recordClientActivity(accountId, user, 'visit_removed', { visitId });
-      json(response, 200, { ok: true });
-      return;
-    }
-  }
-
-  if (pathname === '/api/client-accounts' && method === 'GET') {
-    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'عرض حسابات العملاء متاح للمدير والمحرر فقط.' }); return; }
-    json(response, 200, { accounts: clientAccountSummaries() });
-    return;
-  }
-
-  const clientWorkspaceMatch = pathname.match(/^\/api\/client-accounts\/([a-f0-9]{32})\/workspace$/);
-  if (clientWorkspaceMatch && method === 'GET') {
-    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'مساحة عمل العميل متاحة للمدير والمحرر فقط.' }); return; }
-    const account = clientAccountSummaries().find((item) => item.id === clientWorkspaceMatch[1]);
-    if (!account) { json(response, 404, { error: 'حساب العميل غير موجود.' }); return; }
-    const assignedCampaignIds = new Set(account.campaigns.map((campaign) => campaign.id));
-    const campaigns = campaignSummaries().filter((campaign) => assignedCampaignIds.has(campaign.id));
-    const visits = campaigns.flatMap((campaign) => campaign.targets
-      .filter((target) => target.executionType === 'visit')
-      .map((target) => ({
-        campaignId: campaign.id,
-        campaignName: campaign.campaignName,
-        influencerId: target.id,
-        influencerName: target.name || target.profile?.name || target.username || '',
-        username: target.username || '',
-        visitDate: target.visitDate || '',
-        visitTime: target.visitTime || '',
-        city: target.visitCity || '',
-        branch: target.visitBranch || '',
-        address: target.visitAddress || '',
-        location: target.visitLocation || '',
-        status: target.visitStatus || 'pending_confirmation',
-        notes: target.visitNotes || ''
-      })));
-    const decisionHistory = database.prepare(`SELECT * FROM (
-      SELECT h.created_at AS createdAt, h.actor_label AS actor, h.event_type AS eventType,
-        h.previous_decision AS previousDecision, h.decision, c.offer_name AS subject,
-        json_extract(i.record_json, '$.Name') AS influencerName
-      FROM client_catalog_decision_history h
-      JOIN client_account_catalogs ac ON ac.catalog_id = h.catalog_id AND ac.account_id = ?
-      JOIN client_catalogs c ON c.id = h.catalog_id
-      JOIN influencers i ON i.id = h.influencer_id
-      UNION ALL
-      SELECT h.created_at, 'العميل', h.event_type, h.previous_decision, h.decision,
-        c.campaign_name, json_extract(i.record_json, '$.Name')
-      FROM client_decision_history h
-      JOIN client_account_campaigns ac ON ac.campaign_id = h.campaign_id AND ac.account_id = ?
-      JOIN campaigns c ON c.id = h.campaign_id
-      JOIN influencers i ON i.id = h.influencer_id
-    ) ORDER BY createdAt DESC LIMIT 100`).all(account.id, account.id);
-    const activity = database.prepare(`SELECT actor_username AS actorUsername, event_type AS eventType,
-      detail_json AS detailJson, created_at AS createdAt
-      FROM client_account_activity WHERE account_id = ? ORDER BY created_at DESC LIMIT 100`)
-      .all(account.id).map((entry) => ({
-        ...entry,
-        details: JSON.parse(entry.detailJson || '{}')
-      }));
-    json(response, 200, { account, campaigns, visits, decisionHistory, activity });
-    return;
-  }
-
-  const clientPreviewMatch = pathname.match(/^\/api\/client-accounts\/([a-f0-9]{32})\/preview$/);
-  if (clientPreviewMatch && method === 'GET') {
-    if (!canManageData(user)) { json(response, 403, { error: 'معاينة بوابة العميل متاحة للمدير والمحرر.' }); return; }
-    const account = database.prepare(`SELECT id, username, client_name AS clientName,
-      company_name AS companyName, active, portal_config AS portalConfig,
-      portal_status AS portalStatus, client_type AS clientType, display_mode AS displayMode
-      FROM client_accounts WHERE id = ?`).get(clientPreviewMatch[1]);
-    if (!account) { json(response, 404, { error: 'حساب العميل غير موجود.' }); return; }
-    account.portalConfig = validatePortalConfig(account.portalConfig, defaultPortalConfig('request-approval', account.portalStatus));
-    json(response, 200, clientCampaignPresentation(account, { preview: true }));
-    return;
-  }
-
-  if (pathname === '/api/client-portal-templates' && method === 'GET') {
-    if (!canManageData(user)) { json(response, 403, { error: 'قوالب بوابة العملاء متاحة للمدير والمحرر.' }); return; }
-    const templates = database.prepare(`SELECT id, name, config_json AS configJson,
-      created_at AS createdAt, updated_at AS updatedAt
-      FROM client_portal_templates ORDER BY name COLLATE NOCASE`).all().map((template) => ({
-      ...template,
-      config: validatePortalConfig(template.configJson, defaultPortalConfig())
-    }));
-    json(response, 200, { templates });
-    return;
-  }
-
-  if (pathname === '/api/client-portal-templates' && method === 'POST') {
-    if (!canManageData(user)) { json(response, 403, { error: 'حفظ قوالب بوابة العملاء متاح للمدير والمحرر.' }); return; }
-    const body = await readJson(request);
-    const name = String(body.name || '').trim();
-    if (!name || name.length > 100) { json(response, 400, { error: 'اسم القالب مطلوب وبحد أقصى 100 حرف.' }); return; }
-    const config = validatePortalConfig({ ...body.config, status: 'draft' });
-    const id = randomBytes(16).toString('hex');
-    const now = new Date().toISOString();
-    try {
-      database.prepare(`INSERT INTO client_portal_templates
-        (id, name, config_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
-        .run(id, name, JSON.stringify(config), user.id, now, now);
-    } catch (error) {
-      if (String(error.message).includes('UNIQUE')) { json(response, 409, { error: 'يوجد قالب بالاسم نفسه.' }); return; }
-      throw error;
-    }
-    json(response, 201, { template: { id, name, config, createdAt: now, updatedAt: now } });
-    return;
-  }
-
-  if (pathname === '/api/client-accounts' && method === 'POST') {
-    if (!canManageData(user)) { json(response, 403, { error: 'إنشاء حسابات العملاء متاح للمدير والمحرر.' }); return; }
-    const body = await readJson(request);
-    const email = normalizeEmail(body.email);
-    const username = normalizeUsername(body.username) || generatedClientUsername(email);
-    const clientName = String(body.clientName || '').trim();
-    const companyName = String(body.companyName || '').trim();
-    const internalNotes = String(body.internalNotes || '').trim();
-    const legacyClientType = String(body.clientType || 'current');
-    const displayMode = body.displayMode === undefined
-      ? (legacyClientType === 'prospective' ? 'prospective' : 'selecting')
-      : String(body.displayMode);
-    const clientType = displayMode === 'prospective' ? 'prospective' : 'current';
-    const campaignIds = Array.isArray(body.campaignIds) ? [...new Set(body.campaignIds.filter((id) => typeof id === 'string'))] : [];
-    const catalogIds = Array.isArray(body.catalogIds) ? [...new Set(body.catalogIds.filter((id) => typeof id === 'string'))] : [];
-    if (!validateUsername(username)) { json(response, 400, { error: 'اسم مستخدم العميل غير صالح.' }); return; }
-    if (!validateEmail(email)) { json(response, 400, { error: 'البريد الإلكتروني مطلوب ويجب أن يكون صالحًا.' }); return; }
-    if (!clientDisplayModes.has(displayMode) || !['prospective', 'current'].includes(legacyClientType)) {
-      json(response, 400, { error: 'طريقة عرض العميل غير صالحة.' }); return;
-    }
-    if (!clientName || clientName.length > 100 || !companyName || companyName.length > 150) {
-      json(response, 400, { error: 'اسم العميل واسم الشركة مطلوبان.' }); return;
-    }
-    if (internalNotes.length > 5000) { json(response, 400, { error: 'الملاحظات الداخلية تتجاوز الحد المسموح.' }); return; }
-    if (!validatePassword(body.password)) { json(response, 400, { error: `كلمة المرور يجب أن تكون بين ${passwordMinLength} و${passwordMaxLength} أحرف.` }); return; }
-    let portalConfig;
-    try { portalConfig = validatePortalConfig(body.portalConfig, defaultPortalConfig()); }
-    catch (error) { json(response, error.status || 400, { error: error.message }); return; }
-    const campaignCount = campaignIds.length
-      ? Number(database.prepare(`SELECT COUNT(*) AS count FROM campaigns WHERE id IN (${campaignIds.map(() => '?').join(',')})`).get(...campaignIds).count)
-      : 0;
-    if (campaignCount !== campaignIds.length) { json(response, 400, { error: 'تتضمن قائمة التعيين حملة غير موجودة.' }); return; }
-    const catalogCount = catalogIds.length
-      ? Number(database.prepare(`SELECT COUNT(*) AS count FROM client_catalogs WHERE id IN (${catalogIds.map(() => '?').join(',')})`).get(...catalogIds).count)
-      : 0;
-    if (catalogCount !== catalogIds.length) { json(response, 400, { error: 'تتضمن قائمة العروض عرضًا غير موجود.' }); return; }
-    const alreadyAssignedCount = catalogIds.length
-      ? Number(database.prepare(`SELECT COUNT(*) AS count FROM client_account_catalogs WHERE catalog_id IN (${catalogIds.map(() => '?').join(',')})`).get(...catalogIds).count)
-      : 0;
-    if (alreadyAssignedCount) { json(response, 409, { error: 'أحد العروض مرتبط بحساب عميل آخر بالفعل.' }); return; }
-    const credentials = await hashPassword(body.password);
-    const id = randomBytes(16).toString('hex');
-    const now = new Date().toISOString();
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      database.prepare(`INSERT INTO client_accounts
-        (id, username, email, client_name, company_name, internal_notes, client_type, display_mode, salt, password_hash, active,
-         portal_config, portal_status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
-        .run(id, username, email, clientName, companyName, internalNotes, clientType, displayMode, credentials.salt, credentials.hash,
-          JSON.stringify(portalConfig), portalConfig.status, now, now);
-      const insertAssignment = database.prepare('INSERT INTO client_account_campaigns (account_id, campaign_id, created_at) VALUES (?, ?, ?)');
-      campaignIds.forEach((campaignId) => insertAssignment.run(id, campaignId, now));
-      const insertOfferAssignment = database.prepare('INSERT INTO client_account_catalogs (account_id, catalog_id, created_at) VALUES (?, ?, ?)');
-      catalogIds.forEach((catalogId) => {
-        insertOfferAssignment.run(id, catalogId, now);
-        database.prepare('UPDATE client_catalogs SET portal_linked = 1 WHERE id = ?').run(catalogId);
-      });
-      recordClientActivity(id, user, 'account_created', { campaignCount: campaignIds.length, offerCount: catalogIds.length });
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      if (String(error.message).includes('UNIQUE')) { json(response, 409, { error: 'اسم المستخدم أو البريد الإلكتروني مستخدم بالفعل.' }); return; }
-      throw error;
-    }
-    json(response, 201, { account: clientAccountSummaries().find((account) => account.id === id) });
-    return;
-  }
-
-  const clientAccountMatch = pathname.match(/^\/api\/client-accounts\/([a-f0-9]{32})$/);
-  const clientDisplayModeMatch = pathname.match(/^\/api\/client-accounts\/([a-f0-9]{32})\/display-mode$/);
-  if (clientDisplayModeMatch && method === 'PATCH') {
-    if (!requireRole(user, ['admin', 'editor'])) {
-      json(response, 403, { error: 'تغيير طريقة عرض العميل متاح للمدير والمحرر فقط.' }); return;
-    }
-    const body = await readJson(request);
-    const displayMode = String(body.displayMode || '');
-    if (!clientDisplayModes.has(displayMode)) { json(response, 400, { error: 'طريقة عرض العميل غير صالحة.' }); return; }
-    const accountId = clientDisplayModeMatch[1];
-    const now = new Date().toISOString();
-    const changed = database.prepare(`UPDATE client_accounts SET display_mode = ?, client_type = ?, updated_at = ?
-      WHERE id = ?`).run(displayMode, displayMode === 'prospective' ? 'prospective' : 'current', now, accountId);
-    if (!changed.changes) { json(response, 404, { error: 'حساب العميل غير موجود.' }); return; }
-    recordClientActivity(accountId, user, 'display_mode_changed', { displayMode });
-    json(response, 200, { account: clientAccountSummaries().find((account) => account.id === accountId) });
-    return;
-  }
-  if (clientAccountMatch && (method === 'PATCH' || method === 'PUT')) {
-    if (!canManageData(user)) { json(response, 403, { error: 'إدارة حسابات العملاء متاحة للمدير والمحرر.' }); return; }
-    const accountId = clientAccountMatch[1];
-    const existing = database.prepare(`SELECT id, active, client_type AS clientType,
-      display_mode AS displayMode,
-      portal_config AS portalConfig, portal_status AS portalStatus
-      FROM client_accounts WHERE id = ?`).get(accountId);
-    if (!existing) { json(response, 404, { error: 'حساب العميل غير موجود.' }); return; }
-    const body = await readJson(request);
-    const current = database.prepare(`SELECT username, client_name AS clientName,
-      email, company_name AS companyName, internal_notes AS internalNotes
-      FROM client_accounts WHERE id = ?`).get(accountId);
-    const username = body.username === undefined ? current.username : normalizeUsername(body.username);
-    const email = body.email === undefined ? current.email : normalizeEmail(body.email);
-    const clientName = body.clientName === undefined ? current.clientName : String(body.clientName).trim();
-    const companyName = body.companyName === undefined ? current.companyName : String(body.companyName).trim();
-    const internalNotes = body.internalNotes === undefined ? current.internalNotes : String(body.internalNotes || '').trim();
-    const displayMode = body.displayMode === undefined
-      ? body.clientType === undefined
-        ? displayModeFor(existing)
-        : body.clientType === 'prospective' ? 'prospective' : body.clientType === 'current' ? 'selecting' : ''
-      : String(body.displayMode);
-    const clientType = displayMode === 'prospective' ? 'prospective' : 'current';
-    const active = body.active === undefined ? Boolean(existing.active) : asBoolean(body.active, null);
-    if (!validateUsername(username)) { json(response, 400, { error: 'اسم مستخدم العميل غير صالح.' }); return; }
-    if (body.email !== undefined && !validateEmail(email)) { json(response, 400, { error: 'البريد الإلكتروني يجب أن يكون صالحًا.' }); return; }
-    if (!clientDisplayModes.has(displayMode)) { json(response, 400, { error: 'طريقة عرض العميل غير صالحة.' }); return; }
-    if (!clientName || clientName.length > 100 || !companyName || companyName.length > 150 ||
-        internalNotes.length > 5000 || active === null) {
-      json(response, 400, { error: 'بيانات حساب العميل غير صالحة.' }); return;
-    }
-    if (body.password !== undefined && !validatePassword(body.password)) {
-      json(response, 400, { error: `كلمة المرور يجب أن تكون بين ${passwordMinLength} و${passwordMaxLength} أحرف.` }); return;
-    }
-    let portalConfig;
-    try {
-      portalConfig = body.portalConfig === undefined
-        ? validatePortalConfig(existing.portalConfig, defaultPortalConfig('request-approval', existing.portalStatus))
-        : validatePortalConfig(body.portalConfig);
-    } catch (error) { json(response, error.status || 400, { error: error.message }); return; }
-    let campaignIds;
-    if (body.campaignIds !== undefined) {
-      if (!Array.isArray(body.campaignIds)) { json(response, 400, { error: 'قائمة الحملات غير صالحة.' }); return; }
-      campaignIds = [...new Set(body.campaignIds.filter((id) => typeof id === 'string'))];
-      const campaignCount = campaignIds.length
-        ? Number(database.prepare(`SELECT COUNT(*) AS count FROM campaigns WHERE id IN (${campaignIds.map(() => '?').join(',')})`).get(...campaignIds).count)
-        : 0;
-      if (campaignCount !== campaignIds.length) { json(response, 400, { error: 'تتضمن قائمة التعيين حملة غير موجودة.' }); return; }
-    }
-    let catalogIds;
-    if (body.catalogIds !== undefined) {
-      if (!Array.isArray(body.catalogIds)) { json(response, 400, { error: 'قائمة العروض غير صالحة.' }); return; }
-      catalogIds = [...new Set(body.catalogIds.filter((id) => typeof id === 'string'))];
-      const catalogCount = catalogIds.length
-        ? Number(database.prepare(`SELECT COUNT(*) AS count FROM client_catalogs WHERE id IN (${catalogIds.map(() => '?').join(',')})`).get(...catalogIds).count)
-        : 0;
-      if (catalogCount !== catalogIds.length) { json(response, 400, { error: 'تتضمن قائمة العروض عرضًا غير موجود.' }); return; }
-      const ownerConflict = catalogIds.length
-        ? database.prepare(`SELECT catalog_id FROM client_account_catalogs
-            WHERE catalog_id IN (${catalogIds.map(() => '?').join(',')})
-              AND account_id != ? LIMIT 1`).get(...catalogIds, accountId)
-        : null;
-      if (ownerConflict) { json(response, 409, { error: 'أحد العروض مرتبط بحساب عميل آخر بالفعل.' }); return; }
-    }
-    let credentials = null;
-    if (body.password) credentials = await hashPassword(body.password);
-    database.exec('BEGIN IMMEDIATE');
-    try {
-      if (credentials) {
-        database.prepare(`UPDATE client_accounts SET username = ?, email = ?, client_name = ?, company_name = ?, internal_notes = ?,
-          client_type = ?, display_mode = ?, active = ?, salt = ?, password_hash = ?, portal_config = ?, portal_status = ?, updated_at = ? WHERE id = ?`)
-          .run(username, email, clientName, companyName, internalNotes, clientType, displayMode, Number(active), credentials.salt, credentials.hash,
-            JSON.stringify(portalConfig), portalConfig.status, new Date().toISOString(), accountId);
-      } else {
-        database.prepare(`UPDATE client_accounts SET username = ?, email = ?, client_name = ?, company_name = ?, internal_notes = ?,
-          client_type = ?, display_mode = ?, active = ?, portal_config = ?, portal_status = ?, updated_at = ? WHERE id = ?`)
-          .run(username, email, clientName, companyName, internalNotes, clientType, displayMode, Number(active), JSON.stringify(portalConfig),
-            portalConfig.status, new Date().toISOString(), accountId);
-      }
-      if (campaignIds) {
-        database.prepare('DELETE FROM client_account_campaigns WHERE account_id = ?').run(accountId);
-        const insertAssignment = database.prepare('INSERT INTO client_account_campaigns (account_id, campaign_id, created_at) VALUES (?, ?, ?)');
-        campaignIds.forEach((campaignId) => insertAssignment.run(accountId, campaignId, new Date().toISOString()));
-      }
-      if (catalogIds) {
-        database.prepare('DELETE FROM client_account_catalogs WHERE account_id = ?').run(accountId);
-        const insertOfferAssignment = database.prepare('INSERT INTO client_account_catalogs (account_id, catalog_id, created_at) VALUES (?, ?, ?)');
-        catalogIds.forEach((catalogId) => {
-          insertOfferAssignment.run(accountId, catalogId, new Date().toISOString());
-          database.prepare('UPDATE client_catalogs SET portal_linked = 1 WHERE id = ?').run(catalogId);
-        });
-      }
-      const changedFields = ['email', 'clientName', 'companyName', 'internalNotes', 'clientType', 'displayMode', 'active', 'password', 'campaignIds', 'catalogIds', 'portalConfig']
-        .filter((key) => body[key] !== undefined);
-      if (changedFields.length) recordClientActivity(accountId, user, 'account_updated', { changedFields });
-      database.exec('COMMIT');
-    } catch (error) {
-      database.exec('ROLLBACK');
-      if (String(error.message).includes('UNIQUE')) { json(response, 409, { error: 'اسم المستخدم أو البريد الإلكتروني مستخدم بالفعل.' }); return; }
-      throw error;
-    }
-    if (!active || credentials) {
-      for (const [token, session] of clientSessions) if (session.accountId === accountId) clientSessions.delete(token);
-    }
-    json(response, 200, { account: clientAccountSummaries().find((account) => account.id === accountId) });
     return;
   }
 
@@ -9101,18 +9720,22 @@ async function handleApi(request, response, url) {
          visit_address, visit_status, visit_notes, coverage_notes, delivery_recipient_name,
          delivery_recipient_phone, delivery_courier_contact, delivery_city, delivery_district,
          delivery_address, delivery_map_link, delivery_order_details, delivery_notes,
+         gift_details,
          visit_location, shipping_status, shipping_carrier, tracking_number, delivery_date,
          coverage_status, checkin_token)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       targets.forEach((target, position) => insertTarget.run(
         id, target.id, position, target.executionType, target.visitDate, target.visitTime, target.visitCity,
         target.visitBranch, target.visitAddress, target.visitStatus, target.visitNotes,
         target.coverageNotes, target.recipientName, target.recipientPhone, target.courierContact,
         target.deliveryCity, target.deliveryDistrict, target.deliveryAddress, target.deliveryMapLink,
-        target.orderDetails, target.deliveryNotes, target.visitLocation, target.shippingStatus,
+        target.orderDetails, target.deliveryNotes, target.giftDetails, target.visitLocation, target.shippingStatus,
         target.shippingCarrier, target.trackingNumber, target.deliveryDate, target.coverageStatus,
         randomBytes(24).toString('base64url')
       ));
+      upsertCampaignCollaborations({
+        id, campaignName: details.campaignName, clientName: details.companyName
+      }, targets, now);
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -9127,9 +9750,18 @@ async function handleApi(request, response, url) {
   if (campaignMatch && method === 'PATCH') {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'صلاحيتك لا تسمح بتعديل الحملات.' }); return; }
     const id = campaignMatch[1];
-    const existingCampaign = database.prepare('SELECT id, field_visibility, qr_enabled FROM campaigns WHERE id = ?').get(id);
+    const existingCampaign = database.prepare('SELECT id, active, field_visibility, qr_enabled FROM campaigns WHERE id = ?').get(id);
     if (!existingCampaign) { json(response, 404, { error: 'الكامبين غير موجود.' }); return; }
     const body = await readJson(request);
+    if (body.active !== undefined && typeof body.active !== 'boolean') {
+      json(response, 400, { error: 'حالة الحملة غير صالحة.' }); return;
+    }
+    if (Object.keys(body).length === 1 && Object.hasOwn(body, 'active')) {
+      database.prepare('UPDATE campaigns SET active = ?, updated_at = ? WHERE id = ?')
+        .run(Number(body.active), new Date().toISOString(), id);
+      json(response, 200, { campaign: campaignSummaries().find((campaign) => campaign.id === id) });
+      return;
+    }
     let details;
     let targets;
     try {
@@ -9146,10 +9778,11 @@ async function handleApi(request, response, url) {
     database.exec('BEGIN IMMEDIATE');
     try {
       database.prepare(`UPDATE campaigns SET campaign_name = ?, company_name = ?, campaign_type = ?,
-        execution_mode = ?, qr_enabled = ?, service_type = ?, start_date = ?, end_date = ?,
+        execution_mode = ?, qr_enabled = ?, service_type = ?, start_date = ?, end_date = ?, active = ?,
         field_visibility = ?, updated_at = ? WHERE id = ?`)
         .run(details.campaignName, details.companyName, details.storedCampaignType, details.campaignType,
           Number(details.qrEnabled), details.serviceType, details.startDate, details.endDate,
+          Number(body.active === undefined ? Boolean(existingCampaign.active) : body.active),
           JSON.stringify(details.fieldVisibility), new Date().toISOString(), id);
       if (details.schedules.length) {
         if (details.schedules.length > 100 || details.schedules.includes(null)) throw Object.assign(new Error('المواعيد القديمة تحتوي قيمة غير صالحة.'), { status: 400 });
@@ -9160,16 +9793,25 @@ async function handleApi(request, response, url) {
       const targetIdSet = new Set(targets.map((target) => target.id));
       const deleteTarget = database.prepare('DELETE FROM campaign_targets WHERE campaign_id = ? AND influencer_id = ?');
       for (const row of database.prepare('SELECT influencer_id FROM campaign_targets WHERE campaign_id = ?').all(id)) {
-        if (!targetIdSet.has(row.influencer_id)) deleteTarget.run(id, row.influencer_id);
+        if (!targetIdSet.has(row.influencer_id)) {
+          if (collaborationSchemaReady) {
+            const removedAt = new Date().toISOString();
+            database.prepare(`UPDATE influencer_collaborations SET status = 'removed', removed_at = ?, updated_at = ?
+              WHERE campaign_id = ? AND influencer_id = ? AND campaign_deleted_at IS NULL`)
+              .run(removedAt, removedAt, id, row.influencer_id);
+          }
+          deleteTarget.run(id, row.influencer_id);
+        }
       }
       const upsertTarget = database.prepare(`INSERT INTO campaign_targets
         (campaign_id, influencer_id, position, execution_type, visit_date, visit_time, visit_city, visit_branch,
          visit_address, visit_status, visit_notes, coverage_notes, delivery_recipient_name,
          delivery_recipient_phone, delivery_courier_contact, delivery_city, delivery_district,
          delivery_address, delivery_map_link, delivery_order_details, delivery_notes,
+         gift_details,
          visit_location, shipping_status, shipping_carrier, tracking_number, delivery_date,
          coverage_status, checkin_token)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(campaign_id, influencer_id) DO UPDATE SET
           position = excluded.position, execution_type = excluded.execution_type,
           visit_date = excluded.visit_date,
@@ -9183,6 +9825,7 @@ async function handleApi(request, response, url) {
           delivery_city = excluded.delivery_city, delivery_district = excluded.delivery_district,
           delivery_address = excluded.delivery_address, delivery_map_link = excluded.delivery_map_link,
           delivery_order_details = excluded.delivery_order_details, delivery_notes = excluded.delivery_notes,
+          gift_details = excluded.gift_details,
           visit_location = excluded.visit_location,
           shipping_status = excluded.shipping_status, shipping_carrier = excluded.shipping_carrier,
           tracking_number = excluded.tracking_number, delivery_date = excluded.delivery_date,
@@ -9194,11 +9837,14 @@ async function handleApi(request, response, url) {
           target.visitBranch, target.visitAddress, target.visitStatus, target.visitNotes,
           target.coverageNotes, target.recipientName, target.recipientPhone, target.courierContact,
           target.deliveryCity, target.deliveryDistrict, target.deliveryAddress, target.deliveryMapLink,
-          target.orderDetails, target.deliveryNotes, target.visitLocation,
+          target.orderDetails, target.deliveryNotes, target.giftDetails, target.visitLocation,
           target.shippingStatus, target.shippingCarrier, target.trackingNumber, target.deliveryDate,
           target.coverageStatus, current?.checkin_token || randomBytes(24).toString('base64url')
         );
       });
+      upsertCampaignCollaborations({
+        id, campaignName: details.campaignName, clientName: details.companyName
+      }, targets, new Date().toISOString());
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -9259,7 +9905,7 @@ async function handleApi(request, response, url) {
         ['courierContact', 'delivery_courier_contact', 150], ['deliveryCity', 'delivery_city', 100],
         ['deliveryDistrict', 'delivery_district', 120], ['deliveryAddress', 'delivery_address', 500],
         ['deliveryMapLink', 'delivery_map_link', 1000], ['orderDetails', 'delivery_order_details', 2000],
-        ['deliveryNotes', 'delivery_notes', 2000]
+        ['deliveryNotes', 'delivery_notes', 2000], ['giftDetails', 'gift_details', 2000]
       ];
     for (const [key, column, maxLength] of typeScopedTargetFields) {
       if (body[key] === undefined) continue;
@@ -9334,14 +9980,7 @@ async function handleApi(request, response, url) {
         database.exec('ROLLBACK');
         json(response, 404, { error: 'المؤثر غير موجود في هذه الحملة.' }); return;
       }
-      const linkedAccounts = database.prepare('SELECT account_id FROM client_account_campaigns WHERE campaign_id = ?').all(campaignId);
-      const visitFields = ['visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress', 'visitStatus', 'visitNotes'];
-      const eventType = Object.keys(body).some((key) => visitFields.includes(key)) ? 'visit_updated' : 'campaign_target_updated';
-      for (const linked of linkedAccounts) {
-        recordClientActivity(linked.account_id, user, eventType, {
-          campaignId, influencerId, changedFields: Object.keys(body)
-        });
-      }
+      updateCampaignCollaborationStatus(campaignId, influencerId, new Date().toISOString());
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
@@ -9353,7 +9992,25 @@ async function handleApi(request, response, url) {
 
   if (campaignMatch && method === 'DELETE') {
     if (!canManageData(user)) { json(response, 403, { error: 'حذف الحملات متاح للمدير والمحرر.' }); return; }
-    const result = database.prepare('DELETE FROM campaigns WHERE id = ?').run(campaignMatch[1]);
+    const campaignId = campaignMatch[1];
+    const campaign = database.prepare(`SELECT campaign_name AS campaignName, company_name AS clientName
+      FROM campaigns WHERE id = ?`).get(campaignId);
+    if (!campaign) { json(response, 404, { error: 'الكامبين غير موجود.' }); return; }
+    const deletedAt = new Date().toISOString();
+    database.exec('BEGIN IMMEDIATE');
+    let result;
+    try {
+      if (collaborationSchemaReady) {
+        database.prepare(`UPDATE influencer_collaborations SET campaign_name = ?, client_name = ?,
+          campaign_deleted_at = ?, updated_at = ? WHERE campaign_id = ?`)
+          .run(campaign.campaignName, campaign.clientName, deletedAt, deletedAt, campaignId);
+      }
+      result = database.prepare('DELETE FROM campaigns WHERE id = ?').run(campaignId);
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
     if (!result.changes) { json(response, 404, { error: 'الكامبين غير موجود.' }); return; }
     json(response, 200, { ok: true });
     return;
@@ -9370,7 +10027,7 @@ async function handleApi(request, response, url) {
       WHERE ct.campaign_id = ? AND ct.influencer_id = ? AND c.qr_enabled = 1
         AND ct.execution_type = 'visit'`).get(campaignId, influencerId);
     if (!target) { json(response, 404, { error: 'رمز QR غير متاح لهذا المؤثر.' }); return; }
-    json(response, 200, { checkinPath: `/campaign-checkin/${target.checkinToken}` });
+    json(response, 200, { checkinPath: publicLink(`/campaign-checkin/${target.checkinToken}`) });
     return;
   }
 
@@ -9398,6 +10055,74 @@ async function handleApi(request, response, url) {
       WHERE ct.campaign_id = ? ORDER BY ct.position`).all(campaignExportMatch[1]);
     json(response, 200, { ...campaign, rows });
     return;
+  }
+
+  const influencerQrMatch = pathname.match(/^\/api\/influencers\/([a-f0-9]{32})\/(checkin-link|qr\.svg|qr\.png|qr\/reissue)$/);
+  if (influencerQrMatch) {
+    if (!requireRole(user, ['admin'])) {
+      json(response, 403, { error: 'تنزيل وإدارة رمز المؤثر متاح للمدير فقط.' });
+      return;
+    }
+    if (!influencerQrSchemaReady) {
+      json(response, 503, { error: 'فعّل ترحيل رموز المؤثرين بعد النسخة الاحتياطية قبل الإدارة.' });
+      return;
+    }
+    const [, influencerId, action] = influencerQrMatch;
+    const influencer = database.prepare(`SELECT id, record_json AS recordJson,
+      qr_token_hash AS qrTokenHash, qr_link_ciphertext AS qrLinkCiphertext,
+      qr_enabled AS qrEnabled, qr_issued_at AS qrIssuedAt, qr_id AS qrId, qr_url AS qrUrl
+      FROM influencers WHERE id = ? AND archived_at IS NULL`).get(influencerId);
+    if (!influencer) { json(response, 404, { error: 'المؤثر غير موجود.' }); return; }
+    if (action === 'qr/reissue' && method === 'POST') {
+      const body = await readJson(request);
+      if (!await verifyUserPassword(user, String(body.password || ''))) {
+        json(response, 403, { error: 'أعد إدخال كلمة المرور لتوليد رمز مؤثر جديد.' });
+        return;
+      }
+      const credentials = newPublicVisitCheckinCredentials();
+      if (!credentials) { json(response, 503, { error: linkEncryptionUnavailableMessage }); return; }
+      const qrId = randomBytes(16).toString('hex');
+      const qrUrl = `/visit-checkin/${decryptLinkToken(credentials.linkCiphertext)}`;
+      database.prepare(`UPDATE influencers SET qr_token_hash = ?, qr_link_ciphertext = ?,
+        qr_id = ?, qr_url = ?, qr_enabled = 1, qr_issued_at = ? WHERE id = ?`)
+        .run(credentials.tokenHash, credentials.linkCiphertext, qrId, qrUrl,
+          new Date().toISOString(), influencerId);
+      json(response, 200, {
+        checkinPath: publicLink(`/visit-checkin/${decryptLinkToken(credentials.linkCiphertext)}`)
+      });
+      return;
+    }
+    if (!influencer.qrEnabled || !influencer.qrLinkCiphertext) {
+      json(response, 409, { error: 'رمز المؤثر غير متاح أو موقوف.' });
+      return;
+    }
+    const token = decryptLinkToken(influencer.qrLinkCiphertext);
+    if (action === 'checkin-link' && method === 'GET') {
+      json(response, 200, {
+        qrId: influencer.qrId || '',
+        qrIssuedAt: influencer.qrIssuedAt || '',
+        qrEnabled: Boolean(influencer.qrEnabled),
+        qrUrl: influencer.qrUrl || `/visit-checkin/${token}`,
+        checkinPath: publicLink(`/visit-checkin/${token}`)
+      });
+      return;
+    }
+    if ((action === 'qr.svg' || action === 'qr.png') && method === 'GET') {
+      const checkinUrl = publicVisitCheckinUrl(request, token);
+      const svg = action === 'qr.svg';
+      const image = svg ? createQrSvg(checkinUrl) : createQrPng(checkinUrl);
+      const identity = visitInfluencerIdentity(JSON.parse(influencer.recordJson || '{}'));
+      response.writeHead(200, {
+        'Content-Type': svg ? 'image/svg+xml; charset=utf-8' : 'image/png',
+        'Content-Length': image.length,
+        'Content-Disposition': `attachment; filename="influencer-${identity.username || influencerId}-qr.${svg ? 'svg' : 'png'}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive'
+      });
+      response.end(image);
+      return;
+    }
   }
 
   if (pathname === '/api/influencers' && method === 'POST') {
@@ -10410,9 +11135,30 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (pathname.startsWith('/api/client-accounts') || pathname.startsWith('/api/client-portal')) {
+    json(response, 410, { error: 'واجهات حسابات البوابة القديمة لم تعد متاحة. استخدم روابط العروض العامة المستقلة.' });
+    return;
+  }
+
   if (pathname === '/api/client-catalogs' && method === 'GET') {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'عرض عروض العملاء متاح للمدير والمحرر فقط.' }); return; }
     json(response, 200, { catalogs: clientCatalogSummaries() });
+    return;
+  }
+
+  if (pathname === '/api/client-catalogs/usernames-preview' && method === 'POST') {
+    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'مطابقة اليوزرات مع عروض العملاء متاحة للمدير والمحرر فقط.' }); return; }
+    const body = await readJson(request);
+    const catalogId = typeof body.catalogId === 'string' ? body.catalogId : '';
+    if (catalogId && !database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId)) {
+      json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
+    }
+    const usernames = readUsernameSheetRows(body.fileName, body.fileBase64);
+    const rows = matchCatalogUsernameRows(usernames, catalogId);
+    const previewId = saveCatalogImportPreview({ userId: user.id, mode: 'usernames', catalogId, rows });
+    const counts = Object.fromEntries(['matched', 'duplicate', 'unmatched', 'ambiguous', 'already-in-offer']
+      .map((status) => [status, rows.filter((row) => row.status === status).length]));
+    json(response, 200, { previewId, rows, counts, expiresInSeconds: 600 });
     return;
   }
 
@@ -10438,7 +11184,8 @@ async function handleApi(request, response, url) {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'إضافة مؤثرين إلى العروض متاحة للمدير والمحرر فقط.' }); return; }
     const body = await readJson(request);
     const preview = catalogImportPreviews.get(String(body.previewId || ''));
-    if (!preview || preview.expiresAt <= Date.now() || preview.userId !== user.id || preview.mode !== 'influencers') {
+    if (!preview || preview.expiresAt <= Date.now() || preview.userId !== user.id
+      || !['influencers', 'usernames'].includes(preview.mode)) {
       json(response, 410, { error: 'انتهت صلاحية المعاينة؛ أعد رفع الملف.' }); return;
     }
     const influencerIds = [...new Set(preview.rows.filter((row) => row.status === 'matched').map((row) => row.influencerId))];
@@ -10523,7 +11270,10 @@ async function handleApi(request, response, url) {
       database.exec('ROLLBACK');
       throw error;
     }
-    json(response, 200, { added, alreadyInOffer: influencerIds.length - added, catalog: clientCatalogSummaries().find((item) => item.id === catalogId) });
+    json(response, 200, {
+      added, alreadyInOffer: influencerIds.length - added,
+      catalog: clientCatalogSummaries().find((item) => item.id === catalogId)
+    });
     return;
   }
 
@@ -10572,11 +11322,16 @@ async function handleApi(request, response, url) {
     const offerName = String(body.offerName || companyName).trim();
     const offerStatus = String(body.offerStatus || 'published');
     const brandId = String(body.brandId || '');
+    const offerType = String(body.offerType || 'prospective');
+    if (!['prospective', 'visits', 'delivery'].includes(offerType)) {
+      json(response, 400, { error: 'نوع عرض العملاء غير صالح.' }); return;
+    }
     const brand = getBrandSettings(brandId);
     let expiresAt;
     try { expiresAt = normalizeCatalogExpiry(body.expiresAt); }
     catch (error) { json(response, error.status || 400, { error: error.message }); return; }
     if (!brand) { json(response, 400, { error: 'اختر هوية تجارية صالحة قبل إنشاء العرض.' }); return; }
+    if (!['draft', 'published', 'archived'].includes(offerStatus)) { json(response, 400, { error: 'حالة العرض غير صالحة.' }); return; }
     const influencerIds = Array.isArray(body.influencerIds) ? [...new Set(body.influencerIds.filter((id) => typeof id === 'string'))] : [];
     const showCity = asBoolean(body.showCity, true);
     const showCategory = asBoolean(body.showCategory, true);
@@ -10597,7 +11352,9 @@ async function handleApi(request, response, url) {
     const found = getInfluencersByIds(influencerIds);
     if (found.missingIds.length) { json(response, 400, { error: 'بعض المؤثرين المحددين لم يعودوا موجودين.' }); return; }
     const catalogId = randomBytes(16).toString('hex');
-    const token = randomBytes(32).toString('base64url');
+    const token = offerStatus === 'published' ? randomBytes(32).toString('base64url') : '';
+    const tokenCiphertext = token ? encryptLinkToken(token) : null;
+    const tokenDigest = token ? tokenHash(token) : tokenHash(randomBytes(32).toString('base64url'));
     let accountVisibility;
     try { accountVisibility = validateCatalogAccountVisibility(body.accountVisibility, influencerIds, found.rows); }
     catch (error) { json(response, error.status || 400, { error: error.message }); return; }
@@ -10605,15 +11362,33 @@ async function handleApi(request, response, url) {
     try {
       const now = new Date().toISOString();
       database.prepare(`INSERT INTO client_catalogs
-        (id, token_hash, client_name, company_name, offer_name, offer_status,
-         show_city, show_category, show_details, show_company_work, expires_at, active, created_at, updated_at,
-         brand_id, brand_snapshot_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
-        .run(catalogId, tokenHash(token), clientName, companyName, offerName, offerStatus,
-          Number(showCity), Number(showCategory), Number(showDetails), Number(showCompanyWork), expiresAt, now, now,
-          brandId, JSON.stringify(brand));
+        (id, token_hash, link_ciphertext, client_name, company_name, offer_name, offer_status,
+         show_city, show_category, show_details, show_company_work, expires_at, active, link_status, created_at, updated_at,
+         brand_id, brand_snapshot_json, offer_type)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)` )
+        .run(catalogId, tokenDigest, tokenCiphertext, clientName, companyName, offerName, offerStatus,
+          Number(showCity), Number(showCategory), Number(showDetails), Number(showCompanyWork), expiresAt,
+          token ? 'active' : null, now, now,
+          brandId, JSON.stringify(brand), offerType);
       const insertItem = database.prepare('INSERT INTO client_catalog_items (catalog_id, influencer_id, position) VALUES (?, ?, ?)');
       influencerIds.forEach((id, position) => insertItem.run(catalogId, id, position));
+      database.prepare(`INSERT OR IGNORE INTO client_offers
+        (id,type,title,client_name,company_name,brand_id,brand_snapshot_json,status,expires_on,
+         public_token_hash,public_link_ciphertext,token_issued_at,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(catalogId, offerType, offerName, clientName,
+          companyName, brandId, JSON.stringify(brand),
+          offerStatus === 'draft' ? 'draft' : 'published', expiresAt,
+          token ? tokenDigest : null, tokenCiphertext, token ? now : null, now, now);
+      const insertUnifiedMember = database.prepare(`INSERT OR IGNORE INTO client_offer_influencers
+        (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
+      influencerIds.forEach((id, position) =>
+        insertUnifiedMember.run(`${catalogId}:${id}`, catalogId, id, position, now));
+      if (token) {
+        database.prepare(`INSERT OR IGNORE INTO client_offer_legacy_links
+          (id,legacy_kind,legacy_record_id,legacy_token_hash,offer_id,legacy_path,created_at)
+          VALUES (?,?,?,?,?,?,?)`).run(randomBytes(16).toString('hex'), 'client_catalog',
+          catalogId, tokenDigest, catalogId, '/client/', now);
+      }
       saveCatalogAccountVisibility(catalogId, accountVisibility, found.rows);
       const insertVideo = database.prepare('INSERT INTO client_catalog_work_videos (catalog_id, video_id, position) VALUES (?, ?, ?)');
       workVideoIds.forEach((id, position) => insertVideo.run(catalogId, id, position));
@@ -10623,7 +11398,7 @@ async function handleApi(request, response, url) {
       throw error;
     }
     const catalog = clientCatalogSummaries().find((item) => item.id === catalogId);
-    json(response, 201, { catalog, url: `/client/${token}` });
+    json(response, 201, token ? { catalog, url: publicLink(`/client/${token}`) } : { catalog, linkIssued: false });
     return;
   }
 
@@ -10655,16 +11430,56 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  const clientCatalogMatch = pathname.match(/^\/api\/client-catalogs\/([a-f0-9]{32})(?:\/(link))?$/);
-  if (clientCatalogMatch && (method === 'PATCH' || method === 'POST' || method === 'DELETE')) {
+  const clientCatalogMatch = pathname.match(/^\/api\/client-catalogs\/([a-f0-9]{32})(?:\/(link|link-status))?$/);
+  if (clientCatalogMatch && (method === 'GET' || method === 'PATCH' || method === 'POST' || method === 'DELETE')) {
     if (!canManageData(user)) { json(response, 403, { error: 'إدارة عروض العملاء متاحة للمدير والمحرر.' }); return; }
     const [, catalogId, action] = clientCatalogMatch;
-    const existing = database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId);
+    const existing = database.prepare(`SELECT id, offer_status AS offerStatus,
+      link_ciphertext AS linkCiphertext, link_status AS linkStatus, active
+      FROM client_catalogs WHERE id = ?`).get(catalogId);
     if (!existing) { json(response, 404, { error: 'عرض العميل غير موجود.' }); return; }
+    if (method === 'GET' && action === 'link') {
+      if (!existing.linkCiphertext || existing.linkStatus === 'cancelled') {
+        json(response, 409, { error: 'هذا رابط قديم لا يمكن نسخه بعد الترقية. أعد إصدار الرابط صراحةً؛ سيبقى الرابط الحالي صالحًا حتى نجاح الإصدار.' });
+        return;
+      }
+      const token = decryptLinkToken(existing.linkCiphertext);
+      json(response, 200, { url: publicLink(`/client/${token}`), linkStatus: existing.linkStatus || 'active' });
+      return;
+    }
+    if (method === 'PATCH' && action === 'link-status') {
+      const body = await readJson(request);
+      const linkStatus = String(body.linkStatus || '');
+      if (!['active', 'paused', 'cancelled'].includes(linkStatus)) {
+        json(response, 400, { error: 'حالة الرابط غير صالحة.' });
+        return;
+      }
+      if (linkStatus === 'active' && (!existing.linkCiphertext || existing.linkStatus === 'cancelled')) {
+        json(response, 409, { error: 'أصدر رابطًا جديدًا قبل إعادة التفعيل.' });
+        return;
+      }
+      if (linkStatus === 'active' && existing.offerStatus !== 'published') {
+        json(response, 409, { error: 'انشر العرض قبل تفعيل رابطه.' });
+        return;
+      }
+      if (linkStatus === 'paused' && !existing.linkCiphertext) {
+        json(response, 409, { error: 'لا يوجد رابط لإيقافه مؤقتًا.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const revokedHash = linkStatus === 'cancelled' ? tokenHash(randomBytes(32).toString('base64url')) : null;
+      database.prepare(`UPDATE client_catalogs SET link_status = ?, active = ?,
+        token_hash = COALESCE(?, token_hash), link_ciphertext = CASE WHEN ? = 'cancelled' THEN NULL ELSE link_ciphertext END,
+        updated_at = ? WHERE id = ?`)
+        .run(linkStatus, Number(linkStatus === 'active'), revokedHash, linkStatus, now, catalogId);
+      json(response, 200, { catalog: clientCatalogSummaries().find((item) => item.id === catalogId) });
+      return;
+    }
     if (method === 'PATCH' && !action) {
       const body = await readJson(request);
       const updates = [];
       const values = [];
+      let issuedUrl = '';
       if (body.offerName !== undefined) {
         const offerName = String(body.offerName || '').trim();
         if (!offerName || offerName.length > 150) { json(response, 400, { error: 'اسم العرض مطلوب وبحد أقصى 150 حرفًا.' }); return; }
@@ -10683,6 +11498,17 @@ async function handleApi(request, response, url) {
       if (body.offerStatus !== undefined) {
         if (!['draft', 'published', 'archived'].includes(body.offerStatus)) { json(response, 400, { error: 'حالة العرض غير صالحة.' }); return; }
         updates.push('offer_status = ?'); values.push(body.offerStatus);
+        if (body.offerStatus !== 'published' && existing.linkStatus === 'active') {
+          updates.push('active = 0', "link_status = 'paused'");
+        }
+        if (body.offerStatus === 'published' && existing.offerStatus !== 'published'
+          && !existing.linkCiphertext && existing.linkStatus !== 'cancelled') {
+          const token = randomBytes(32).toString('base64url');
+          const linkCiphertext = encryptLinkToken(token);
+          updates.push('token_hash = ?', 'link_ciphertext = ?', 'link_status = ?', 'active = 1');
+          values.push(tokenHash(token), linkCiphertext, 'active');
+          issuedUrl = `/client/${token}`;
+        }
       }
       if (body.expiresAt !== undefined) {
         let expiresAt;
@@ -10727,8 +11553,18 @@ async function handleApi(request, response, url) {
       if (body.active !== undefined) {
         const activeValue = asBoolean(body.active, null);
         if (activeValue !== null) {
+          if (activeValue && (!existing.linkCiphertext || existing.linkStatus === 'cancelled')) {
+            json(response, 409, { error: 'أصدر رابطًا جديدًا قبل إعادة التفعيل.' }); return;
+          }
+          if (activeValue && (body.offerStatus || existing.offerStatus) !== 'published') {
+            json(response, 409, { error: 'انشر العرض قبل تفعيل رابطه.' }); return;
+          }
           updates.push('active = ?');
           values.push(Number(activeValue));
+          if (existing.linkStatus !== 'cancelled' && existing.linkCiphertext) {
+            updates.push("link_status = ?");
+            values.push(activeValue ? 'active' : 'paused');
+          }
         }
       }
       if (body.showCity !== undefined) {
@@ -10779,13 +11615,19 @@ async function handleApi(request, response, url) {
         database.exec('ROLLBACK');
         throw error;
       }
-      json(response, 200, { catalog: clientCatalogSummaries().find((item) => item.id === catalogId) });
+      json(response, 200, {
+        catalog: clientCatalogSummaries().find((item) => item.id === catalogId),
+        ...(issuedUrl ? { url: issuedUrl } : {})
+      });
       return;
     }
     if (method === 'POST' && action === 'link') {
       const token = randomBytes(32).toString('base64url');
-      database.prepare('UPDATE client_catalogs SET token_hash = ?, active = 1 WHERE id = ?').run(tokenHash(token), catalogId);
-      json(response, 200, { url: `/client/${token}` });
+      const linkCiphertext = encryptLinkToken(token);
+      database.prepare(`UPDATE client_catalogs SET token_hash = ?, link_ciphertext = ?,
+        active = 1, offer_status = 'published', link_status = 'active', updated_at = ? WHERE id = ?`)
+        .run(tokenHash(token), linkCiphertext, new Date().toISOString(), catalogId);
+      json(response, 200, { url: publicLink(`/client/${token}`) });
       return;
     }
     if (method === 'DELETE' && !action) {
@@ -10982,7 +11824,7 @@ async function handleRequest(request, response) {
   response.setHeader('X-Frame-Options', 'DENY');
   response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'");
   response.setHeader('Cache-Control', 'no-store');
   let url;
   try { url = new URL(request.url || '/', `http://${request.headers.host || '127.0.0.1'}`); }
@@ -11040,7 +11882,7 @@ async function handleRequest(request, response) {
   if (url.pathname.startsWith('/api/')) {
     const releaseApiLock = await acquireApiRequestLock();
     const auditContext = {
-      request, user: getSessionUser(request), client: getClientSessionAccount(request),
+      request, user: getSessionUser(request),
       before: auditEntitySnapshot(url.pathname), status: 500, value: null, extraHeaders: {}
     };
     const transactionRequired = request.method !== 'GET' && request.method !== 'HEAD'
@@ -11155,6 +11997,7 @@ async function handleRequest(request, response) {
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length,
         'X-Robots-Tag': 'noindex, nofollow, noarchive',
+        'Referrer-Policy': 'origin',
         'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
       });
       response.end(request.method === 'HEAD' ? undefined : content);
@@ -11166,45 +12009,82 @@ async function handleRequest(request, response) {
     return;
   }
 
-  if ((request.method === 'GET' || request.method === 'HEAD') && ['/portal', '/portal.html'].includes(url.pathname)) {
+  const visitSchedulePage = url.pathname.match(/^\/visit-schedule\/([A-Za-z0-9_-]{40,60})$/);
+  if ((request.method === 'GET' || request.method === 'HEAD') && visitSchedulePage) {
     try {
-      const content = await readFile(resolve(projectDir, 'portal.html'));
-      response.setHeader('X-Frame-Options', 'SAMEORIGIN');
-      response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'self'");
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length });
+      const content = await readFile(resolve(projectDir, 'visit-schedule.html'));
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length,
+        'X-Robots-Tag': 'noindex, nofollow, noarchive',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+      });
       response.end(request.method === 'HEAD' ? undefined : content);
     } catch (error) {
-      logFailure('Client portal page could not be loaded', error);
+      logFailure('Visit schedule page could not be loaded', error);
       response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('تعذر تحميل بوابة العميل.');
+      response.end('تعذر تحميل جدول الزيارات.');
     }
     return;
   }
 
-  if ((request.method === 'GET' || request.method === 'HEAD') && ['/showcase', '/showcase.html'].includes(url.pathname)) {
+  const visitCheckinPage = url.pathname.match(/^\/visit-checkin\/([A-Za-z0-9_-]{40,60})$/);
+  if ((request.method === 'GET' || request.method === 'HEAD') && visitCheckinPage) {
     try {
-      const content = await readFile(resolve(projectDir, 'showcase.html'));
-      response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'");
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length });
+      const content = await readFile(resolve(projectDir, 'visit-checkin.html'));
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length,
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive',
+        'Referrer-Policy': 'no-referrer',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+      });
       response.end(request.method === 'HEAD' ? undefined : content);
     } catch (error) {
-      logFailure('Client showcase page could not be loaded', error);
+      logFailure('Visit check-in page could not be loaded', error);
       response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('تعذر تحميل معرض العميل.');
+      response.end('تعذر تحميل صفحة تأكيد الزيارة.');
     }
+    return;
+  }
+
+  if ((request.method === 'GET' || request.method === 'HEAD') && ['/portal', '/portal.html'].includes(url.pathname)) {
+    const content = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>الصفحة غير متاحة</title><style>body{min-height:100vh;margin:0;display:grid;place-items:center;background:#f3f7fa;color:#17384d;font-family:Cairo,Tahoma,sans-serif}main{width:min(92vw,520px);padding:32px;text-align:center;border:1px solid #d9e5ed;border-radius:18px;background:#fff;box-shadow:0 18px 48px #183b5017}h1{font-size:24px;margin:0 0 10px}p{line-height:1.8;color:#607989}a{display:inline-flex;min-height:42px;align-items:center;padding:0 16px;border-radius:10px;background:#2D82C4;color:#fff;text-decoration:none;font-weight:800}</style></head><body><main><h1>هذه الصفحة لم تعد متاحة</h1><p>استُبدلت بوابة الدخول القديمة بعروض عامة مستقلة تعمل بروابطها الخاصة.</p><a href="/">العودة للنظام</a></main></body></html>`);
+    response.writeHead(410, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': content.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive'
+    });
+    response.end(request.method === 'HEAD' ? undefined : content);
     return;
   }
 
   if ((request.method === 'GET' || request.method === 'HEAD') && ['/client-accounts', '/client-accounts.html'].includes(url.pathname)) {
-    try {
-      const content = await readFile(resolve(projectDir, 'client-accounts.html'));
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length });
-      response.end(request.method === 'HEAD' ? undefined : content);
-    } catch (error) {
-      logFailure('Client account management page could not be loaded', error);
-      response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('تعذر تحميل إدارة حسابات العملاء.');
-    }
+    const content = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>الصفحة غير متاحة</title></head><body><main><h1>هذه الصفحة لم تعد متاحة</h1><p>أصبحت مشاركة العروض والجداول عبر روابط عامة مستقلة.</p><a href="/">العودة للنظام</a></main></body></html>`);
+    response.writeHead(410, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': content.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive'
+    });
+    response.end(request.method === 'HEAD' ? undefined : content);
+    return;
+  }
+
+  if ((request.method === 'GET' || request.method === 'HEAD') && ['/showcase', '/showcase.html'].includes(url.pathname)) {
+    const content = Buffer.from(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>الصفحة غير متاحة</title></head><body><main><h1>هذه الصفحة لم تعد متاحة</h1><p>استخدم رابط العرض العام المخصص بدل تسجيل الدخول القديم.</p><a href="/">العودة للنظام</a></main></body></html>`);
+    response.writeHead(410, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Length': content.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive'
+    });
+    response.end(request.method === 'HEAD' ? undefined : content);
     return;
   }
 
@@ -11215,6 +12095,7 @@ async function handleRequest(request, response) {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': content.length,
         'Cache-Control': 'no-store',
+        'Referrer-Policy': 'origin',
         'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'self'; base-uri 'self'"
       });
       response.end(request.method === 'HEAD' ? undefined : content);
@@ -11230,6 +12111,7 @@ async function handleRequest(request, response) {
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': content.length,
+        'Referrer-Policy': 'origin',
         'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
       });
       response.end(request.method === 'HEAD' ? undefined : content);
@@ -11242,14 +12124,18 @@ async function handleRequest(request, response) {
   }
 
   const staticAsset = {
+    '/favicon.ico': ['fikratak-favicon.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/fikratak-design.css': ['fikratak-design.css', 'text/css; charset=utf-8'],
     '/assets/admin.css': ['admin.css', 'text/css; charset=utf-8'],
-    '/assets/client-accounts.css': ['client-accounts.css', 'text/css; charset=utf-8'],
     '/assets/client.css': ['client.css', 'text/css; charset=utf-8'],
-    '/assets/portal.css': ['portal.css', 'text/css; charset=utf-8'],
     '/assets/presentation.css': ['presentation.css', 'text/css; charset=utf-8'],
-    '/assets/showcase.css': ['showcase.css', 'text/css; charset=utf-8'],
-    '/assets/showcase.js': ['showcase.js', 'text/javascript; charset=utf-8'],
+    '/assets/visit-schedule.css': ['visit-schedule.css', 'text/css; charset=utf-8'],
+    '/assets/visit-schedule.js': ['visit-schedule.js', 'text/javascript; charset=utf-8'],
+    '/assets/visit-schedule-admin.css': ['visit-schedule-admin.css', 'text/css; charset=utf-8'],
+    '/assets/visit-schedule-admin.js': ['visit-schedule-admin.js', 'text/javascript; charset=utf-8'],
+    '/assets/visit-checkin.css': ['visit-checkin.css', 'text/css; charset=utf-8'],
+    '/assets/visit-checkin.js': ['visit-checkin.js', 'text/javascript; charset=utf-8'],
+    '/assets/visit-schedule-template.csv': ['visit-schedule-template.csv', 'text/csv; charset=utf-8'],
     '/assets/icons.js': ['icons.js', 'text/javascript; charset=utf-8'],
     '/assets/icons/sprite.svg': ['icons/sprite.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/ui.js': ['ui.js', 'text/javascript; charset=utf-8'],
@@ -11259,6 +12145,7 @@ async function handleRequest(request, response) {
     '/assets/password-visibility.js': ['password-visibility.js', 'text/javascript; charset=utf-8'],
     '/assets/logo.png': ['logo.png', 'image/png'],
     '/assets/fikratak-digital-logo.png': ['fikratak-digital-logo.png', 'image/png'],
+    '/assets/fikratak-favicon.svg': ['fikratak-favicon.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/country-locations.js': ['country-locations.js', 'text/javascript; charset=utf-8'],
     '/assets/cairo-arabic.woff2': ['cairo-arabic.woff2', 'font/woff2'],
     '/assets/cairo-latin.woff2': ['cairo-latin.woff2', 'font/woff2'],
@@ -11307,6 +12194,7 @@ server.keepAliveTimeout = 5_000;
 server.maxHeadersCount = 100;
 server.listen(port, host, () => {
   console.log(`Fikratak CRM listening on ${host}:${port}`);
+  if (!linkEncryptionKey) console.warn(`${linkEncryptionUnavailableMessage} ${linkEncryptionKeyState === 'invalid' ? 'القيمة الحالية غير صالحة.' : 'القيمة غير موجودة.'}`);
   if (database.prepare('SELECT COUNT(*) AS count FROM users').get().count === 0) console.log('أنشئ حساب المدير من هذا الجهاز عند فتح النظام لأول مرة.');
 });
 
@@ -11316,7 +12204,6 @@ setInterval(() => { void runDailyBackup(); }, 15 * 60 * 1000).unref();
 setInterval(() => {
   const now = Date.now();
   for (const [token, session] of sessions) if (session.expiresAt <= now) sessions.delete(token);
-  for (const [token, session] of clientSessions) if (session.expiresAt <= now) clientSessions.delete(token);
   for (const [ip, entry] of loginAttempts) if (entry.lockedUntil && entry.lockedUntil + 60 * 60 * 1000 < now) loginAttempts.delete(ip);
   for (const [key, entry] of resetAttempts) if (entry.expiresAt <= now) resetAttempts.delete(key);
 }, 60 * 1000).unref();

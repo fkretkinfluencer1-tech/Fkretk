@@ -15,13 +15,24 @@ const releaseDir = process.argv[2] ? resolve(projectDir, process.argv[2]) : join
 const requiredFiles = [
   'server.mjs',
   'campaign-presentation.html',
+  'client.html',
+  'visit-schedule.html',
+  'visit-checkin.html',
+  'assets/fikratak-favicon.svg',
   'assets/presentation.css',
+  'assets/visit-checkin.css',
+  'assets/visit-checkin.js',
   'scripts/create-first-admin.mjs',
   'scripts/create-production-admin.mjs',
   'scripts/sqlite-backup.mjs',
   'scripts/backup-offsite.sh',
   'scripts/restore-offsite.sh',
   'data-access/sqlite.mjs',
+  'data-access/visit-qr-migration.mjs',
+  'data-access/influencer-collaboration-migration.mjs',
+  'data-access/influencer-qr-migration.mjs',
+  'data-access/qr-code.mjs',
+  'data-access/zip-archive.mjs',
   'docs/DEPLOYMENT_RUNBOOK.md',
   'influencer-template.csv',
   'fikratak-influencers-template-3000.xlsx'
@@ -182,6 +193,7 @@ const server = spawn(process.execPath, ['--no-warnings', 'server.mjs'], {
     FIKRATAK_BACKUP_DIR: backupDir,
     FIKRATAK_ALLOWED_ORIGINS: 'https://crm.example.test',
     FIKRATAK_SETUP_TOKEN: setupToken,
+    FIKRATAK_LINK_KEY: randomBytes(32).toString('base64url'),
     FIKRATAK_IMPORT_ENABLED: '1',
     FIKRATAK_LOGIN_MAX_ATTEMPTS: '6',
     FIKRATAK_LOGIN_LOCKOUT_MINUTES: '10'
@@ -323,6 +335,7 @@ try {
       FIKRATAK_BACKUP_DIR: join(tempDir, 'default-import-backups'),
       FIKRATAK_ALLOWED_ORIGINS: headers.origin,
       FIKRATAK_SETUP_TOKEN: disabledSetupToken,
+      FIKRATAK_LINK_KEY: randomBytes(32).toString('base64url'),
       FIKRATAK_LOGIN_MAX_ATTEMPTS: '6',
       FIKRATAK_LOGIN_LOCKOUT_MINUTES: '10'
     };

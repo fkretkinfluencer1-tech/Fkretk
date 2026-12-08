@@ -7,8 +7,9 @@
   <meta name="description" content="شركة تسويق بالمؤثرين في السعودية، إدارة حملات المؤثرين، اختيار صناع المحتوى، وتنظيم الحملات التسويقية عبر منصة متكاملة لإدارة البيانات والتعاونات والمخرجات.">
   <meta name="keywords" content="شركة تسويق بالمؤثرين, إدارة حملات المؤثرين, التسويق عبر المؤثرين في السعودية, شركات إدارة المؤثرين, صناع المحتوى في السعودية, حملات تسويقية مع المؤثرين, Influencer Marketing Agency">
   <title>فكرتك | إدارة المؤثرين</title>
-  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.0">
-  <link rel="stylesheet" href="/assets/admin.css?v=login-text-fix-20261119">
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.6">
+  <link rel="stylesheet" href="/assets/admin.css?v=2.0.6">
+  <link rel="stylesheet" href="/assets/visit-schedule-admin.css?v=1.0.0">
 </head>
 <body>
   <div class="auth-shell" id="auth-screen">
@@ -118,7 +119,7 @@
           </div>
         </div>
         <div class="sidebar-bottom">
-          <div class="sidebar-footer-card"><span class="sidebar-status-dot" aria-hidden="true"></span><span class="sidebar-note">بياناتك محفوظة على خادم النظام.<small>UI v2.0</small></span></div>
+          <div class="sidebar-footer-card"><span class="sidebar-status-dot" aria-hidden="true"></span><span class="sidebar-note">بياناتك محفوظة على خادم النظام.<small id="app-version-footer">الإصدار — · commit —</small></span></div>
           <button class="sidebar-collapse-button" id="sidebar-toggle" type="button" aria-label="طي القائمة" aria-pressed="false" title="طي القائمة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 18-6-6 6-6"/></svg></button>
         </div>
         </aside>
@@ -561,6 +562,7 @@
                 <select class="field-control" id="payment-filter" data-field="Paid or Voucher" aria-label="تصفية حسب الدفع أو القسيمة"><option value="">الدفع أو القسيمة: الكل</option></select>
                 <select class="field-control" id="influencer-status-filter" aria-label="تصفية حسب نشاط المؤثر"><option value="">النشط وغير النشط</option><option value="Active">نشط</option><option value="Inactive">غير نشط</option><option value="Archived" hidden>الأرشيف</option></select>
                 <select class="field-control" id="workflow-filter" aria-label="تصفية حسب حالة العمل"><option value="">كل حالات العمل</option><option value="new">جديد</option><option value="reviewed">تمت المراجعة</option><option value="shortlisted">مُختار</option><option value="rejected">مرفوض</option><option value="approved">موافق عليه</option><option value="archived">مؤرشف</option></select>
+                <select class="field-control" id="previous-collaboration-filter" aria-label="تصفية حسب التعاون السابق" hidden><option value="">التعاون السابق: الكل</option><option value="yes">سبق التعاون</option><option value="no">لم يسبق التعاون</option></select>
                 <button class="button button-secondary" id="export-filtered-button" type="button">تصدير النتائج</button>
               </div>
             </details>
@@ -678,17 +680,36 @@
       </section>
       <section class="workspace section-panel" id="client-prep-section" role="tabpanel" aria-labelledby="client-prep-tab" aria-label="تجهيز عروض العملاء" hidden>
         <div class="catalog-workspace">
+          <p class="notice notice-warning link-key-warning" id="link-key-warning" role="alert" hidden>مفتاح FIKRATAK_LINK_KEY غير مضبوط أو غير صالح؛ إنشاء الروابط الجديدة معطّل. اضبط مفتاحًا صالحًا ثم أعد تشغيل الخادم.</p>
           <section class="catalog-builder" id="catalog-builder-panel">
             <h2>إنشاء عرض عميل</h2>
             <p>اختر المعلنين الذين تريد عرضهم لهذا العميل فقط. ستظهر في الصفحة الخارجية أسماؤهم وأعداد متابعيهم وروابط حساباتهم، دون تفاصيل قاعدة بياناتكم الداخلية.</p>
             <p class="form-help">اختيار المؤثرين هنا يجهّز عرضًا فقط؛ لا ينشئ حملة أو يغيّر حالة عملهم الداخلية. قرارات العميل تُسجّل في العرض منفصلة عن حالة التشغيل.</p>
             <p class="form-help">ملاحظة: الرابط يعمل محليًا على هذا الجهاز حاليًا. إتاحته للعميل عن بُعد تحتاج استضافة آمنة عبر HTTPS.</p>
+            <section class="presentation-type-grid" aria-label="أنواع عروض العملاء">
+              <article class="presentation-type-card">
+                <span class="presentation-type-index">1</span>
+                <div><h3>عميل محتمل</h3><p>قائمة مؤثرين للترشيح والقبول والرفض.</p></div>
+                <button class="button button-primary" type="button" data-presentation-action="prospective">إنشاء عرض محتمل</button>
+              </article>
+              <article class="presentation-type-card">
+                <span class="presentation-type-index">2</span>
+                <div><h3>عميل زيارات</h3><p>جدول زيارات منفصل حسب اليوم والتاريخ.</p></div>
+                <button class="button button-secondary" type="button" data-presentation-action="visits">فتح عروض الزيارات</button>
+              </article>
+              <article class="presentation-type-card">
+                <span class="presentation-type-index">3</span>
+                <div><h3>عميل توصيل</h3><p>بيانات التوصيل والهدايا المرتبطين بالحملة.</p></div>
+                <button class="button button-secondary" type="button" data-presentation-action="delivery">فتح عروض التوصيل</button>
+              </article>
+            </section>
             <div class="catalog-form-fields">
               <div class="form-field"><label for="catalog-edit-target">تجهيز قائمة لمَن؟</label><select id="catalog-edit-target" class="field-control"><option value="">إنشاء عرض مستقل جديد</option></select></div>
             </div>
             <form id="catalog-create-form">
               <div class="catalog-form-fields">
                 <div class="form-field"><label for="catalog-brand-id">هوية العرض</label><select id="catalog-brand-id" name="brandId" class="field-control" required><option value="fkretk">فكرتك | FKRETK</option><option value="ryfaq">رفاق | Ryfaq</option></select></div>
+                <div class="form-field"><label for="catalog-offer-type">نوع العرض</label><select id="catalog-offer-type" name="offerType" class="field-control" required><option value="prospective">عميل محتمل</option><option value="visits">عميل زيارات</option><option value="delivery">عميل توصيل</option></select></div>
                 <div class="form-field"><label for="catalog-offer-name">اسم العرض</label><input id="catalog-offer-name" name="offerName" maxlength="150" placeholder="مثال: مرشحو الحملة"></div>
                 <div class="form-field"><label for="catalog-client-name">اسم العميل (اختياري)</label><input id="catalog-client-name" name="clientName" maxlength="100"></div>
                 <div class="form-field"><label for="catalog-company-name">اسم الشركة</label><input id="catalog-company-name" name="companyName" maxlength="150" required></div>
@@ -723,9 +744,9 @@
                 <div class="catalog-selection-tools">
                   <button class="button button-secondary" id="catalog-select-page" type="button">إضافة نتائج هذه الصفحة</button>
                   <button class="button button-secondary" id="catalog-clear-selection" type="button">مسح الاختيار</button>
-                  <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل نموذج Excel</button>
-                  <button class="button button-secondary" id="catalog-excel-button" type="button">استيراد مؤثرين من Excel</button>
-                  <input id="catalog-excel-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+                  <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل نموذج شيت اليوزرات</button>
+                  <button class="button button-secondary" id="catalog-excel-button" type="button">إضافة يوزرات من Excel أو CSV</button>
+                  <input id="catalog-excel-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
                 </div>
                 <section id="catalog-import-preview" class="notice hidden" aria-live="polite"></section>
                 <div class="catalog-pagination" id="catalog-pagination" aria-label="صفحات نتائج المعلنين"></div>
@@ -742,7 +763,6 @@
           <section class="catalog-list-panel">
             <h2>عروض العملاء</h2>
             <p>راجع قرارات العملاء وأسماء المعلنين المقبولين. إدارة الروابط وإنشاء العروض متاحة للمدير فقط.</p>
-            <p><a class="button button-secondary" href="/client-accounts">إدارة حسابات بوابة العملاء</a></p>
             <div class="catalog-list" id="catalog-list"></div>
           </section>
           <section class="inquiries-panel" id="client-inquiries-panel">
@@ -751,6 +771,25 @@
             <div id="client-inquiries"></div>
           </section>
         </div>
+        <section class="visit-schedules-panel" id="visit-schedules-panel" aria-labelledby="visit-schedules-title">
+          <div class="visit-schedules-heading">
+            <div>
+              <h2 id="visit-schedules-title">جداول الزيارات</h2>
+              <p>أنشئ رابطًا عامًا مستقلاً للعميل، وأدر الزيارات ومواعيدها. لا يرتبط ببوابة العميل أو بصفحة الاختيارات.</p>
+            </div>
+            <a class="button button-secondary" href="/assets/visit-schedule-template.csv" download>تحميل قالب شيت الزيارات</a>
+          </div>
+          <form id="visit-schedule-create-form" class="visit-schedule-create-form">
+            <label class="form-field"><span>عنوان الجدول</span><input class="field-control" name="title" maxlength="150" required></label>
+            <label class="form-field"><span>اسم العميل (اختياري)</span><input class="field-control" name="clientName" maxlength="100"></label>
+            <label class="form-field"><span>اسم الشركة (اختياري)</span><input class="field-control" name="companyName" maxlength="150"></label>
+            <label class="form-field"><span>الحملة (اختياري)</span><select class="field-control" name="campaignId"><option value="">بدون حملة</option></select></label>
+            <label class="form-field visit-schedule-note-field"><span>ملاحظة عامة للعميل (اختياري)</span><textarea class="field-control" name="clientNote" maxlength="2000" rows="2"></textarea></label>
+            <button class="button button-primary" type="submit">إنشاء مسودة جدول</button>
+          </form>
+          <p id="visit-schedule-feedback" class="visit-schedule-feedback" role="status" aria-live="polite"></p>
+          <div id="visit-schedule-list" class="visit-schedule-list" aria-live="polite"></div>
+        </section>
       </section>
         <footer class="app-footer">فكرتك الرقمية · fkretkinfluencer1@gmail.com</footer>
       </main>
@@ -763,6 +802,34 @@
       <div class="dialog-body" id="form-fields"></div>
       <div class="dialog-footer"><button class="button button-danger" id="delete-button" type="button" hidden>حذف السجل</button><div class="dialog-actions"><button class="button button-secondary" id="cancel-button" type="button">إلغاء</button><button class="button button-primary" type="submit">حفظ البيانات</button></div></div>
     </form>
+  </dialog>
+  <dialog id="influencer-qr-dialog" class="follower-update-dialog" aria-labelledby="influencer-qr-title">
+    <div class="dialog-header">
+      <h2 id="influencer-qr-title">QR Code للمعلن</h2>
+      <button class="icon-button" id="close-influencer-qr" type="button" aria-label="إغلاق">×</button>
+    </div>
+    <div class="dialog-body influencer-qr-dialog-body">
+      <strong id="influencer-qr-name"></strong>
+      <img id="influencer-qr-image" alt="QR Code للمعلن" hidden>
+      <div class="form-help" id="influencer-qr-meta"></div>
+      <input class="field-control" id="influencer-qr-url" readonly dir="ltr" aria-label="رابط QR الدائم">
+      <form id="influencer-qr-reissue-form" hidden>
+        <p class="form-help">سيؤدي إصدار QR جديد إلى إبطال الرابط القديم. أدخل كلمة مرور المدير للمتابعة.</p>
+        <label class="form-field"><span>كلمة مرور المدير</span><input class="field-control" id="influencer-qr-reissue-password" name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <p class="form-help" id="influencer-qr-reissue-feedback" role="status" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button class="button button-secondary" id="cancel-influencer-qr-reissue" type="button">إلغاء</button>
+          <button class="button button-danger" id="confirm-influencer-qr-reissue" type="submit">إصدار QR جديد</button>
+        </div>
+      </form>
+    </div>
+    <div class="dialog-footer influencer-qr-actions">
+      <button class="button button-secondary" id="copy-influencer-qr-url" type="button">نسخ الرابط</button>
+      <button class="button button-secondary" id="copy-influencer-qr-image" type="button">نسخ صورة QR</button>
+      <button class="button button-primary" id="download-influencer-qr" type="button">تحميل QR</button>
+      <button class="button button-secondary" id="share-influencer-qr-whatsapp" type="button">مشاركة عبر WhatsApp</button>
+      <button class="button button-danger" id="reissue-influencer-qr" type="button" hidden>إعادة إصدار QR</button>
+    </div>
   </dialog>
   <dialog id="sensitive-confirm-dialog" class="follower-update-dialog" aria-labelledby="sensitive-confirm-title">
     <form id="sensitive-confirm-form">
@@ -809,6 +876,11 @@
       <details class="notes-audit"><summary>سجل تعديلات الملاحظات</summary><ol class="governance-history" id="advertiser-note-audit-list"></ol></details>
     </div>
     <div class="dialog-footer"><button class="button button-secondary" id="done-advertiser-notes" type="button">تم</button></div>
+  </dialog>
+  <dialog id="collaboration-dialog" class="follower-update-dialog" aria-labelledby="collaboration-title">
+    <div class="dialog-header"><h2 id="collaboration-title">سجل التعاون</h2><button class="icon-button" id="close-collaboration-dialog" type="button" aria-label="إغلاق"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="/assets/icons/sprite.svg#close"></use></svg></button></div>
+    <div class="dialog-body"><div class="table-wrap"><table class="collaboration-table"><thead><tr><th>الحملة</th><th>العميل</th><th>التاريخ</th><th>النوع</th><th>الحالة</th><th>الملاحظة الداخلية</th></tr></thead><tbody id="collaboration-rows"></tbody></table></div></div>
+    <div class="dialog-footer"><button class="button button-secondary" id="done-collaboration-dialog" type="button">تم</button></div>
   </dialog>
   <dialog id="note-delete-dialog" class="follower-update-dialog" aria-labelledby="note-delete-title">
     <div class="dialog-header"><h2 id="note-delete-title">تأكيد حذف الملاحظة</h2><button class="icon-button" id="close-note-delete" type="button" aria-label="إغلاق"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="/assets/icons/sprite.svg#close"></use></svg></button></div>
@@ -864,7 +936,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/assets/i18n.js?v=2.0.0"></script>
-  <script src="/assets/ui.js?v=2.0.0"></script>
+  <script src="/assets/ui.js?v=2.0.7"></script>
   <script src="/assets/icons.js?v=2.0.0"></script>
   <script src="assets/country-locations.js?v=2.0.0"></script>
   <script src="assets/follower-tiers.js?v=2.0.0"></script>
@@ -946,6 +1018,36 @@
     const THEME_KEY = 'fikratak.theme';
     const LANGUAGE_KEY = 'fikratak.language';
     const ENGLISH = {
+      'سجل التعاون': 'Collaboration history',
+      'تصفية حسب التعاون السابق': 'Filter by previous collaboration',
+      'التعاون السابق: الكل': 'Previous collaboration: All',
+      'سبق التعاون': 'Previous collaboration',
+      'لم يسبق التعاون': 'No previous collaboration',
+      'تعاون سابق:': 'Previous collaboration:',
+      'حملة': 'campaigns',
+      'زيارة مؤكدة': 'confirmed visits',
+      'سبق التعاون:': 'Collaborated before:',
+      'مرة': 'times',
+      'آخر حملة:': 'Last campaign:',
+      'الملاحظة الداخلية': 'Internal note',
+      'جارٍ تحميل سجل التعاون…': 'Loading collaboration history…',
+      'لا يوجد سجل تعاون بعد.': 'No collaboration history yet.',
+      'الحملة محذوفة': 'Campaign deleted',
+      'تاريخ تقريبي': 'Approximate date',
+      'سجل قديم مُرحّل': 'Migrated legacy record',
+      'غير محدد': 'Unspecified',
+      'مضاف': 'Added',
+      'تمت الزيارة (مسح/يدوي)': 'Visit completed (scan/manual)',
+      'لم تتم': 'Not completed',
+      'ملغاة': 'Cancelled',
+      'أُزيل': 'Removed',
+      'زيارة': 'Visit',
+      'محتوى UGC': 'UGC content',
+      'تغطية': 'Coverage',
+      'أخرى': 'Other',
+      'نوع المشاركة': 'Participation type',
+      'حفظ سجل التعاون': 'Save collaboration',
+      'تم حفظ سجل التعاون.': 'Collaboration record saved.',
       'ما هو تقرير تعارضات الحسابات؟': 'What is the Account Conflicts Report?',
       'هذا التقرير يساعد الإدارة على اكتشاف حسابات التواصل الاجتماعي التي تم ربطها بأكثر من سجل لمؤثر داخل النظام.': 'This report helps managers identify social media accounts linked to more than one influencer record in the system.',
       'قد يحدث ذلك بسبب خطأ في إدخال البيانات، أو استيراد ملف Excel، أو وجود حساب مشترك بين أكثر من سجل.': 'This may happen because of a data-entry error, an Excel import, or an account shared across records.',
@@ -1878,7 +1980,7 @@
     };
     const ENGLISH_TO_ARABIC = Object.fromEntries(Object.entries(ENGLISH).map(([arabic, english]) => [english, arabic]));
     const CLIENT_PREP_RETURN_KEY = 'fikratak-client-prep-return-v1';
-    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], clientAccounts: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
+    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
     let pendingImportDataFile = null;
     let pendingImportZipFile = null;
     let pendingImportPreview = null;
@@ -1936,10 +2038,13 @@
     });
 
     function applyLanguage(language) {
-      state.language = language === 'en' ? 'en' : 'ar';
+      const nextLanguage = language === 'en' ? 'en' : 'ar';
+      const languageChanged = state.language !== nextLanguage;
+      state.language = nextLanguage;
       const isEnglish = state.language === 'en';
       FKUI.setLanguage(state.language);
       document.title = isEnglish ? 'Fikratak | Influencer Management' : 'فكرتك | إدارة المؤثرين';
+      if (!languageChanged) return;
       staticTextNodes.forEach(([node, original]) => { node.nodeValue = original.replace(original.trim(), text(original.trim())); });
       staticAttributes.forEach(([element, attribute, original]) => element.setAttribute(attribute, text(original)));
       document.querySelectorAll('.brand-mark, .auth-mark').forEach((mark) => {
@@ -2278,6 +2383,7 @@
       $('#dashboard-add-button').hidden = !canEdit;
       $('#empty-add-button').hidden = !canEdit;
       $('#users-button').hidden = user.role !== 'admin';
+      $('#reissue-influencer-qr').hidden = user.role !== 'admin';
       $('#audit-tab').hidden = !canManageApp(user);
       $('#account-conflicts-tab').hidden = !canManageApp(user);
       $('#backup-panel').hidden = !canManageApp(user);
@@ -2301,6 +2407,18 @@
       } catch (error) {
         showToast(`${text('تعذر التحقق من حالة الاستيراد:')} ${error.message}`);
       }
+    }
+
+    let databaseRowsLoaded = false;
+    let databaseRowsPromise = null;
+    function ensureDatabaseRows() {
+      if (databaseRowsLoaded) return Promise.resolve();
+      if (databaseRowsPromise) return databaseRowsPromise;
+      const pending = renderRows().finally(() => {
+        if (databaseRowsPromise === pending) databaseRowsPromise = null;
+      });
+      databaseRowsPromise = pending;
+      return pending;
     }
 
     async function refreshRecords() {
@@ -2330,7 +2448,15 @@
       rememberRecords(result.stats.recent);
       renderStats();
       void loadFilterOptions().catch((error) => showToast(error.message));
-      await renderRows();
+      if ($('#database-section').hidden) {
+        databaseRowsLoaded = false;
+        databaseRowsPromise = null;
+        state.databaseRequestId += 1;
+        $('#influencer-rows').replaceChildren();
+        $('#result-count').textContent = '';
+      } else {
+        await ensureDatabaseRows();
+      }
       await renderLookupResults($('#lookup-input').value.trim());
     }
 
@@ -2447,9 +2573,17 @@
     }
     function firstName(value) { return String(value || (state.language === 'en' ? '?' : '؟')).trim().slice(0, 1); }
     function parseFollowerCount(value) { return FikratakFollowerTiers.parse(value); }
+    const countFormatters = new Map();
     function formatCount(value) {
       const count = parseFollowerCount(value);
-      return count !== null && count >= 0 ? new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar', { maximumFractionDigits: 0 }).format(count) : '—';
+      if (count === null || count < 0) return '—';
+      const locale = state.language === 'en' ? 'en' : 'ar';
+      let formatter = countFormatters.get(locale);
+      if (!formatter) {
+        formatter = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+        countFormatters.set(locale, formatter);
+      }
+      return formatter.format(count);
     }
     function classify(value) {
       return FikratakFollowerTiers.classify(value);
@@ -3358,6 +3492,7 @@
       }
       if (requestId !== state.lookupRequestId) return;
       const matches = response.rows;
+      const collaborationsEnabled = response.collaborationsEnabled === true;
       state.archivedIds = new Set(response.archivedIds || []);
       state.noteCounts = new Map(Object.entries(response.noteCounts || {}).map(([id, count]) => [id, Number(count)]));
       state.notePreviews = new Map(Object.entries(response.notePreviews || {}));
@@ -3398,6 +3533,10 @@
         const mainFollowerField = followerCountField(selectedPlatform);
         const noteCount = state.noteCounts.get(record.id) || 0;
         const statusPreview = state.statusPreviews.get(record.id);
+        const collaboration = record.collaborationSummary || {};
+        const collaborationIndicator = collaborationsEnabled ? `<div class="collaboration-profile-summary"><span class="collaboration-summary">${collaboration.campaignCount
+          ? `${escapeHTML(text('تعاون سابق:'))} ${escapeHTML(formatCount(collaboration.campaignCount))} ${escapeHTML(text('حملة'))} · ${escapeHTML(formatCount(collaboration.confirmedVisits || 0))} ${escapeHTML(text('زيارة مؤكدة'))}`
+          : escapeHTML(text('لم يسبق التعاون'))}</span><button class="button button-secondary" type="button" data-action="collaboration-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('سجل التعاون'))}</button></div>` : '';
         const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('Advertiser Notes'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
         return `
           <article class="lookup-card">
@@ -3411,11 +3550,12 @@
                   <div class="lookup-name-row"><div class="lookup-name">${escapeHTML(record.Name || text('اسم غير مسجل'))}</div><span class="record-trust-badges">${influencerTrustBadges(record)}</span></div>
                   <div>${influencerStatusPill(record)}</div>
                   <div class="lookup-primary-handle">${renderUsername(mainUsername, text('بدون اسم مستخدم رئيسي'))}</div>
+                  ${collaborationIndicator}
                   ${statusPreview?.reason ? `<small class="inactive-reason-preview">${escapeHTML(text('سبب تغيير الحالة'))}: ${escapeHTML(statusPreview.reason)}</small>` : ''}
                   ${noteIndicator}
                 </div>
               </div>
-              ${canEdit ? `<div class="row-actions"><button class="button button-secondary" type="button" data-action="status-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('عرض سجل الحالة'))}</button><button class="button button-secondary" type="button" data-action="lookup-edit" data-id="${escapeHTML(record.id)}">${escapeHTML(text('تعديل البيانات'))}</button><button class="button button-primary" type="button" data-action="lookup-update-followers" data-focus-field="${escapeHTML(mainFollowerField)}" data-id="${escapeHTML(record.id)}">${escapeHTML(text('تحديث المتابعين'))}</button>${canManageApp() ? `<button class="button button-danger" type="button" data-action="delete" data-id="${escapeHTML(record.id)}">${escapeHTML(text('حذف'))}</button>` : ''}</div>` : ''}
+              ${canEdit ? `<div class="row-actions"><button class="button button-primary" type="button" data-action="lookup-qr" data-id="${escapeHTML(record.id)}">${escapeHTML(text('QR Code'))}</button><button class="button button-secondary" type="button" data-action="status-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('عرض سجل الحالة'))}</button><button class="button button-secondary" type="button" data-action="lookup-edit" data-id="${escapeHTML(record.id)}">${escapeHTML(text('تعديل البيانات'))}</button><button class="button button-primary" type="button" data-action="lookup-update-followers" data-focus-field="${escapeHTML(mainFollowerField)}" data-id="${escapeHTML(record.id)}">${escapeHTML(text('تحديث المتابعين'))}</button>${canManageApp() ? `<button class="button button-danger" type="button" data-action="delete" data-id="${escapeHTML(record.id)}">${escapeHTML(text('حذف'))}</button>` : ''}</div>` : ''}
             </div>
             <div class="lookup-social-stats">
               ${socialProfiles.map((profile) => `
@@ -3498,7 +3638,8 @@
         ['#mawthouq-filter', 'موثوق'],
         ['#payment-filter', 'الدفع أو القسيمة'],
         ['#influencer-status-filter', 'حالة النشاط'],
-        ['#workflow-filter', 'حالة العمل']
+        ['#workflow-filter', 'حالة العمل'],
+        ['#previous-collaboration-filter', 'سجل التعاون']
       ];
       for (const [selector, label] of filters) {
         const control = $(selector);
@@ -3526,9 +3667,27 @@
       }
       chips.hidden = chips.childElementCount === 0;
     }
+    function renderDatabaseRecordDetails(record) {
+      const detailItems = FIELDS.filter((field) => field.name !== 'Name' && fieldValue(record, field.name).trim()).map((field) => {
+        let value = fieldValue(record, field.name).trim();
+        if (field.name === 'Username I') value = renderProfileLink('Instagram', value, value);
+        else if (field.name === 'Username T') value = renderProfileLink('TikTok', value, value);
+        else if (field.name === 'Username') value = renderProfileLink('Snapchat', value, value);
+        else if (field.name.startsWith('Followers Count ')) value = escapeHTML(formatCount(value));
+        else if (field.type === 'select') value = escapeHTML(filterValueLabel(field.name, value));
+        else value = escapeHTML(value);
+        return `<div class="lookup-data-item"><span class="lookup-data-label">${escapeHTML(text(field.label))}</span><span class="lookup-data-value">${value}</span></div>`;
+      }).join('');
+      const extraItems = Object.entries(record).filter(([key, value]) => key !== 'id' && !FIELDS.some((field) => field.name === key) && String(value || '').trim()).map(([key, value]) =>
+        `<div class="lookup-data-item"><span class="lookup-data-label">${escapeHTML(key)}</span><span class="lookup-data-value">${escapeHTML(value)}</span></div>`
+      ).join('');
+      return `${detailItems}${extraItems}`;
+    }
     function resetDatabasePage() { state.databasePage = 1; }
+    const DATABASE_RENDER_BATCH_SIZE = 5;
     async function renderRows() {
       const requestId = ++state.databaseRequestId;
+      databaseRowsLoaded = false;
       const query = normalize($('#search-input').value).replace(/^@/, '');
       const sortOrder = $('#database-sort')?.value || 'recent';
       const params = {
@@ -3551,7 +3710,8 @@
         mawthouq: $('#mawthouq-filter').value,
         payment: $('#payment-filter').value,
         status: $('#influencer-status-filter')?.value || '',
-        workflow: $('#workflow-filter')?.value || ''
+        workflow: $('#workflow-filter')?.value || '',
+        previousCollaboration: $('#previous-collaboration-filter')?.value || ''
       };
       let response;
       try {
@@ -3565,6 +3725,7 @@
       state.noteCounts = new Map(Object.entries(response.noteCounts || {}).map(([id, count]) => [id, Number(count)]));
       state.notePreviews = new Map(Object.entries(response.notePreviews || {}));
       state.statusPreviews = new Map(Object.entries(response.statusPreviews || {}));
+      $('#previous-collaboration-filter').hidden = response.collaborationsEnabled !== true;
       $('#influencer-status-filter option[value="Archived"]').hidden = !canManageApp();
       if (!canManageApp() && $('#influencer-status-filter').value === 'Archived') {
         $('#influencer-status-filter').value = '';
@@ -3579,68 +3740,54 @@
       const canEdit = ['admin', 'editor'].includes(state.user?.role);
       const rows = $('#influencer-rows');
       rows.replaceChildren();
-      matches.rows.forEach((record) => {
-        const row = document.createElement('tr');
-        const accounts = [
-          { platform: 'Instagram', handle: fieldValue(record, 'Username I'), followers: fieldValue(record, 'Followers Count I') },
-          { platform: 'TikTok', handle: fieldValue(record, 'Username T'), followers: fieldValue(record, 'Followers Count T') },
-          { platform: 'Snapchat', handle: fieldValue(record, 'Username'), followers: fieldValue(record, 'Followers Count S') }
-        ].filter((account) => account.handle || account.followers);
-        const accountSummary = accounts.length
-          ? `<div class="database-accounts">${accounts.map((account) => {
-            const tier = FikratakFollowerTiers.classify(account.followers);
-            return `<span class="database-account" data-platform="${escapeHTML(account.platform.toLowerCase())}"><span class="database-platform-chip">${platformLogo(account.platform)}${escapeHTML(text(account.platform))}</span>${renderProfileLink(account.platform, account.handle, text('لا يوجد حساب'))}<small>${escapeHTML(formatCount(account.followers))} ${escapeHTML(text('متابع'))}${tier ? ` <span class="database-account-tier" data-tier="${escapeHTML(tier.toLowerCase().replaceAll(' ', '-'))}">${escapeHTML(text(tier))}</span>` : ''}</small></span>`;
-          }).join('')}</div>`
-          : `<span class="muted">${escapeHTML(text('لا توجد حسابات مسجلة'))}</span>`;
-        const highestTier = highestFollowerTier(record);
-        const detailItems = FIELDS.filter((field) => field.name !== 'Name' && fieldValue(record, field.name).trim()).map((field) => {
-          let value = fieldValue(record, field.name).trim();
-          if (field.name === 'Username I') value = renderProfileLink('Instagram', value, value);
-          else if (field.name === 'Username T') value = renderProfileLink('TikTok', value, value);
-          else if (field.name === 'Username') value = renderProfileLink('Snapchat', value, value);
-          else if (field.name.startsWith('Followers Count ')) value = escapeHTML(formatCount(value));
-          else if (field.type === 'select') value = escapeHTML(filterValueLabel(field.name, value));
-          else value = escapeHTML(value);
-          return `<div class="lookup-data-item"><span class="lookup-data-label">${escapeHTML(text(field.label))}</span><span class="lookup-data-value">${value}</span></div>`;
+      const renderedRows = document.createDocumentFragment();
+      const rowTemplate = document.createElement('template');
+      for (let offset = 0; offset < matches.rows.length; offset += DATABASE_RENDER_BATCH_SIZE) {
+        rowTemplate.innerHTML = matches.rows.slice(offset, offset + DATABASE_RENDER_BATCH_SIZE).map((record) => {
+          const accounts = [
+            { platform: 'Instagram', handle: fieldValue(record, 'Username I'), followers: fieldValue(record, 'Followers Count I') },
+            { platform: 'TikTok', handle: fieldValue(record, 'Username T'), followers: fieldValue(record, 'Followers Count T') },
+            { platform: 'Snapchat', handle: fieldValue(record, 'Username'), followers: fieldValue(record, 'Followers Count S') }
+          ].filter((account) => account.handle || account.followers);
+          const accountSummary = accounts.length
+            ? `<div class="database-accounts">${accounts.map((account) => {
+              const tier = FikratakFollowerTiers.classify(account.followers);
+              return `<span class="database-account" data-platform="${escapeHTML(account.platform.toLowerCase())}"><span class="database-platform-chip">${platformLogo(account.platform)}${escapeHTML(text(account.platform))}</span>${renderProfileLink(account.platform, account.handle, text('لا يوجد حساب'))}<small>${escapeHTML(formatCount(account.followers))} ${escapeHTML(text('متابع'))}${tier ? ` <span class="database-account-tier" data-tier="${escapeHTML(tier.toLowerCase().replaceAll(' ', '-'))}">${escapeHTML(text(tier))}</span>` : ''}</small></span>`;
+            }).join('')}</div>`
+            : `<span class="muted">${escapeHTML(text('لا توجد حسابات مسجلة'))}</span>`;
+          const highestTier = highestFollowerTier(record);
+          const detailDisclosure = `<details class="database-row-details" data-influencer-details-id="${escapeHTML(record.id)}"><summary>${escapeHTML(text('تفاصيل المعلن'))}</summary><div class="lookup-data"></div></details>`;
+          const noteCount = state.noteCounts.get(record.id) || 0;
+          const statusPreview = state.statusPreviews.get(record.id);
+          const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('Advertiser Notes'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
+          const collaboration = record.collaborationSummary;
+          const collaborationBadge = response.collaborationsEnabled === true ? `<span class="collaboration-summary">${collaboration?.campaignCount
+            ? `${escapeHTML(text('تعاون سابق:'))} ${escapeHTML(formatCount(collaboration.campaignCount))} ${escapeHTML(text('حملة'))} · ${escapeHTML(formatCount(collaboration.confirmedVisits || 0))} ${escapeHTML(text('زيارة مؤكدة'))}`
+            : escapeHTML(text('لم يسبق التعاون'))}</span>` : '';
+          const collaborationAction = response.collaborationsEnabled === true
+            ? `<button class="button button-secondary" type="button" data-action="collaboration-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('سجل التعاون'))}</button>` : '';
+          const isArchived = state.archivedIds.has(record.id);
+          const selected = state.databaseSelectedIds.has(record.id);
+          const selector = `<input type="checkbox" class="database-row-select" data-influencer-id="${escapeHTML(record.id)}"${selected ? ' checked' : ''} aria-label="${escapeHTML(`${text('اختيار')} ${record.Name || text('المؤثر')}`)}">`;
+          const nameCell = `<div class="person"><span class="avatar profile-avatar">${profileAvatarContent(record)}</span><div><div class="person-name-row"><div class="person-name">${escapeHTML(record.Name || text('اسم غير مسجل'))}</div><span class="record-trust-badges">${influencerTrustBadges(record)}</span></div><div>${influencerStatusPill(record)}${isArchived ? ` <span class="workflow-pill" data-status="archived">${escapeHTML(text('مؤرشف'))}</span>` : ''}</div>${collaborationBadge}${collaborationAction ? `<div class="row-actions">${collaborationAction}</div>` : ''}${statusPreview?.reason ? `<small class="inactive-reason-preview">${escapeHTML(text('سبب تغيير الحالة'))}: ${escapeHTML(statusPreview.reason)}</small>` : ''}${noteIndicator}</div></div>`;
+          const actions = `<div class="database-details-cell">${detailDisclosure}${canEdit ? `<div class="row-actions">${isArchived ? `${canManageApp() ? `<button class="button button-secondary" type="button" data-action="restore" data-id="${escapeHTML(record.id)}">${escapeHTML(text('استعادة'))}</button>` : ''}` : `<button class="button button-primary" type="button" data-action="database-qr" data-id="${escapeHTML(record.id)}">${escapeHTML(text('QR Code'))}</button><button class="icon-button" type="button" data-action="edit" data-id="${escapeHTML(record.id)}" aria-label="${escapeHTML(text('تعديل'))} ${escapeHTML(record.Name || text('المؤثر'))}">${escapeHTML(text('تعديل'))}</button><button class="icon-button" type="button" data-action="refresh-followers" data-id="${escapeHTML(record.id)}" aria-label="${escapeHTML(text('تحديث متابعين'))} ${escapeHTML(record.Name || text('المؤثر'))}">${escapeHTML(text('تحديث'))}</button>${canManageApp() ? `<button class="button button-danger" type="button" data-action="delete" data-id="${escapeHTML(record.id)}" aria-label="${escapeHTML(text('حذف'))} ${escapeHTML(record.Name || text('المؤثر'))}">${escapeHTML(text('حذف'))}</button>` : ''}`}<button class="button button-secondary" type="button" data-action="status-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('عرض سجل الحالة'))}</button></div>` : ''}</div>`;
+          const cells = [
+            nameCell,
+            accountSummary,
+            highestTier ? `<span class="type-pill database-tier">${escapeHTML(text('الفئة الأعلى'))}: ${escapeHTML(text(highestTier))}</span>` : `<span class="muted">—</span>`,
+            actions
+          ];
+          const columnNames = ['name', 'accounts', 'tier', 'details'];
+          return `<tr data-influencer-id="${escapeHTML(record.id)}"${selected ? ' class="is-selected"' : ''}><td class="database-selection-column">${selector}</td>${cells.map((content, index) => `<td data-database-column="${columnNames[index]}">${content}</td>`).join('')}</tr>`;
         }).join('');
-        const extraItems = Object.entries(record).filter(([key, value]) => key !== 'id' && !FIELDS.some((field) => field.name === key) && String(value || '').trim()).map(([key, value]) =>
-          `<div class="lookup-data-item"><span class="lookup-data-label">${escapeHTML(key)}</span><span class="lookup-data-value">${escapeHTML(value)}</span></div>`
-        ).join('');
-        const detailDisclosure = `<details class="database-row-details"><summary>${escapeHTML(text('تفاصيل المعلن'))}</summary><div class="lookup-data">${detailItems}${extraItems}</div></details>`;
-        const noteCount = state.noteCounts.get(record.id) || 0;
-        const statusPreview = state.statusPreviews.get(record.id);
-        const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('Advertiser Notes'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
-        const isArchived = state.archivedIds.has(record.id);
-        const selected = state.databaseSelectedIds.has(record.id);
-        row.dataset.influencerId = record.id;
-        row.classList.toggle('is-selected', selected);
-        const selectorCell = document.createElement('td');
-        selectorCell.className = 'database-selection-column';
-        const selector = document.createElement('input');
-        selector.type = 'checkbox';
-        selector.className = 'database-row-select';
-        selector.dataset.influencerId = record.id;
-        selector.checked = selected;
-        selector.setAttribute('aria-label', `${text('اختيار')} ${record.Name || text('المؤثر')}`);
-        selectorCell.append(selector);
-        row.append(selectorCell);
-        const cells = [
-          `<div class="person"><span class="avatar profile-avatar">${profileAvatarContent(record)}</span><div><div class="person-name-row"><div class="person-name">${escapeHTML(record.Name || text('اسم غير مسجل'))}</div><span class="record-trust-badges">${influencerTrustBadges(record)}</span></div><div>${influencerStatusPill(record)}${isArchived ? ` <span class="workflow-pill" data-status="archived">${escapeHTML(text('مؤرشف'))}</span>` : ''}</div>${statusPreview?.reason ? `<small class="inactive-reason-preview">${escapeHTML(text('سبب تغيير الحالة'))}: ${escapeHTML(statusPreview.reason)}</small>` : ''}${noteIndicator}</div></div>`,
-          accountSummary,
-          highestTier ? `<span class="type-pill database-tier">${escapeHTML(text('الفئة الأعلى'))}: ${escapeHTML(text(highestTier))}</span>` : `<span class="muted">—</span>`,
-          `<div class="database-details-cell">${detailDisclosure}${canEdit ? `<div class="row-actions">${isArchived ? `${canManageApp() ? `<button class="button button-secondary" type="button" data-action="restore" data-id="${escapeHTML(record.id)}">${escapeHTML(text('استعادة'))}</button>` : ''}` : `<button class="icon-button" type="button" data-action="edit" data-id="${escapeHTML(record.id)}" aria-label="${escapeHTML(text('تعديل'))} ${escapeHTML(record.Name || text('المؤثر'))}">${escapeHTML(text('تعديل'))}</button><button class="icon-button" type="button" data-action="refresh-followers" data-id="${escapeHTML(record.id)}" aria-label="${escapeHTML(text('تحديث متابعين'))} ${escapeHTML(record.Name || text('المؤثر'))}">${escapeHTML(text('تحديث'))}</button>${canManageApp() ? `<button class="button button-danger" type="button" data-action="delete" data-id="${escapeHTML(record.id)}" aria-label="${escapeHTML(text('حذف'))} ${escapeHTML(record.Name || text('المؤثر'))}">${escapeHTML(text('حذف'))}</button>` : ''}`}<button class="button button-secondary" type="button" data-action="status-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('عرض سجل الحالة'))}</button></div>` : ''}</div>`
-        ];
-        cells.forEach((content, index) => {
-          const cell = document.createElement('td');
-          cell.dataset.databaseColumn = ['name', 'accounts', 'tier', 'details'][index];
-          cell.innerHTML = content;
-          row.append(cell);
-        });
-        rows.append(row);
-      });
-      attachProfileImageFallbacks(rows);
-      const isEmpty = state.databaseTotal === 0;
-      if (!isEmpty && matches.rows.length === 0) {
+        renderedRows.append(rowTemplate.content);
+        if (offset + DATABASE_RENDER_BATCH_SIZE < matches.rows.length) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          if (requestId !== state.databaseRequestId) return;
+        }
+      }
+      rows.append(renderedRows);
+      if (!matches.rows.length) {
         const row = document.createElement('tr');
         const cell = document.createElement('td');
         cell.colSpan = 5;
@@ -3649,6 +3796,8 @@
         row.append(cell);
         rows.append(row);
       }
+      attachProfileImageFallbacks(rows);
+      const isEmpty = state.databaseTotal === 0;
       $('#empty-state').style.display = isEmpty ? 'block' : 'none';
       $('#table-wrap').style.display = isEmpty ? 'none' : 'block';
       const pagination = $('#database-pagination');
@@ -3675,7 +3824,18 @@
       renderDatabaseSelection();
       renderDatabaseFilterChips();
       applyDatabaseColumnVisibility();
+      databaseRowsLoaded = true;
     }
+    $('#influencer-rows').addEventListener('toggle', (event) => {
+      const details = event.target;
+      if (!(details instanceof HTMLDetailsElement) || !details.matches('.database-row-details')
+        || !details.open || details.dataset.detailsLoaded === 'true') return;
+      const record = state.recordsById.get(details.dataset.influencerDetailsId);
+      const content = details.querySelector('.lookup-data');
+      if (!record || !content) return;
+      content.innerHTML = renderDatabaseRecordDetails(record);
+      details.dataset.detailsLoaded = 'true';
+    }, true);
     const followerPlatforms = [
       { name: 'Instagram', field: 'Followers Count I', usernameField: 'Username I' },
       { name: 'TikTok', field: 'Followers Count T', usernameField: 'Username T' },
@@ -3981,6 +4141,45 @@
       });
     }
     function closeEditor() { $('#editor-dialog').close(); }
+    let activeInfluencerQr = null;
+    function clearActiveInfluencerQr() {
+      if (activeInfluencerQr?.imageUrl) URL.revokeObjectURL(activeInfluencerQr.imageUrl);
+      activeInfluencerQr = null;
+    }
+    async function refreshInfluencerQr(record) {
+      const link = await api(`/api/influencers/${encodeURIComponent(record.id)}/checkin-link`);
+      const absolute = new URL(link.checkinPath, location.origin).href;
+      const imageResponse = await fetch(`/api/influencers/${encodeURIComponent(record.id)}/qr.png`, { credentials: 'same-origin' });
+      if (!imageResponse.ok) throw new Error((await imageResponse.json().catch(() => ({}))).error || 'تعذر عرض رمز QR للمعلن.');
+      const imageBlob = await imageResponse.blob();
+      const imageUrl = URL.createObjectURL(imageBlob);
+      if (activeInfluencerQr?.imageUrl) URL.revokeObjectURL(activeInfluencerQr.imageUrl);
+      activeInfluencerQr = { record, absolute, imageUrl, imageBlob };
+      $('#influencer-qr-url').value = absolute;
+      $('#influencer-qr-meta').textContent = `QR ID: ${link.qrId || 'غير مسجل'} · تاريخ الإصدار: ${link.qrIssuedAt ? new Date(link.qrIssuedAt).toLocaleString('ar-SA') : 'غير مسجل'} · الحالة: ${link.qrEnabled ? 'مفعّل' : 'موقوف'}`;
+      const image = $('#influencer-qr-image');
+      image.src = imageUrl;
+      image.hidden = false;
+    }
+    async function openInfluencerQr(record) {
+      if (!record?.id) return;
+      clearActiveInfluencerQr();
+      activeInfluencerQr = { record };
+      $('#influencer-qr-name').textContent = record.Name || 'معلن';
+      $('#influencer-qr-url').value = '';
+      $('#influencer-qr-meta').textContent = 'جارٍ تحميل رمز QR...';
+      $('#influencer-qr-image').hidden = true;
+      $('#influencer-qr-reissue-form').hidden = true;
+      $('#influencer-qr-reissue-form').reset();
+      $('#influencer-qr-reissue-feedback').textContent = '';
+      $('#influencer-qr-dialog').showModal();
+      try {
+        await refreshInfluencerQr(record);
+      } catch (error) {
+        $('#influencer-qr-meta').textContent = error.message;
+        showToast(error.message);
+      }
+    }
     async function addInterestFromEditor() {
       const name = window.prompt(text('اكتب اسم الاهتمام الجديد'));
       if (name === null || !name.trim()) return;
@@ -4158,6 +4357,79 @@
       $('#advertiser-notes-dialog').showModal();
       try { await refreshAdvertiserNotes(); }
       catch (error) { showToast(error.message); }
+    }
+    function collaborationStatusText(status) {
+      return text({
+        added: 'مضاف',
+        visit_confirmed: 'تمت الزيارة (مسح/يدوي)',
+        not_completed: 'لم تتم',
+        cancelled: 'ملغاة',
+        removed: 'أُزيل'
+      }[status] || status || 'مضاف');
+    }
+    function collaborationTypeText(type) {
+      return text({ visit: 'زيارة', ugc: 'محتوى UGC', coverage: 'تغطية', other: 'أخرى' }[type] || 'أخرى');
+    }
+    function formatCollaborationAddedAt(value) {
+      const stamp = String(value || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(stamp)) {
+        const date = new Date(`${stamp}T00:00:00.000Z`);
+        if (!Number.isNaN(date.getTime())) {
+          return date.toLocaleDateString(state.language === 'en' ? 'en' : 'ar', { timeZone: 'UTC' });
+        }
+      }
+      return formatAuditDate(stamp);
+    }
+    async function renderCollaborationHistory(record, requestId) {
+      const { collaborations } = await api(`/api/influencers/${encodeURIComponent(record.id)}/collaborations`);
+      if (requestId !== state.collaborationRequestId || state.activeCollaborationId !== record.id) return;
+      const canEdit = ['admin', 'editor'].includes(state.user?.role);
+      $('#collaboration-rows').innerHTML = collaborations.length ? collaborations.map((entry) => {
+        const date = entry.addedAt ? formatCollaborationAddedAt(entry.addedAt) : text('غير محدد');
+        const dateFlags = [
+          entry.addedAtIsApproximate ? text('تاريخ تقريبي') : '',
+          entry.legacyMigrated ? text('سجل قديم مُرحّل') : ''
+        ].filter(Boolean).join(' · ');
+        const campaign = entry.campaignDeleted
+          ? `<span>${escapeHTML(entry.campaignName)} <small>(${escapeHTML(text('الحملة محذوفة'))})</small></span>`
+          : `<a href="#campaign-${encodeURIComponent(entry.campaignId)}" data-action="collaboration-campaign" data-id="${escapeHTML(entry.campaignId)}">${escapeHTML(entry.campaignName)}</a>`;
+        const type = canEdit
+          ? `<select class="field-control" aria-label="${escapeHTML(text('نوع المشاركة'))}" data-collaboration-type>${[['visit', 'زيارة'], ['ugc', 'محتوى UGC'], ['coverage', 'تغطية'], ['other', 'أخرى']].map(([value, label]) => `<option value="${value}"${entry.participationType === value ? ' selected' : ''}>${escapeHTML(text(label))}</option>`).join('')}</select>`
+          : escapeHTML(collaborationTypeText(entry.participationType));
+        const note = canEdit
+          ? `<textarea class="field-control collaboration-note-input" aria-label="${escapeHTML(text('الملاحظة الداخلية'))}" maxlength="5000" data-collaboration-note>${escapeHTML(entry.internalNote || '')}</textarea><button class="button button-secondary" type="button" data-action="save-collaboration" data-id="${escapeHTML(entry.campaignId)}">${escapeHTML(text('حفظ سجل التعاون'))}</button>`
+          : escapeHTML(entry.internalNote || '—');
+        return `<tr><td>${campaign}</td><td>${escapeHTML(entry.clientName || '—')}</td><td>${escapeHTML(date)}${dateFlags ? `<small class="collaboration-date-flags">${escapeHTML(dateFlags)}</small>` : ''}</td><td>${type}</td><td>${escapeHTML(collaborationStatusText(entry.status))}</td><td>${note || '—'}</td></tr>`;
+      }).join('') : `<tr><td colspan="6">${escapeHTML(text('لا يوجد سجل تعاون بعد.'))}</td></tr>`;
+    }
+    async function openCollaborationHistory(record) {
+      if (!record || !record.id) return;
+      state.activeCollaborationId = record.id;
+      const requestId = ++state.collaborationRequestId;
+      $('#collaboration-title').textContent = `${text('سجل التعاون')} · ${record.Name || ''}`;
+      $('#collaboration-rows').innerHTML = `<tr><td colspan="6">${escapeHTML(text('جارٍ تحميل سجل التعاون…'))}</td></tr>`;
+      $('#collaboration-dialog').showModal();
+      try { await renderCollaborationHistory(record, requestId); }
+      catch (error) {
+        if (requestId === state.collaborationRequestId) {
+          $('#collaboration-rows').innerHTML = `<tr><td colspan="6">${escapeHTML(error.message)}</td></tr>`;
+        }
+      }
+    }
+    async function openCollaborationCampaign(campaignId) {
+      $('#collaboration-dialog').close();
+      activateSection('campaigns', false, false);
+      try {
+        await loadCampaigns();
+        const card = document.getElementById(`campaign-${campaignId}`);
+        if (card) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          card.classList.add('is-highlighted');
+          setTimeout(() => card.classList.remove('is-highlighted'), 1800);
+        } else {
+          showToast(text('الحملة محذوفة'));
+        }
+      } catch (error) { showToast(error.message); }
     }
     function requestNoteDelete(noteId) {
       if (!canManageApp()) return;
@@ -4976,6 +5248,7 @@
       table.append(head, body);
       wrapper.append(table);
       container.append(wrapper);
+      installPasswordVisibilityIn(container);
     }
 
     async function addManualCatalogSelection() {
@@ -5267,11 +5540,11 @@
       host.classList.remove('hidden');
       const labels = {
         matched: 'مطابق', unmatched: 'غير موجود',
-        duplicate: 'مكرر بالملف', invalid: 'يحتاج مراجعة',
+        duplicate: 'مكرر بالملف', invalid: 'يحتاج مراجعة', ambiguous: 'ملتبس',
         'already-in-offer': 'موجود في العرض'
       };
       const summary = document.createElement('p');
-      summary.textContent = `معاينة الملف: ${preview.rows.length} اسمًا مرفوعًا، ${preview.counts.matched || 0} مطابق، ${preview.counts.unmatched || 0} غير موجود، ${preview.counts.duplicate || 0} مكرر، ${preview.counts.invalid || 0} يحتاج مراجعة، ${preview.counts['already-in-offer'] || 0} موجود مسبقًا. لا تتغير البيانات قبل التأكيد.`;
+      summary.textContent = `معاينة الملف: ${preview.rows.length} يوزر، ${preview.counts.matched || 0} مطابق، ${preview.counts.duplicate || 0} مكرر، ${preview.counts.unmatched || 0} غير موجود، ${preview.counts.ambiguous || 0} ملتبس، ${preview.counts['already-in-offer'] || 0} موجود مسبقًا. لا تتغير قاعدة البيانات قبل التأكيد.`;
       host.append(summary);
       const wrapper = document.createElement('div');
       wrapper.className = 'inquiries-table-wrap';
@@ -5309,17 +5582,54 @@
       cancel.type = 'button'; cancel.className = 'button button-secondary'; cancel.textContent = 'إلغاء المعاينة';
       cancel.addEventListener('click', () => { state.catalogImportPreview = null; host.replaceChildren(); host.classList.add('hidden'); });
       controls.append(confirm, cancel); host.append(controls);
+      const unmatched = preview.rows.filter((row) => row.status === 'unmatched');
+      if (unmatched.length) {
+        const section = document.createElement('section');
+        section.className = 'catalog-import-unmatched';
+        section.setAttribute('aria-label', 'اليوزرات غير الموجودة');
+        const heading = document.createElement('h3');
+        heading.textContent = `يوزرات غير موجودة (${unmatched.length})`;
+        const list = document.createElement('ul');
+        list.className = 'catalog-import-unmatched-list';
+        for (const row of unmatched) {
+          const item = document.createElement('li');
+          item.textContent = row.originalUsername || row.username;
+          list.append(item);
+        }
+        const download = document.createElement('button');
+        download.type = 'button'; download.className = 'button button-secondary';
+        download.textContent = `تنزيل اليوزرات غير الموجودة (${unmatched.length})`;
+        download.addEventListener('click', () => downloadUnmatchedCatalogUsernames(unmatched));
+        section.append(heading, list, download);
+        host.append(section);
+      }
+    }
+
+    function downloadUnmatchedCatalogUsernames(rows) {
+      const quote = (value) => {
+        let textValue = String(value || '');
+        if (/^[=+\-@]/.test(textValue)) textValue = `'${textValue}`;
+        return `"${textValue.replace(/"/g, '""')}"`;
+      };
+      const csv = ['Username', ...rows.map((row) => row.originalUsername || row.username)]
+        .map(quote).join('\r\n');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
+      link.download = 'usernames-not-found.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
 
     async function previewCatalogImport(file) {
-      if (file.size > 3 * 1024 * 1024) throw new Error('الحد الأقصى لحجم ملف Excel هو 3 ميجابايت.');
+      if (!file.size) throw new Error('الملف فارغ؛ أضف يوزرًا واحدًا على الأقل.');
+      if (file.size > 3 * 1024 * 1024) throw new Error('الحد الأقصى لحجم ملف اليوزرات هو 3 ميجابايت.');
       const bytes = new Uint8Array(await file.arrayBuffer());
       let binary = '';
       for (let start = 0; start < bytes.length; start += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
       }
       const fileBase64 = btoa(binary);
-      const result = await api('/api/client-catalogs/import-preview', {
+      const result = await api('/api/client-catalogs/usernames-preview', {
         method: 'POST', body: { fileName: file.name, fileBase64, catalogId: state.editingCatalogId || '' }
       });
       state.catalogImportPreview = {
@@ -5362,12 +5672,12 @@
     function downloadCatalogImportTemplate() {
       const blob = createXlsxBlob(
         ['Username'],
-        [['example_username']],
-        [['FKRETK — استيراد أسماء مستخدمين لمطابقتها مع الحسابات الموجودة فقط. لا ينشئ هذا الملف مؤثرين جددًا.']]
+        [['example_username'], ['https://www.instagram.com/example_creator/']],
+        [['أدخل يوزرًا أو رابط حساب لكل صف. تتم المطابقة مع البيانات الحالية فقط، ولا يُنشأ مؤثر أو يُعدّل.']]
       );
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
-      link.download = 'fikratak-offer-influencers-template.xlsx';
+      link.download = 'fikratak-offer-usernames-template.xlsx';
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
@@ -5430,17 +5740,17 @@
         else settings.push(text('تصنيف مخفي'));
         if (catalog.showDetails) settings.push(text('تفاصيل كاملة'));
         else settings.push(text('تفاصيل مخفية'));
-        const ownerNames=(catalog.accounts||[]).map(account=>account.clientName).join('، ');
         const chipValues = [
           catalog.offerName || catalog.companyName,
           `${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(catalog.influencerCount)} ${text('المؤثرون المختارون')}`,
           ...settings,
           catalog.offerStatus === 'published' ? text('منشور') : text('مسودة'),
-          text(catalog.active ? 'نشط' : 'متوقف'),
+          `${text('حالة الرابط')}: ${catalog.linkStatus === 'active' ? text('نشط')
+            : catalog.linkStatus === 'paused' ? text('متوقف مؤقتًا')
+              : catalog.linkStatus === 'cancelled' ? text('ملغي') : text('لم يصدر')}`,
           ...(catalog.expiresAt ? [`${text('ينتهي في')}: ${catalog.expiresAt.slice(0, 10)} UTC`] : [text('بلا تاريخ انتهاء')]),
           `${text('مرات فتح الرابط')}: ${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(catalog.accessCount || 0)}`,
-          ...(catalog.lastAccessedAt ? [`${text('آخر فتح')}: ${new Date(catalog.lastAccessedAt).toLocaleString(state.language === 'en' ? 'en' : 'ar')}`] : []),
-          ...(ownerNames ? [`${text('بوابة')}: ${ownerNames}`] : [])
+          ...(catalog.lastAccessedAt ? [`${text('آخر فتح')}: ${new Date(catalog.lastAccessedAt).toLocaleString(state.language === 'en' ? 'en' : 'ar')}`] : [])
         ];
         chipValues.forEach((value) => {
           const chip = document.createElement('span');
@@ -5470,64 +5780,58 @@
           const copyLink = document.createElement('button');
           copyLink.className = 'button button-secondary';
           copyLink.type = 'button';
-          copyLink.dataset.action = 'renew-catalog-link';
+          copyLink.dataset.action = 'copy-catalog-link';
           copyLink.dataset.id = catalog.id;
           copyLink.textContent = text('نسخ الرابط');
-          actions.append(preview, copyLink);
-          const more = document.createElement('details');
-          more.className = 'catalog-more';
-          const moreSummary = document.createElement('summary');
-          moreSummary.textContent = text('المزيد ⋯');
-          const moreActions = document.createElement('div');
-          moreActions.className = 'catalog-more-menu';
-          for (const [decision, label] of [
-            ['accepted', 'نسخ حسابات الموافق عليهم'],
-            ['rejected', 'نسخ حسابات المرفوضين'],
-            ['all-names', 'نسخ أسماء الحسابات المقبولة والمرفوضة']
-          ]) {
-            const copy = document.createElement('button');
-            copy.className = 'button button-secondary';
-            copy.type = 'button';
-            copy.dataset.action = 'copy-catalog-users';
-            copy.dataset.decision = decision;
-            copy.dataset.id = catalog.id;
-            copy.textContent = text(label);
-            moreActions.append(copy);
-          }
-          const addInfluencers = document.createElement('button');
-          addInfluencers.className = 'button button-secondary';
-          addInfluencers.type = 'button';
-          addInfluencers.dataset.action = 'add-catalog-influencers';
-          addInfluencers.dataset.id = catalog.id;
-          addInfluencers.textContent = 'إضافة مؤثرين';
-          const rename = document.createElement('button');
-          rename.className = 'button button-secondary';
-          rename.type = 'button';
-          rename.dataset.action = 'rename-offer';
-          rename.dataset.id = catalog.id;
-          rename.textContent = text('تعديل اسم العرض');
-          const publish = document.createElement('button');
-          publish.className = 'button button-secondary';
-          publish.type = 'button';
-          publish.dataset.action = 'toggle-offer-status';
-          publish.dataset.id = catalog.id;
-          publish.textContent = catalog.offerStatus === 'published' ? text('تحويل إلى مسودة') : text('نشر العرض');
-          const toggle = document.createElement('button');
-          toggle.className = 'button button-secondary';
-          toggle.type = 'button';
-          toggle.dataset.action = 'toggle-catalog';
-          toggle.dataset.id = catalog.id;
-          toggle.textContent = text(catalog.active ? 'إيقاف الرابط' : 'تفعيل الرابط');
-          const remove = document.createElement('button');
-          remove.className = 'button button-danger';
-          remove.type = 'button';
-          remove.dataset.action = 'delete-catalog';
-          remove.dataset.id = catalog.id;
-          remove.textContent = text('حذف العرض');
-          remove.setAttribute('aria-label', `${text('حذف العرض')}: ${catalog.offerName || catalog.companyName}`);
-          moreActions.append(addInfluencers, rename, publish, toggle, remove);
-          more.append(moreSummary, moreActions);
-          actions.append(more);
+          copyLink.disabled = catalog.offerStatus !== 'published' || catalog.linkStatus !== 'active' || catalog.linkNeedsReissue;
+          copyLink.title = catalog.linkNeedsReissue
+            ? 'هذا رابط قديم؛ أعد إصداره صراحةً قبل نسخه.'
+            : catalog.linkStatus !== 'active' ? 'فعّل الرابط أولًا لنسخه.' : catalog.offerStatus !== 'published'
+              ? 'انشر العرض لإصدار رابط.' : 'نسخ الرابط الحالي دون تغييره.';
+          const shareLink = document.createElement('button');
+          shareLink.className = 'button button-secondary';
+          shareLink.type = 'button';
+          shareLink.dataset.action = 'share-catalog-link';
+          shareLink.dataset.id = catalog.id;
+          shareLink.textContent = text('مشاركة عبر WhatsApp');
+          shareLink.disabled = catalog.offerStatus !== 'published' || catalog.linkStatus !== 'active' || catalog.linkNeedsReissue;
+          actions.append(preview, copyLink, shareLink);
+          const menu = FKUI.createActionMenu({
+            label: text('المزيد ⋯'),
+            groups: [
+              {
+                label: text('نسخ'),
+                items: [
+                  { label: text('نسخ حسابات الموافق عليهم'), data: { action: 'copy-catalog-users', decision: 'accepted', id: catalog.id } },
+                  { label: text('نسخ حسابات المرفوضين'), data: { action: 'copy-catalog-users', decision: 'rejected', id: catalog.id } },
+                  { label: text('نسخ أسماء الحسابات المقبولة والمرفوضة'), data: { action: 'copy-catalog-users', decision: 'all-names', id: catalog.id } }
+                ]
+              },
+              {
+                label: text('إدارة'),
+                items: [
+                  { label: text('إضافة مؤثرين'), data: { action: 'add-catalog-influencers', id: catalog.id } },
+                  { label: text('تعديل اسم العرض'), data: { action: 'rename-offer', id: catalog.id } },
+                  { label: catalog.offerStatus === 'published' ? text('تحويل إلى مسودة') : text('نشر العرض'), data: { action: 'toggle-offer-status', id: catalog.id } },
+                  { label: catalog.linkStatus === 'active' || catalog.linkStatus === 'paused' ? text('تغيير الرابط') : text('إصدار رابط جديد'), data: { action: 'renew-catalog-link', id: catalog.id } }
+                ]
+              },
+              {
+                label: text('خطر'),
+                items: [
+                  ...(catalog.linkStatus === 'active' || catalog.linkStatus === 'paused'
+                    ? [{ label: text(catalog.linkStatus === 'active' ? 'إيقاف الرابط مؤقتًا' : 'إعادة تفعيل الرابط'), data: { action: 'toggle-catalog', id: catalog.id } }]
+                    : []),
+                  ...(catalog.linkStatus && catalog.linkStatus !== 'cancelled'
+                    ? [{ label: text('إلغاء الرابط مع الاحتفاظ بالعرض'), danger: true, data: { action: 'cancel-catalog-link', id: catalog.id } }]
+                    : []),
+                  { label: text('حذف العرض'), danger: true, data: { action: 'delete-catalog', id: catalog.id } }
+                ]
+              }
+            ],
+            onSelect: handleClientCatalogAction
+          });
+          actions.append(menu.trigger);
         }
         item.append(info, actions);
         if (state.expandedClientCatalogIds.has(catalog.id)) {
@@ -5785,6 +6089,15 @@
         const activity = document.createElement('small');
         activity.textContent = text(fieldValue(record, 'Influencer Status') === 'Inactive' ? 'غير نشط' : 'نشط');
         content.append(name, account, activity);
+        if (response.collaborationsEnabled === true) {
+          const history = record.collaborationSummary || {};
+          const badge = document.createElement('small');
+          badge.className = 'collaboration-candidate-summary';
+          badge.textContent = history.campaignCount
+            ? `${text('سبق التعاون:')} ${formatCount(history.campaignCount)} ${text('مرة')} · ${text('آخر حملة:')} ${history.lastCampaignName || text('غير محدد')}`
+            : text('لم يسبق التعاون');
+          content.append(badge);
+        }
         label.append(checkbox, content);
         container.append(label);
       });
@@ -5805,12 +6118,14 @@
         visitNotes: '', coverageNotes: '', visitLocation: '', shippingStatus: 'pending_preparation',
         recipientName: '', recipientPhone: '', courierContact: '', deliveryCity: '', deliveryDistrict: '',
         deliveryAddress: '', deliveryMapLink: '', orderDetails: '', deliveryNotes: '',
+        giftDetails: '',
         shippingCarrier: '', trackingNumber: '', deliveryDate: '', coverageStatus: 'pending'
       };
     }
 
     async function renderCampaignTargetDetails() {
-      const requestId = ++state.campaignTargetDetailRequestId;
+      const requestId = (state.campaignTargetDetailRequestId || 0) + 1;
+      state.campaignTargetDetailRequestId = requestId;
       const container = $('#campaign-target-config');
       container.replaceChildren();
       const campaignType = $('#campaign-type').value;
@@ -5948,6 +6263,18 @@
           addDeliveryText('deliveryMapLink','رابط اللوكيشن',1000,'url');
           addDeliveryText('orderDetails','تفاصيل المنتجات/الطلب',2000);
           addDeliveryText('deliveryNotes','ملاحظات الشحن',2000);
+          const giftField = document.createElement('label');
+          giftField.className = 'form-field';
+          giftField.textContent = text('الهدية الخاصة بالمعلن');
+          const giftInput = document.createElement('textarea');
+          giftInput.className = 'field-control';
+          giftInput.rows = 4;
+          giftInput.maxLength = 2000;
+          giftInput.value = details.giftDetails || '';
+          giftInput.dataset.targetField = id;
+          giftInput.dataset.fieldName = 'giftDetails';
+          giftField.append(giftInput);
+          row.append(giftField);
         }
         const coverageField = document.createElement('label');
         coverageField.className = 'form-field';
@@ -6351,6 +6678,10 @@
         content.className = 'coverage-copy';
         const title = document.createElement('h3');
         title.textContent = video.title || text('فيديو من التغطية');
+        const status = document.createElement('span');
+        status.className = `influencer-status-pill ${video.active ? 'active' : 'inactive'}`;
+        status.textContent = state.language === 'en' ? (video.active ? 'Active' : 'Inactive')
+          : (video.active ? 'مفعّل' : 'متوقف');
         const meta = document.createElement('p');
         const identity = [
           video.mainUsername ? `@${String(video.mainUsername).replace(/^@/, '')}` : '',
@@ -6358,7 +6689,7 @@
           video.campaignName ? `${text('الحملة')}: ${video.campaignName}` : text('الحملة غير متاحة')
         ].filter(Boolean);
         meta.textContent = identity.join(' · ');
-        content.append(title, meta);
+        content.append(title, status, meta);
         if (video.description) {
           const description = document.createElement('p');
           description.textContent = video.description;
@@ -6377,6 +6708,10 @@
           const edit = appendWorkspaceButton(actions, 'تعديل فيديو التغطية', 'edit-coverage', 'button-secondary');
           edit.dataset.coverageId = video.id;
           if (canManageApp()) {
+            const toggle = appendWorkspaceButton(actions,
+              video.active ? 'إيقاف فيديو التغطية' : 'تفعيل فيديو التغطية',
+              'toggle-coverage', 'button-secondary');
+            toggle.dataset.coverageId = video.id;
             const remove = appendWorkspaceButton(actions, 'حذف فيديو التغطية', 'delete-coverage', 'button-danger');
             remove.dataset.coverageId = video.id;
           }
@@ -6587,8 +6922,13 @@
         const evidenceList = document.createElement('div'); evidenceList.className = 'campaign-workspace-media-list'; evidenceList.dataset.workspaceFiles = 'evidence'; evidence.append(evidenceList); extrasContent.append(evidence);
         renderWorkspaceFiles(details, workspace.files || []);
 
-        const presentation = workspaceSection('عرض مواعيد العميل');
-        if (!['visit', 'mix'].includes(campaign.campaignType)) {
+        const visitCampaign = ['visit', 'mix'].includes(campaign.campaignType);
+        const deliveryCampaign = campaign.campaignType === 'delivery'
+          || (campaign.targets || []).some((target) => target.executionType === 'delivery');
+        const deliveryOnlyCampaign = campaign.campaignType === 'delivery'
+          || Boolean(campaign.targets?.length && campaign.targets.every((target) => target.executionType === 'delivery'));
+        const presentation = workspaceSection(deliveryCampaign && !visitCampaign ? 'عرض العميل' : 'عرض مواعيد العميل');
+        if (!visitCampaign && !deliveryCampaign) {
           const unavailable = document.createElement('p'); unavailable.className = 'muted'; unavailable.textContent = text('هذا القسم متاح لحملات الزيارة والميكس فقط.'); presentation.append(unavailable);
         } else {
           const presentationTabs = document.createElement('div'); presentationTabs.className = 'campaign-workspace-tabs'; presentationTabs.setAttribute('role', 'tablist');
@@ -6621,6 +6961,8 @@
           const modeSelect = document.createElement('select'); modeSelect.className = 'field-control'; modeSelect.dataset.presentationMode = '';
           modeSelect.add(new Option('وضع الاختيار', 'selecting'));
           modeSelect.add(new Option('وضع الزيارات', 'visits'));
+          modeSelect.add(new Option('وضع التوصيل', 'delivery'));
+          if (deliveryOnlyCampaign) modeSelect.value = 'delivery';
           addPresentationField(settingsPanel, 'نمط الرابط', modeSelect);
           const headerTitle = document.createElement('input'); headerTitle.className = 'field-control'; headerTitle.type = 'text';
           headerTitle.maxLength = 120; headerTitle.dataset.presentationHeaderTitle = '';
@@ -6650,6 +6992,9 @@
           settingsPanel.append(logoStatus, removeLogoLabel);
           const updatePresentationMode = () => {
             const visitsMode = modeSelect.value === 'visits';
+            const deliveryMode = modeSelect.value === 'delivery';
+            packageLabel.hidden = !visitsMode;
+            modeHint.hidden = !visitsMode;
             packageLabel.hidden = !visitsMode;
             modeHint.hidden = !visitsMode;
             const priceOption = settingsPanel.querySelector('input[name^="presentation-field-"][value="price"]');
@@ -6683,12 +7028,21 @@
             }
           };
           brandSelect.addEventListener('change', () => setPresentationBrand(brandSelect.value));
-          const accountSelect = document.createElement('select'); accountSelect.className = 'field-control'; accountSelect.dataset.presentationAccount = '';
-          accountSelect.add(new Option(text('اختر العميل المرتبط بالحملة'), ''));
-          state.clientAccounts.filter((account) => account.active && account.clientType === 'current' && account.campaigns.some((item) => item.id === campaign.id))
-            .forEach((account) => accountSelect.add(new Option(`${account.clientName} · ${account.companyName}`, account.id)));
-          addPresentationField(settingsPanel, 'حساب العميل', accountSelect);
-          const eligibleTargets = (campaign.targets || []).filter((target) => target.executionType === 'visit');
+          const clientNameInput = document.createElement('input'); clientNameInput.className = 'field-control';
+          clientNameInput.type = 'text'; clientNameInput.maxLength = 100; clientNameInput.dataset.presentationClientName = '';
+          clientNameInput.value = campaign.companyName || '';
+          addPresentationField(settingsPanel, 'اسم العميل أو الجهة المستلمة', clientNameInput);
+          const clientCompanyInput = document.createElement('input'); clientCompanyInput.className = 'field-control';
+          clientCompanyInput.type = 'text'; clientCompanyInput.maxLength = 150; clientCompanyInput.dataset.presentationClientCompany = '';
+          clientCompanyInput.value = campaign.companyName || '';
+          addPresentationField(settingsPanel, 'اسم الشركة', clientCompanyInput);
+          const eligibleTargets = (campaign.targets || []).filter((target) =>
+            modeSelect.value === 'delivery'
+              ? target.executionType === 'delivery'
+              : modeSelect.value === 'visits'
+                ? target.executionType === 'visit'
+                : true
+          );
           const missingDateCount = eligibleTargets.filter((target) => !target.visitDate).length;
           const visitsWarning = document.createElement('p'); visitsWarning.className = missingDateCount
             ? 'campaign-presentation-warning' : 'muted';
@@ -6712,7 +7066,12 @@
             ['name', 'اسم المؤثر', true], ['profileImage', 'صورة البروفايل', false], ['platform', 'المنصة', true],
             ['username', 'اسم المستخدم', true], ['visitDate', 'تاريخ الزيارة', true], ['visitTime', 'وقت الزيارة', true],
             ['visitCity', 'المدينة', true], ['visitBranch', 'الفرع', true], ['visitAddress', 'العنوان', false],
-            ['followers', 'عدد المتابعين', false], ['price', 'التكلفة', false]
+            ['followers', 'عدد المتابعين', false], ['price', 'التكلفة', false],
+            ['recipientName', 'اسم المستلم', true], ['recipientPhone', 'جوال المستلم', false],
+            ['courierContact', 'تواصل المندوب', false], ['deliveryCity', 'مدينة التوصيل', true],
+            ['deliveryDistrict', 'حي التوصيل', false], ['deliveryAddress', 'عنوان التوصيل', true],
+            ['deliveryMapLink', 'رابط اللوكيشن', true], ['orderDetails', 'تفاصيل الطلب', false],
+            ['deliveryNotes', 'ملاحظات التوصيل', false], ['giftDetails', 'الهدية الخاصة بالمعلن', true]
           ], `presentation-field-${campaign.id}`);
           updatePresentationMode();
           const presentationDisplayOptions = workspaceOptions(settingsPanel, [
@@ -6821,18 +7180,28 @@
       container.replaceChildren();
       presentations.forEach((item) => {
         const card = document.createElement('article'); card.className = 'campaign-presentation-card'; card.dataset.presentationId = item.id;
-        card.dataset.fields = JSON.stringify(item.fields || []); card.dataset.influencerIds = JSON.stringify(item.influencerIds || []); card.dataset.accountId = item.clientAccountId;
+        card.dataset.fields = JSON.stringify(item.fields || []); card.dataset.influencerIds = JSON.stringify(item.influencerIds || []);
         card.dataset.videoReferences = JSON.stringify(item.videoReferences || []);
         card.dataset.displayOptions = JSON.stringify(item.displayOptions || {});
         card.dataset.companyWorkVideoIds = JSON.stringify(item.companyWorkVideoIds || []);
         card.dataset.brandId = item.brandId || 'fkretk';
         card.dataset.presentationMode = item.presentationMode || 'selecting';
+        card.dataset.clientName = item.clientName || '';
+        card.dataset.clientCompany = item.clientCompany || '';
+        card.dataset.linkStatus = item.linkStatus || '';
         card.dataset.headerTitle = item.headerTitle || '';
         card.dataset.headerTagline = item.headerTagline || '';
         card.dataset.packageVisitsCount = item.packageVisitsCount ?? '';
         card.dataset.hasClientLogo = String(Boolean(item.hasClientLogo));
+        card.dataset.linkNeedsReissue = String(Boolean(item.linkNeedsReissue));
         const label = document.createElement('span');
-        label.textContent = `${item.clientName} · ${item.presentationMode === 'visits' ? text('وضع الزيارات') : text('وضع الاختيار')} · ${item.influencerCount} ${text('مؤثر')} · ${item.active ? text('الرابط نشط') : text('الرابط معطل')}`;
+        const modeLabel = item.presentationMode === 'visits'
+          ? text('وضع الزيارات')
+          : item.presentationMode === 'delivery' ? text('وضع التوصيل') : text('وضع الاختيار');
+        const statusLabel = item.linkStatus === 'active' ? text('نشط')
+          : item.linkStatus === 'paused' ? text('متوقف مؤقتًا')
+            : item.linkStatus === 'cancelled' ? text('ملغي') : text('لم يصدر');
+        label.textContent = `${item.clientName} · ${modeLabel} · ${item.influencerCount} ${text('مؤثر')} · ${text('حالة الرابط')}: ${statusLabel}`;
         const selectedIds = new Set(item.influencerIds || []);
         const missingDateCount = item.presentationMode === 'visits'
           ? targets.filter((target) => selectedIds.has(target.id) && !target.visitDate).length : 0;
@@ -6843,8 +7212,20 @@
           card.append(label, warning);
         } else card.append(label);
         const actions = document.createElement('div'); actions.className = 'campaign-workspace-controls';
-        const toggle = appendWorkspaceButton(actions, item.active ? 'تعطيل الرابط' : 'إعادة التفعيل', 'toggle-presentation', 'button-secondary'); toggle.dataset.active = String(item.active);
-        const reissue = appendWorkspaceButton(actions, 'إصدار رابط جديد', 'reissue-presentation', 'button-secondary');
+        const copy = appendWorkspaceButton(actions, 'نسخ الرابط', 'copy-presentation-link', 'button-secondary');
+        copy.disabled = item.linkStatus !== 'active' || Boolean(item.linkNeedsReissue);
+        copy.title = item.linkNeedsReissue
+          ? 'هذا رابط قديم؛ أعد إصداره صراحةً قبل نسخه.'
+          : item.linkStatus !== 'active' ? 'فعّل الرابط أولًا لنسخه.' : 'نسخ الرابط الحالي دون تغييره.';
+        const share = appendWorkspaceButton(actions, 'مشاركة عبر WhatsApp', 'share-presentation-link', 'button-secondary');
+        share.disabled = item.linkStatus !== 'active' || Boolean(item.linkNeedsReissue);
+        if (item.linkStatus === 'active') appendWorkspaceButton(actions, 'إيقاف مؤقت', 'pause-presentation-link', 'button-secondary');
+        else if (item.linkStatus === 'paused') appendWorkspaceButton(actions, 'إعادة التفعيل', 'activate-presentation-link', 'button-secondary');
+        const reissue = appendWorkspaceButton(actions,
+          item.linkStatus === 'active' || item.linkStatus === 'paused' ? 'تغيير الرابط' : 'إصدار رابط جديد',
+          'reissue-presentation', 'button-secondary');
+        const cancel = appendWorkspaceButton(actions, 'إلغاء الرابط', 'cancel-presentation-link', 'button-danger');
+        cancel.disabled = !item.linkStatus || item.linkStatus === 'cancelled';
         appendWorkspaceButton(actions, 'تعديل الرابط', 'edit-presentation', 'button-secondary');
         if (canManageApp()) appendWorkspaceButton(actions, 'حذف العرض', 'delete-presentation', 'button-danger');
         card.append(actions); container.append(card);
@@ -6912,10 +7293,15 @@
       state.campaigns.forEach((campaign) => {
         const card = document.createElement('article');
         card.className = 'campaign-card campaign-card-expanded';
+        card.id = `campaign-${campaign.id}`;
         const info = document.createElement('div');
         info.className = 'campaign-card-info';
         const title = document.createElement('strong');
         title.textContent = campaign.campaignName;
+        const status = document.createElement('span');
+        status.className = `influencer-status-pill ${campaign.active ? 'active' : 'inactive'}`;
+        status.textContent = state.language === 'en' ? (campaign.active ? 'Active' : 'Inactive')
+          : (campaign.active ? 'نشطة' : 'متوقفة');
         const company = document.createElement('span');
         company.textContent = `${text('الشركة')}: ${campaign.companyName} · ${text(campaignServiceLabel(campaign.serviceType))} · ${text(campaign.campaignType === 'mix' ? 'ميكس' : campaign.campaignType === 'visit' ? 'زيارة' : 'توصيل')}`;
         const dates = document.createElement('span');
@@ -6925,7 +7311,7 @@
         targetHeader.textContent = `${text('المؤثرون في القائمة')}: ${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(targets.length)}`;
         const coverageCount = document.createElement('span');
         coverageCount.textContent = `${text('Coverage Count')}: ${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(campaign.coverageCount || 0)}`;
-        info.append(title, company, dates, targetHeader, coverageCount);
+        info.append(title, status, company, dates, targetHeader, coverageCount);
         if (targets.length) info.append(createCampaignSelectedTable(campaign, targets));
         const progress = document.createElement('div');
         progress.className = 'campaign-progress';
@@ -7014,6 +7400,25 @@
           if (executionType === 'visit' && campaign.qrEnabled && canManageApp()) {
             const qrTools = document.createElement('div');
             qrTools.className = 'campaign-qr-actions';
+            const permanentDownload = document.createElement('button');
+            permanentDownload.className = 'button button-primary';
+            permanentDownload.type = 'button';
+            permanentDownload.dataset.action = 'download-influencer-qr';
+            permanentDownload.dataset.influencerId = target.id;
+            permanentDownload.textContent = text('QR دائم للمعلن');
+            const copyPermanent = document.createElement('button');
+            copyPermanent.className = 'button button-secondary';
+            copyPermanent.type = 'button';
+            copyPermanent.dataset.action = 'copy-influencer-qr';
+            copyPermanent.dataset.influencerId = target.id;
+            copyPermanent.textContent = text('نسخ رابط QR');
+            const whatsappPermanent = document.createElement('button');
+            whatsappPermanent.className = 'button button-secondary';
+            whatsappPermanent.type = 'button';
+            whatsappPermanent.dataset.action = 'whatsapp-influencer-qr';
+            whatsappPermanent.dataset.influencerId = target.id;
+            whatsappPermanent.textContent = text('إرسال عبر WhatsApp');
+            qrTools.append(permanentDownload, copyPermanent, whatsappPermanent);
             const download = document.createElement('button');
             download.className = 'button button-secondary';
             download.type = 'button';
@@ -7040,6 +7445,15 @@
         const actions = document.createElement('div');
         actions.className = 'campaign-card-actions';
         if (['admin', 'editor'].includes(state.user?.role)) {
+          const toggle = document.createElement('button');
+          toggle.className = 'button button-secondary';
+          toggle.type = 'button';
+          toggle.dataset.action = 'toggle-campaign';
+          toggle.dataset.id = campaign.id;
+          toggle.textContent = state.language === 'en'
+            ? (campaign.active ? 'Disable campaign' : 'Enable campaign')
+            : (campaign.active ? 'إيقاف الحملة' : 'تفعيل الحملة');
+          actions.append(toggle);
           const exportButton = document.createElement('button');
           exportButton.className = 'button button-secondary';
           exportButton.type = 'button';
@@ -7185,6 +7599,7 @@
         ['deliveryMapLink', 'موقع التوصيل', 'Delivery map'],
         ['orderDetails', 'تفاصيل الطلب', 'Order details'],
         ['deliveryNotes', 'ملاحظات التوصيل', 'Delivery notes'],
+        ['giftDetails', 'الهدية الخاصة بالمعلن', 'Creator gift'],
         ['shippingStatus', 'حالة الشحن', 'Shipping status'],
         ['shippingCarrier', 'شركة الشحن', 'Shipping carrier'],
         ['trackingNumber', 'رقم التتبع', 'Tracking number'],
@@ -7257,12 +7672,8 @@
     }
 
     async function loadCampaigns() {
-      const [result, accounts] = await Promise.all([
-        api('/api/campaigns'),
-        ['admin', 'editor'].includes(state.user?.role) ? api('/api/client-accounts').catch(() => ({ accounts: [] })) : Promise.resolve({ accounts: [] })
-      ]);
+      const result = await api('/api/campaigns');
       state.campaigns = result.campaigns;
-      state.clientAccounts = accounts.accounts || [];
       renderCampaigns();
     }
 
@@ -7301,6 +7712,7 @@
         deliveryMapLink: target.deliveryMapLink || '',
         orderDetails: target.orderDetails || '',
         deliveryNotes: target.deliveryNotes || '',
+        giftDetails: target.giftDetails || '',
         shippingCarrier: target.shippingCarrier || '',
         trackingNumber: target.trackingNumber || '',
         deliveryDate: target.deliveryDate || '',
@@ -7363,6 +7775,26 @@
       }
       const campaign = state.campaigns.find((entry) => entry.id === button.dataset.id);
       if (!campaign) return;
+      if (button.dataset.action === 'toggle-campaign' && ['admin', 'editor'].includes(state.user?.role)) {
+        const active = !campaign.active;
+        const message = state.language === 'en'
+          ? (active
+            ? 'The campaign presentation and its Coverage videos will be shown to clients again. Independent visit pages and the public video library are not affected. Continue?'
+            : 'The campaign presentation and related Coverage videos will be hidden from clients. Data is kept; independent visit pages and the public video library are not affected. Continue?')
+          : (active
+            ? 'سيُعاد إظهار رابط العرض وفيديوهات Coverage النشطة. لا تتأثر صفحة الزيارات المستقلة أو مكتبة الفيديو العامة. هل تريد المتابعة؟'
+            : 'سيُخفى رابط عرض الحملة وفيديوهات Coverage المرتبطة عن العميل. ستبقى البيانات محفوظة، ولا تتأثر صفحة الزيارات المستقلة أو مكتبة الفيديو العامة. هل تريد إيقاف الحملة؟');
+        if (!confirm(message)) return;
+        button.disabled = true;
+        try {
+          await api(`/api/campaigns/${encodeURIComponent(campaign.id)}`, { method: 'PATCH', body: { active } });
+          await loadCampaigns();
+          showToast(state.language === 'en'
+            ? (active ? 'Campaign enabled.' : 'Campaign disabled.')
+            : (active ? 'تم تفعيل الحملة.' : 'تم إيقاف الحملة مع الاحتفاظ ببياناتها.'));
+        } catch (error) { showToast(error.message); button.disabled = false; }
+        return;
+      }
       if (button.dataset.action === 'export-campaign') {
         try { await exportCampaign(campaign.id); } catch (error) { showToast(error.message); }
         return;
@@ -7370,6 +7802,35 @@
       if (button.dataset.action === 'download-campaign-qr') {
         try { await downloadCampaignQr(campaign.id, button.dataset.influencerId); }
         catch (error) { showToast(error.message); }
+        return;
+      }
+      if (button.dataset.action === 'download-influencer-qr') {
+        try {
+          const influencerId = button.dataset.influencerId;
+          const response = await fetch(`/api/influencers/${encodeURIComponent(influencerId)}/qr.svg`, { credentials: 'same-origin' });
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'تعذر تنزيل رمز المؤثر.');
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a'); link.href = url;
+          link.download = `influencer-${influencerId}-qr.svg`; link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) { showToast(error.message); }
+        return;
+      }
+      if (button.dataset.action === 'copy-influencer-qr') {
+        try {
+          const result = await api(`/api/influencers/${encodeURIComponent(button.dataset.influencerId)}/checkin-link`);
+          await navigator.clipboard.writeText(new URL(result.checkinPath, location.origin).href);
+          showToast(text('تم نسخ رابط QR الدائم.'));
+        } catch (error) { showToast(error.message); }
+        return;
+      }
+      if (button.dataset.action === 'whatsapp-influencer-qr') {
+        try {
+          const result = await api(`/api/influencers/${encodeURIComponent(button.dataset.influencerId)}/checkin-link`);
+          const absolute = new URL(result.checkinPath, location.origin).href;
+          window.open(`https://wa.me/?text=${encodeURIComponent(absolute)}`, '_blank', 'noopener,noreferrer');
+        } catch (error) { showToast(error.message); }
         return;
       }
       if (button.dataset.action === 'save-operations') {
@@ -7490,7 +7951,8 @@
             .map((input) => [input.value, input.checked]));
           const companyWorkVideoIds = [...workspace.querySelectorAll('input[name^="presentation-company-video-"]:checked')]
             .map((input) => input.value);
-          const accountId = workspace.querySelector('[data-presentation-account]')?.value || '';
+          const clientName = workspace.querySelector('[data-presentation-client-name]')?.value.trim() || '';
+          const clientCompany = workspace.querySelector('[data-presentation-client-company]')?.value.trim() || '';
           const videoReferences = readPresentationVideoDrafts(workspace)
             .filter((video) => video.url || video.title);
           const editingId = details.dataset.editPresentation || '';
@@ -7498,7 +7960,7 @@
           const presentationMode = workspace.querySelector('[data-presentation-mode]')?.value || 'selecting';
           const clientLogo = await presentationLogoPayload(workspace);
           const presentationBody = {
-            clientAccountId: accountId, presentationMode,
+            clientName, clientCompany, presentationMode,
             headerTitle: workspace.querySelector('[data-presentation-header-title]')?.value || '',
             headerTagline: workspace.querySelector('[data-presentation-header-tagline]')?.value || '',
             packageVisitsCount: presentationMode === 'visits'
@@ -7526,6 +7988,10 @@
           if (taglineInput) taglineInput.value = '';
           const packageCountInput = workspace.querySelector('[data-presentation-package-count]');
           if (packageCountInput) packageCountInput.value = '';
+          const clientNameInput = workspace.querySelector('[data-presentation-client-name]');
+          if (clientNameInput) clientNameInput.value = campaign.companyName || '';
+          const clientCompanyInput = workspace.querySelector('[data-presentation-client-company]');
+          if (clientCompanyInput) clientCompanyInput.value = campaign.companyName || '';
           const logoInput = workspace.querySelector('[data-presentation-client-logo]');
           if (logoInput) logoInput.value = '';
           const removeLogoInput = workspace.querySelector('[data-presentation-remove-logo]');
@@ -7549,11 +8015,37 @@
           showToast(text('تم حذف عرض العميل.'));
           return;
         }
-        if (button.dataset.action === 'toggle-presentation') {
-          await api(`/api/campaigns/${campaignId}/presentations/${presentationId}`, { method: 'PATCH', body: { active: button.dataset.active !== 'true' } });
+        if (button.dataset.action === 'pause-presentation-link' || button.dataset.action === 'activate-presentation-link') {
+          const linkStatus = button.dataset.action === 'pause-presentation-link' ? 'paused' : 'active';
+          await api(`/api/campaigns/${campaignId}/presentations/${presentationId}`, {
+            method: 'PATCH', body: { linkStatus }
+          });
           await refreshPresentationList(workspace, campaignId); return;
         }
+        if (button.dataset.action === 'cancel-presentation-link') {
+          if (!confirm('سيُلغى الرابط فورًا، مع الاحتفاظ ببيانات العرض. هل تريد المتابعة؟')) return;
+          await api(`/api/campaigns/${campaignId}/presentations/${presentationId}`, {
+            method: 'PATCH', body: { linkStatus: 'cancelled' }
+          });
+          await refreshPresentationList(workspace, campaignId);
+          showToast('تم إلغاء الرابط مع الاحتفاظ ببيانات العرض.');
+          return;
+        }
+        if (button.dataset.action === 'copy-presentation-link') {
+          if (presentationCard.dataset.linkNeedsReissue === 'true') return;
+          const result = await api(`/api/campaigns/${campaignId}/presentations/${presentationId}/link`);
+          await showPresentationLink(workspace, result.url);
+          return;
+        }
+        if (button.dataset.action === 'share-presentation-link') {
+          const result = await api(`/api/campaigns/${campaignId}/presentations/${presentationId}/link`);
+          const absolute = new URL(result.url, location.origin).href;
+          window.open(`https://wa.me/?text=${encodeURIComponent(absolute)}`, '_blank', 'noopener,noreferrer');
+          return;
+        }
         if (button.dataset.action === 'reissue-presentation') {
+          if (presentationCard.dataset.linkStatus && presentationCard.dataset.linkStatus !== 'cancelled'
+            && !confirm('سيُصدر رابط جديد ويُبطل الرابط الحالي بعد نجاح الإصدار. هل تريد المتابعة؟')) return;
           const result = await api(`/api/campaigns/${campaignId}/presentations/${presentationId}/reissue`, { method: 'POST', body: {} });
           await showPresentationLink(workspace, result.url);
           await refreshPresentationList(workspace, campaignId); return;
@@ -7568,7 +8060,8 @@
           const influencerIds = new Set(JSON.parse(presentationCard.dataset.influencerIds || '[]'));
           const displayOptions = JSON.parse(presentationCard.dataset.displayOptions || '{}');
           const companyWorkVideoIds = new Set(JSON.parse(presentationCard.dataset.companyWorkVideoIds || '[]'));
-          workspace.querySelector('[data-presentation-account]').value = presentationCard.dataset.accountId;
+          workspace.querySelector('[data-presentation-client-name]').value = presentationCard.dataset.clientName || '';
+          workspace.querySelector('[data-presentation-client-company]').value = presentationCard.dataset.clientCompany || '';
           const modeInput = workspace.querySelector('[data-presentation-mode]');
           if (modeInput) modeInput.value = presentationCard.dataset.presentationMode || 'selecting';
           const titleInput = workspace.querySelector('[data-presentation-header-title]');
@@ -7797,7 +8290,8 @@
     }
 
     async function handleClientCatalogAction(event) {
-      const button = event.target.closest('[data-action]');
+      const target = event instanceof Event ? event.target : event;
+      const button = target?.closest('[data-action]');
       if (!button) return;
       if (button.dataset.action === 'copy-latest-link') {
         await copyClientLink(state.latestClientLink);
@@ -7842,18 +8336,42 @@
           } catch {
             window.prompt(text('تعذر النسخ تلقائيًا؛ انسخ الحسابات من النافذة.'), lines.join('\n'));
           }
+        } else if (button.dataset.action === 'copy-catalog-link') {
+          if (!canManageApp(state.user)) return;
+          const result = await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}/link`);
+          await copyClientLink(new URL(result.url, location.origin).href);
+          showToast('تم نسخ الرابط الحالي دون تغييره.');
+        } else if (button.dataset.action === 'share-catalog-link') {
+         if (!canManageApp(state.user)) return;
+         const result = await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}/link`);
+         const absolute = new URL(result.url, location.origin).href;
+         window.open(`https://wa.me/?text=${encodeURIComponent(absolute)}`, '_blank', 'noopener,noreferrer');
         } else if (button.dataset.action === 'renew-catalog-link') {
           if (!canManageApp(state.user)) return;
-          if (!confirm(text('هل تريد تجديد الرابط؟ سيتوقف الرابط السابق فورًا.'))) return;
+         const confirmation = catalog.linkStatus === 'active' || catalog.linkStatus === 'paused'
+           ? 'سيُصدر رابط جديد ويُبطل الرابط الحالي فور نجاح الإصدار. هل تريد المتابعة؟'
+           : 'سيُصدر رابط خاص جديد لهذا العرض. هل تريد المتابعة؟';
+          if (!confirm(confirmation)) return;
           const result = await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}/link`, { method: 'POST' });
           showGeneratedClientLink(result.url);
-          await copyClientLink(state.latestClientLink);
-          showToast(text('تم نسخ رابط العرض الجديد. الرابط السابق لم يعد صالحًا.'));
+          await loadClientPreparation();
+         showToast(catalog.linkStatus === 'active' || catalog.linkStatus === 'paused'
+           ? 'تم إصدار الرابط الجديد؛ الرابط السابق لم يعد صالحًا.'
+           : 'تم إصدار رابط العرض.');
         } else if (button.dataset.action === 'toggle-catalog') {
           if (!canManageApp(state.user)) return;
-          await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}`, { method: 'PATCH', body: { active: !catalog.active } });
+         const linkStatus = catalog.linkStatus === 'active' ? 'paused' : 'active';
+         await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}/link-status`, { method: 'PATCH', body: { linkStatus } });
           await loadClientPreparation();
-          showToast(text(catalog.active ? 'تم إيقاف رابط العميل.' : 'تم تفعيل رابط العميل.'));
+         showToast(text(linkStatus === 'paused' ? 'تم إيقاف الرابط مؤقتًا.' : 'تم إعادة تفعيل الرابط.'));
+        } else if (button.dataset.action === 'cancel-catalog-link') {
+         if (!canManageApp(state.user)) return;
+         if (!confirm('سيُلغى الرابط فورًا، مع الاحتفاظ ببيانات العرض. هل تريد المتابعة؟')) return;
+         await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}/link-status`, {
+           method: 'PATCH', body: { linkStatus: 'cancelled' }
+         });
+         await loadClientPreparation();
+         showToast('تم إلغاء الرابط مع الاحتفاظ ببيانات العرض.');
          } else if (button.dataset.action === 'rename-offer') {
           if (!canManageApp(state.user)) return;
           const offerName = window.prompt('اسم العرض:', catalog.offerName || catalog.companyName);
@@ -7864,7 +8382,8 @@
          } else if (button.dataset.action === 'toggle-offer-status') {
           if (!canManageApp(state.user)) return;
           const offerStatus = catalog.offerStatus === 'published' ? 'draft' : 'published';
-          await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}`, { method: 'PATCH', body: { offerStatus } });
+          const result = await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}`, { method: 'PATCH', body: { offerStatus } });
+          if (result.url) showGeneratedClientLink(result.url);
           await loadClientPreparation();
           showToast(offerStatus === 'published' ? 'تم نشر العرض.' : 'تم تحويل العرض إلى مسودة.');
         } else if (button.dataset.action === 'delete-catalog') {
@@ -7941,7 +8460,7 @@
             ? 'ابحث سريعًا عن المعلن باستخدام رقم الهاتف أو اسم أحد حساباته.'
             : 'جهّز قائمة مخصصة لكل عميل وشارك صفحة عرض منفصلة لا تكشف قاعدة بياناتك.');
       if (lookupActive && focusLookup) $('#lookup-input').focus();
-      if (databaseActive && focusLookup) $('#search-input').focus();
+      if (databaseActive && focusLookup && window.matchMedia('(min-width: 851px)').matches) $('#search-input').focus();
       if (campaignsActive) {
         renderCampaignCandidates();
         renderCampaignTargetDetails();
@@ -7951,6 +8470,9 @@
       if (companyWorkVideosActive) loadCompanyWorkVideos().catch((error) => showToast(error.message));
       if (coverageActive) loadCoverage().catch((error) => showToast(error.message));
       if (accountConflictsActive && loadData) loadAccountConflicts().catch((error) => showToast(error.message));
+      if (databaseActive && loadData && !databaseRowsLoaded) {
+        void ensureDatabaseRows().catch((error) => showToast(error.message));
+      }
     }
 
     function fileAsBase64(file) {
@@ -8535,6 +9057,27 @@
           $('#coverage-cancel').hidden = false;
           addYoutubePreview($('#coverage-preview'), video.videoId, video.title || video.description);
           $('#coverage-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else if (button.dataset.action === 'toggle-coverage' && canManageApp()) {
+          const active = !video.active;
+          const message = state.language === 'en'
+            ? (active
+              ? 'This video will appear in client offers when its campaign is active. Continue?'
+              : 'This video will be kept in the admin library and hidden from client offers. Continue?')
+            : (active
+              ? 'سيظهر الفيديو في عروض العملاء ما دامت حملته مفعّلة. هل تريد المتابعة؟'
+              : 'سيظل الفيديو محفوظًا للإدارة وسيختفي من عروض العملاء. هل تريد إيقافه؟');
+          if (!confirm(message)) return;
+          button.disabled = true;
+          try {
+            await api(`/api/coverage/${encodeURIComponent(video.id)}`, { method: 'PATCH', body: { active } });
+            await loadCoverage();
+          } catch (error) {
+            button.disabled = false;
+            throw error;
+          }
+          showToast(state.language === 'en'
+            ? (active ? 'Coverage video enabled.' : 'Coverage video disabled.')
+            : (active ? 'تم تفعيل فيديو التغطية.' : 'تم إيقاف فيديو التغطية.'));
         } else if (button.dataset.action === 'delete-coverage' && canManageApp()) {
           if (!confirm(text('هل تريد حذف هذا الفيديو من مكتبة التغطية؟'))) return;
           await api(`/api/coverage/${encodeURIComponent(video.id)}`, { method: 'DELETE' });
@@ -8752,6 +9295,34 @@
     $('#done-status-history').addEventListener('click', () => $('#status-history-dialog').close());
     $('#close-advertiser-notes').addEventListener('click', () => $('#advertiser-notes-dialog').close());
     $('#done-advertiser-notes').addEventListener('click', () => $('#advertiser-notes-dialog').close());
+    $('#close-collaboration-dialog').addEventListener('click', () => $('#collaboration-dialog').close());
+    $('#done-collaboration-dialog').addEventListener('click', () => $('#collaboration-dialog').close());
+    $('#collaboration-rows').addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-action]');
+      if (!button) return;
+      if (button.dataset.action === 'collaboration-campaign') {
+        event.preventDefault();
+        await openCollaborationCampaign(button.dataset.id);
+        return;
+      }
+      if (button.dataset.action !== 'save-collaboration' || !['admin', 'editor'].includes(state.user?.role)) return;
+      const row = button.closest('tr');
+      const record = state.recordsById.get(state.activeCollaborationId);
+      if (!record || !row) return;
+      button.disabled = true;
+      try {
+        await api(`/api/influencers/${encodeURIComponent(record.id)}/collaborations/${encodeURIComponent(button.dataset.id)}`, {
+          method: 'PATCH',
+          body: {
+            participationType: row.querySelector('[data-collaboration-type]')?.value,
+            internalNote: row.querySelector('[data-collaboration-note]')?.value || ''
+          }
+        });
+        await renderCollaborationHistory(record, state.collaborationRequestId);
+        showToast(text('تم حفظ سجل التعاون.'));
+      } catch (error) { showToast(error.message); }
+      finally { button.disabled = false; }
+    });
     $('#cancel-note-edit').addEventListener('click', resetNoteEditor);
     $('#advertiser-note-form').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -8856,6 +9427,7 @@
     });
     $('#influencer-status-filter').addEventListener('change', () => { resetDatabasePage(); renderRows(); });
     $('#workflow-filter').addEventListener('change', () => { resetDatabasePage(); renderRows(); });
+    $('#previous-collaboration-filter').addEventListener('change', () => { resetDatabasePage(); renderRows(); });
     $('#catalog-search').addEventListener('input', () => {
       state.clientCandidatePage = 1;
       clearTimeout(clientSearchTimer);
@@ -8963,6 +9535,7 @@
           method: 'POST',
           body: {
             brandId: form.get('brandId'),
+            offerType: form.get('offerType') || 'prospective',
             clientName: form.get('clientName') || '',
             companyName: form.get('companyName'),
             offerName: form.get('offerName') || form.get('companyName'),
@@ -8983,9 +9556,10 @@
         formElement.reset();
         $('#catalog-edit-target').value = '';
         selectCatalogForEditing('');
-        showGeneratedClientLink(result.url);
+        if (result.url) showGeneratedClientLink(result.url);
         await loadClientPreparation();
-        showToast(text('تم إنشاء العرض الخاص بالعميل.'));
+        showToast(result.url ? text('تم إنشاء العرض الخاص بالعميل.')
+          : 'تم إنشاء العرض كمسودة. لن يصدر رابط حتى نشره بعد ضبط مفتاح الروابط.');
       } catch (error) { showToast(error.message); }
     });
     $('#catalog-expiry-save').addEventListener('click', async () => {
@@ -9200,9 +9774,18 @@
     }, 60 * 1000);
     $('#influencer-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-action]');
-      if (!button || !['admin', 'editor'].includes(state.user?.role)) return;
+      if (!button) return;
       const record = state.recordsById.get(button.dataset.id) || state.records.find((item) => item.id === button.dataset.id);
       if (!record) return;
+      if (button.dataset.action === 'database-qr') {
+        void openInfluencerQr(record);
+        return;
+      }
+      if (button.dataset.action === 'collaboration-history') {
+        void openCollaborationHistory(record);
+        return;
+      }
+      if (!['admin', 'editor'].includes(state.user?.role)) return;
       if (button.dataset.action === 'delete') {
         if (canManageApp()) deleteRecord(record);
         return;
@@ -9229,9 +9812,18 @@
     });
     $('#lookup-results').addEventListener('click', (event) => {
       const button = event.target.closest('[data-action]');
-      if (!button || !['admin', 'editor'].includes(state.user?.role)) return;
+      if (!button) return;
       const record = state.recordsById.get(button.dataset.id) || state.records.find((item) => item.id === button.dataset.id);
       if (!record) return;
+      if (button.dataset.action === 'lookup-qr') {
+        void openInfluencerQr(record);
+        return;
+      }
+      if (button.dataset.action === 'collaboration-history') {
+        void openCollaborationHistory(record);
+        return;
+      }
+      if (!['admin', 'editor'].includes(state.user?.role)) return;
       if (button.dataset.action === 'delete') {
         if (canManageApp()) deleteRecord(record);
         return;
@@ -9251,6 +9843,95 @@
       if (button.dataset.action === 'lookup-update-followers') {
         openFollowerUpdate(record, button.dataset.focusField || 'Followers Count I');
       }
+    });
+    function closeInfluencerQr() {
+      clearActiveInfluencerQr();
+      $('#influencer-qr-dialog').close();
+    }
+    $('#close-influencer-qr').addEventListener('click', closeInfluencerQr);
+    $('#influencer-qr-dialog').addEventListener('click', (event) => {
+      if (event.target === $('#influencer-qr-dialog')) closeInfluencerQr();
+    });
+    $('#reissue-influencer-qr').addEventListener('click', () => {
+      if (!activeInfluencerQr?.record || state.user?.role !== 'admin') return;
+      $('#influencer-qr-reissue-form').hidden = false;
+      $('#influencer-qr-reissue-feedback').textContent = '';
+      $('#influencer-qr-reissue-password').focus();
+    });
+    $('#cancel-influencer-qr-reissue').addEventListener('click', () => {
+      $('#influencer-qr-reissue-form').reset();
+      $('#influencer-qr-reissue-form').hidden = true;
+      $('#influencer-qr-reissue-feedback').textContent = '';
+    });
+    $('#influencer-qr-reissue-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const record = activeInfluencerQr?.record;
+      if (!record || state.user?.role !== 'admin') return;
+      const form = $('#influencer-qr-reissue-form');
+      const password = $('#influencer-qr-reissue-password').value;
+      const submit = $('#confirm-influencer-qr-reissue');
+      submit.disabled = true;
+      $('#influencer-qr-reissue-feedback').textContent = 'جارٍ إصدار الرمز...';
+      try {
+        await api(`/api/influencers/${encodeURIComponent(record.id)}/qr/reissue`, {
+          method: 'POST',
+          body: { password }
+        });
+        await refreshInfluencerQr(record);
+        form.reset();
+        form.hidden = true;
+        showToast('تم إصدار QR جديد للمعلن.');
+      } catch (error) {
+        $('#influencer-qr-reissue-form').hidden = false;
+        $('#influencer-qr-reissue-feedback').textContent = error.message;
+      } finally {
+        $('#influencer-qr-reissue-password').value = '';
+        submit.disabled = false;
+      }
+    });
+    $('#copy-influencer-qr-url').addEventListener('click', async () => {
+      if (!activeInfluencerQr) return;
+      await navigator.clipboard.writeText(activeInfluencerQr.absolute);
+      showToast(text('تم نسخ رابط QR الدائم.'));
+    });
+    $('#copy-influencer-qr-image').addEventListener('click', async () => {
+      if (!activeInfluencerQr) return;
+      try {
+        if (!window.ClipboardItem || !navigator.clipboard?.write) throw new Error('نسخ الصورة غير مدعوم في هذا المتصفح.');
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': activeInfluencerQr.imageBlob })]);
+        showToast(text('تم نسخ صورة QR.'));
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+    $('#download-influencer-qr').addEventListener('click', () => {
+      if (!activeInfluencerQr) return;
+      const link = document.createElement('a');
+      link.href = activeInfluencerQr.imageUrl;
+      link.download = `fkretk-${(activeInfluencerQr.record.Name || 'influencer').replace(/[^a-z0-9\u0600-\u06FF_-]+/giu, '-')}-qr.png`;
+      link.click();
+    });
+    $('#share-influencer-qr-whatsapp').addEventListener('click', () => {
+      if (!activeInfluencerQr) return;
+      window.open(`https://wa.me/?text=${encodeURIComponent(activeInfluencerQr.absolute)}`, '_blank', 'noopener,noreferrer');
+    });
+    document.querySelectorAll('[data-presentation-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.dataset.presentationAction;
+        if (action === 'prospective') {
+          $('#catalog-offer-type').value = 'prospective';
+          $('#catalog-offer-type').focus();
+          $('#catalog-builder-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (action === 'visits') {
+          $('#catalog-offer-type').value = 'visits';
+          $('#catalog-offer-type').focus();
+          $('#catalog-builder-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (action === 'delivery') {
+          $('#catalog-offer-type').value = 'delivery';
+          $('#catalog-offer-type').focus();
+          $('#catalog-builder-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
     });
     $('#follower-platform').addEventListener('change', () => { void loadFollowerHistory(); });
     $('#follower-update-form').addEventListener('submit', (event) => { void saveFollowerUpdate(event); });
@@ -9296,7 +9977,16 @@
     $('#add-button').hidden = true;
     applyLanguage(savedLanguage());
     applyTheme(savedTheme());
+    fetch('/api/app-info', { credentials: 'same-origin', cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((info) => {
+        if (!info) return;
+        const footer = $('#app-version-footer');
+        if (footer) footer.textContent = `الإصدار ${info.version || '—'} · commit ${info.commit || '—'}`;
+      })
+      .catch(() => {});
     boot();
   </script>
+  <script src="/assets/visit-schedule-admin.js?v=1.0.2"></script>
 </body>
 </html>

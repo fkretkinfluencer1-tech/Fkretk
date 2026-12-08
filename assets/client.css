@@ -35,7 +35,7 @@
         linear-gradient(180deg, #eaf6fb 0%, #f7fbfd 100%);
     }
     body[data-theme="dark"] {
-      --paper: #101922;
+      --paper: #0b2233;
       --panel: rgba(25,38,49,.92);
       --surface: #1b2b37;
       --ink: #edf5f8;
@@ -54,7 +54,7 @@
       --brand-soft: rgba(39,70,88,.78);
       --shadow: 0 28px 70px rgba(3,12,19,.32);
       color: var(--ink);
-      background: radial-gradient(ellipse at 50% 0%, #1a2c39 0%, transparent 52%), linear-gradient(180deg, #101922 0%, #15222d 100%);
+      background: radial-gradient(ellipse at 50% 0%, rgba(45,130,196,.28), transparent 52%), linear-gradient(180deg, #0b2d45 0%, #123f5e 46%, #0b2233 100%);
     }
     body[data-theme="dark"] .card,
     body[data-theme="dark"] .work-video-card,
@@ -434,6 +434,7 @@
     body[data-brand="ryfaq"] #work-video-dialog { display: none !important; }
     @media print {
       body * { display: none !important; }
+      body :not([hidden]) { display: none !important; }
       body::after {
         content: "هذا العرض غير متاح للطباعة";
         display: block;
@@ -510,11 +511,15 @@
     .decision-summary .button { min-height:42px; }
     .content-panel { border-color:#dbe7ee; border-radius:24px; }
     .section-heading { align-items:center; }
+    body[data-theme="light"] #list-title { color: var(--fk-ink); }
+    body[data-theme="light"] #list-subtitle { color: var(--fk-muted); }
+    body[data-theme="dark"] #list-title { color: var(--fk-ink); }
+    body[data-theme="dark"] #list-subtitle { color: var(--fk-muted); }
     .section-tools { display:flex; align-items:center; }
     .client-view-switch { display:flex; height:40px; padding:3px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
     .client-view-switch button { width:34px; border:0; border-radius:7px; color:var(--muted); background:transparent; }
     .client-view-switch button[aria-pressed="true"] { color:var(--blue-dark); background:var(--blue-pale); }
-    .cards { grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; }
+    .cards { grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; }
     .card { position:relative; min-height:100%; overflow:hidden; padding:0 18px 18px; border-radius:24px; background:var(--surface); box-shadow:0 8px 26px rgba(17,57,79,.07); transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease; }
     .card::before { position:absolute; inset:0 0 auto; height:78px; background:radial-gradient(circle at 82% 55%,#f78e1e70,transparent 28%),linear-gradient(115deg,#145b8b,#2d82c4); content:""; }
     .card:nth-child(3n + 2)::before { background:radial-gradient(circle at 82% 55%,#f78e1e70,transparent 28%),linear-gradient(115deg,#834669,#c05c7e); }
@@ -608,7 +613,9 @@
     }
     body:not([data-brand="ryfaq"]) {
       color: var(--fk-ink);
-      background: var(--fk-paper);
+      background:
+        radial-gradient(ellipse at 50% 0%, rgba(45,130,196,.14), transparent 54%),
+        linear-gradient(180deg, #eaf6fb 0%, #f7fbfd 100%);
     }
     body[data-theme="dark"]:not([data-brand="ryfaq"]) {
       --paper: var(--fk-paper);
@@ -630,7 +637,9 @@
       --brand-soft: var(--fk-surface-2);
       --shadow: 0 22px 60px rgba(0,0,0,.3);
       color: var(--fk-ink);
-      background: var(--fk-paper);
+      background:
+        radial-gradient(ellipse at 50% 0%, rgba(45,130,196,.28), transparent 52%),
+        linear-gradient(180deg, #0b2d45 0%, #123f5e 46%, #0b2233 100%);
     }
     body[data-theme="dark"]:not([data-brand="ryfaq"]) :where(.card,.content-panel,.detail-item,.creator-details-dialog,.decision-summary,.chip,.button-secondary) {
       color: var(--fk-ink);

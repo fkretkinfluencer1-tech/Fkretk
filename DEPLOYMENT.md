@@ -5,7 +5,11 @@ For login lockout recovery, first-admin setup, forgotten-admin recovery, safe lo
 
 This application uses Node.js built-ins and SQLite (`node:sqlite`); it has no runtime npm dependencies. Use Node.js 24 or newer. The app serves only an explicit allowlist of pages and assets; do not configure a web server to expose the release directory as a document root.
 
-## Required deployment decisions
+## بوابة العميل القديمة
+
+بوابة تسجيل الدخول القديمة متروكة فقط لحفظ التوافق التاريخي ولا ينبغي استخدامها في الإصدارات الجديدة. مسارا `/portal` و`/portal.html` يعيدان HTTP 410.
+
+الجداول المتروكة تاريخيًا تشمل جداول حسابات العملاء وإعداداتها والقرارات والأنشطة المرتبطة بها. لا تُحذف هذه الجداول أو بياناتها أثناء الإزالة؛ تنتهي تجاربها العامة ويستمر الحفاظ عليها للسجل والتوافق. Required deployment decisions
 
 Before provisioning, choose the server OS, public HTTPS hostname, TLS termination point, persistent data volume, backup volume, and a tested backup retention policy. The examples under `deploy/` assume a Linux host with systemd and Nginx; adapt them for other platforms. `start-production.cmd` is provided for Windows, but service supervision, ACLs, and TLS must be configured using the server’s approved Windows service and web-server tools. No public deployment, DNS change, or TLS certificate is performed by this project.
 
@@ -16,6 +20,7 @@ Use one application process and one persistent local filesystem for SQLite. Sess
 1. Install Node.js 24+ and copy only `production-release/` to a non-public application directory such as `/opt/fikratak`.
 2. Create dedicated OS user/group `fikratak`. Create persistent data and backup directories outside the application directory (example: `/var/lib/fikratak/data` and `/var/backups/fikratak`) with `install -d -o fikratak -g fikratak -m 0700 /var/lib/fikratak/data /var/backups/fikratak`. The database and backup files must be mode `0600`; keep the backup volume encrypted and separately monitored.
 3. Copy `.env.example` to a protected environment file such as `/etc/fikratak/fikratak.env`; replace the example hostname and paths. Set mode `0600`, owner `fikratak`, and do not commit the file. Node does not automatically load `.env`; systemd or the hosting platform must inject these variables.
+   - Generate `FIKRATAK_LINK_KEY` with `npm run generate-link-key` in a private terminal, then add it to the protected service environment and restart. The command prints a 256-bit base64url key once; do not capture its output in logs or source control. Keep a separate encrypted/off-host backup of this key in an approved secrets vault, apart from SQLite and database backups. Losing or changing the key does not invalidate already issued public links, but prevents copying their saved URL or issuing a replacement until the original key is restored. The app logs a warning and keeps running when the key is missing/invalid; new links cannot be issued, while drafts can still be created.
 4. Configure TLS at the reverse proxy. Keep `FIKRATAK_HOST=127.0.0.1` for a same-host proxy. If the proxy is on a different private host/container, bind only to its private interface and firewall the port.
 5. Start with a **new, empty database**. Do not copy or restore the local database. The release builder and ZIP exclude `data/` and database files. On first start the application creates the SQLite file, schema, indexes, triggers, and code-defined default catalogs in `FIKRATAK_DATA_DIR`; it does not transfer local users or business data. Before upload, run `npm run verify:release` from the development checkout; it tests the generated release using temporary data. The verifier is not included in production.
 6. Create the first production administrator using either the one-time web setup or the terminal utility:
@@ -52,6 +57,19 @@ The app applies compatible schema migrations at startup. Before every release th
 2. Enable maintenance at the reverse proxy and stop the service cleanly. Never copy a live SQLite database or remove its `-wal`/`-shm` sidecars while the service is running.
 3. Preserve the old release and backup separately. Deploy the new release, start one process, and inspect startup logs and application health.
 4. If rollback is needed, stop the service first, preserve the failed data directory for diagnosis, and restore the pre-update SQLite backup to `FIKRATAK_DATA_DIR/fikratak.sqlite`. Restore only while stopped; do not combine a database from one release with a partially migrated database from another.
+
+### Visit QR migration
+
+The visit QR schema is an additional migration and is **not applied by default**. Do not enable it on a production database without explicit approval and a scheduled maintenance window. It requires the existing `FIKRATAK_LINK_KEY`; do not rotate that key for this change.
+
+For an approved migration:
+
+1. Confirm the regular authenticated SQLite backup completed and passed `PRAGMA quick_check`. Ensure `FIKRATAK_BACKUP_DIR` points to a protected, writable backup volume with sufficient free space.
+2. Stop the service and preserve the release and the verified backup. Start the new release once with `FIKRATAK_ENABLE_VISIT_QR_MIGRATION=1` in its protected environment. Before any QR DDL, startup creates a second SQLite online backup named `fikratak-pre-visit-qr-*.sqlite` in `FIKRATAK_BACKUP_DIR` and validates it. If that backup cannot be created or checked, startup fails without applying this migration.
+3. Check startup logs, confirm the QR UI and API are available, and validate the migrated database with `PRAGMA quick_check` and `PRAGMA foreign_key_check`.
+4. Remove `FIKRATAK_ENABLE_VISIT_QR_MIGRATION` from the protected environment and restart. Keep the pre-migration backup under the normal encrypted retention policy. Do not restore or delete it while the service is running.
+
+No QR-generation package or external image service is needed. The QR image encoder is shipped as application source. If stronger proof is required, use a separately reviewed process; the QR scan alone does not establish who physically scanned it. The optional scan location can be unavailable or denied and is not a reliable identity check.
 
 The app also retains up to 30 dated local SQLite snapshots. For independent encrypted off-host backups, install `deploy/fikratak-backup.service.example` and `deploy/fikratak-backup.timer.example` as `fikratak-backup.service` and `fikratak-backup.timer`, adjust paths, then enable the timer. `scripts/backup-offsite.sh` uses the SQLite online backup API via `scripts/sqlite-backup.mjs` (not a live-file copy), encrypts with `age`, copies only the ciphertext using SSH/rsync, and prunes matching local and remote archives older than 30 days. Configure `FIKRATAK_AGE_RECIPIENT` with the off-host public key and `FIKRATAK_OFFSITE_TARGET` as a dedicated `user@host:/path`; provision the remote directory for the service account. Set the service account home to `/var/lib/fikratak`, create `/var/lib/fikratak/.ssh` mode `0700`, and install a restricted SSH key plus pinned `known_hosts` there. Protect the private age identity away from the application server.
 
@@ -107,6 +125,7 @@ Before launch, run `npm run verify:release` from the development checkout. It re
 
 - Production mutations require an HTTPS Origin that exactly matches `FIKRATAK_ALLOWED_ORIGINS`; configure the one public app origin (comma-separated exact origins only when explicitly required). A “request origin is not trusted” response means the browser's Origin is missing, is not HTTPS, or does not exactly match this allowlist; check the browser address (including `www`) and hosting configuration, then restart. Do not use wildcard origins or disable the check. CORS is not enabled.
 - Session cookies are `Secure`, `HttpOnly`, and `SameSite=Strict` in production. Sessions are memory-only and expire after eight hours; a restart invalidates sessions.
+- New client-offer, campaign-presentation, and standalone visit-schedule link tokens are encrypted at rest with `FIKRATAK_LINK_KEY`; only their SHA-256 hashes are used to validate public requests. Existing hash-only links continue working and are not changed during migration. Their copy action remains disabled until a separately confirmed reissue. Reissue generates and stores the encrypted replacement before replacing the old hash, so a missing/invalid key leaves the old link untouched. Creating a visit-schedule draft or a client-offer draft does not require the key and does not issue a URL.
 - There is no static session-signing secret: session IDs are cryptographically random opaque tokens held server-side in memory. Uploaded profile images are stored inside the protected SQLite database; the app has no public upload directory.
 - Password reset is intentionally disabled in production until a secure delivery channel is implemented. An administrator can set a new password through the existing user-management workflow.
 - Login throttling defaults to six failed attempts followed by a 10-minute lockout; configure `FIKRATAK_LOGIN_MAX_ATTEMPTS` and `FIKRATAK_LOGIN_LOCKOUT_MINUTES` in the protected service environment. Both internal and client-portal login use these settings, with separate per-IP counters. Behind the included Nginx config, the app trusts one valid `X-Forwarded-For` address only when the direct peer is `127.0.0.1` and that address is explicitly listed in `FIKRATAK_TRUSTED_PROXIES`. Nginx must overwrite the header with `$remote_addr`; never preserve a client-supplied forwarding chain.

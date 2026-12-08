@@ -118,6 +118,152 @@
     return svg;
   }
 
+  let actionMenuSequence = 0;
+  let activeActionMenu = null;
+
+  function createActionMenu({ label, groups, onSelect }) {
+    if (!Array.isArray(groups) || typeof onSelect !== 'function') {
+      throw new TypeError('ActionMenu requires groups and an onSelect callback.');
+    }
+
+    const menuId = `fk-action-menu-${++actionMenuSequence}`;
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'button button-secondary fk-action-menu-trigger';
+    trigger.textContent = label;
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', menuId);
+
+    const menu = document.createElement('div');
+    menu.id = menuId;
+    menu.className = 'fk-action-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', label);
+
+    groups.forEach((group, groupIndex) => {
+      if (groupIndex) {
+        const separator = document.createElement('div');
+        separator.className = 'fk-action-menu-separator';
+        separator.setAttribute('role', 'separator');
+        menu.append(separator);
+      }
+      const groupElement = document.createElement('div');
+      groupElement.className = 'fk-action-menu-group';
+      groupElement.setAttribute('role', 'group');
+      groupElement.setAttribute('aria-label', group.label);
+      for (const option of group.items) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `button button-secondary fk-action-menu-item${option.danger ? ' button-danger' : ''}`;
+        item.setAttribute('role', 'menuitem');
+        item.textContent = option.label;
+        item.disabled = Boolean(option.disabled);
+        if (option.disabledReason) {
+          item.title = option.disabledReason;
+          item.setAttribute('aria-label', `${option.label}. ${option.disabledReason}`);
+        }
+        for (const [key, value] of Object.entries(option.data || {})) {
+          item.dataset[key] = String(value);
+        }
+        item.addEventListener('click', () => {
+          closeMenu();
+          onSelect(item);
+        });
+        groupElement.append(item);
+      }
+      menu.append(groupElement);
+    });
+
+    function positionMenu() {
+      const anchor = trigger.getBoundingClientRect();
+      const gap = 8;
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = document.documentElement.clientHeight;
+      menu.style.maxWidth = `${Math.max(120, viewportWidth - gap * 2)}px`;
+      menu.style.maxHeight = `${Math.max(120, viewportHeight - gap * 2)}px`;
+      const height = menu.getBoundingClientRect().height;
+      const width = menu.getBoundingClientRect().width;
+      const below = viewportHeight - anchor.bottom - gap;
+      const above = anchor.top - gap;
+      const top = height > below && above > below
+        ? anchor.top - height - gap
+        : anchor.bottom + gap;
+      const isRtl = document.documentElement.dir === 'rtl';
+      let left = isRtl ? anchor.left : anchor.right - width;
+      if (left + width > viewportWidth - gap) left = anchor.right - width;
+      if (left < gap) left = anchor.left;
+      menu.style.left = `${Math.max(gap, Math.min(left, viewportWidth - width - gap))}px`;
+      menu.style.top = `${Math.max(gap, Math.min(top, viewportHeight - height - gap))}px`;
+    }
+
+    function closeMenu(restoreFocus = false) {
+      menu.remove();
+      trigger.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', closeOnOutside);
+      document.removeEventListener('scroll', closeOnScroll, true);
+      document.removeEventListener('keydown', handleKeydown);
+      window.removeEventListener('resize', closeOnScroll);
+      if (activeActionMenu?.close === closeMenu) activeActionMenu = null;
+      if (restoreFocus && trigger.isConnected) trigger.focus();
+    }
+
+    function closeOnOutside(event) {
+      if (!menu.contains(event.target) && !trigger.contains(event.target)) closeMenu();
+    }
+
+    function closeOnScroll() {
+      closeMenu();
+    }
+
+    function handleKeydown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMenu(true);
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      const items = [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+      const currentIndex = items.indexOf(document.activeElement);
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex = currentIndex < 0
+        ? (direction > 0 ? 0 : items.length - 1)
+        : (currentIndex + direction + items.length) % items.length;
+      event.preventDefault();
+      items[nextIndex]?.focus();
+    }
+
+    function openMenu() {
+      activeActionMenu?.close();
+      document.body.append(menu);
+      trigger.setAttribute('aria-expanded', 'true');
+      positionMenu();
+      activeActionMenu = { close: closeMenu };
+      document.addEventListener('pointerdown', closeOnOutside);
+      document.addEventListener('scroll', closeOnScroll, true);
+      document.addEventListener('keydown', handleKeydown);
+      window.addEventListener('resize', closeOnScroll);
+      menu.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
+    }
+
+    trigger.addEventListener('click', () => {
+      if (trigger.getAttribute('aria-expanded') === 'true') closeMenu();
+      else openMenu();
+    });
+    trigger.addEventListener('keydown', (event) => {
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openMenu();
+      if (event.key === 'ArrowUp') {
+        const items = menu.querySelectorAll('[role="menuitem"]:not(:disabled)');
+        items[items.length - 1]?.focus();
+      }
+    });
+
+    return { trigger, close: closeMenu };
+  }
+
   function initMobileFilterSheets() {
     const updateLabels = () => {
       const english = document.documentElement.lang === 'en';
@@ -210,6 +356,7 @@
     setSkeleton,
     createAvatar,
     icon,
+    createActionMenu,
     initMobileFilterSheets
   });
 

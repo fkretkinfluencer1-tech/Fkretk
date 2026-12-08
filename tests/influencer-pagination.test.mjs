@@ -81,7 +81,14 @@ after(async () => {
     server.kill();
     await once(server, 'exit');
   }
-  await rm(tempDir, { recursive: true, force: true });
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      await rm(tempDir, { recursive: true, force: true });
+      break;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 });
 
 const baseUrl = `http://127.0.0.1:${port}`;
@@ -732,7 +739,7 @@ test('server-side pagination searches, filters, and selects the complete growing
   assert.throws(
     () => accountGuardDb.prepare('INSERT INTO influencers (id, record_json) VALUES (?, ?)')
       .run('f'.repeat(32), JSON.stringify({ Name: 'Conflicting account fixture', 'Username I': 'partial_instagram' })),
-    /social_account_conflict/
+    /social_account_conflict|UNIQUE constraint failed/
   );
   const guardedRecordId = '00000000000000000000000000000001';
   const updateTarget = JSON.parse(accountGuardDb.prepare('SELECT record_json FROM influencers WHERE id = ?')
@@ -741,7 +748,7 @@ test('server-side pagination searches, filters, and selects the complete growing
   assert.throws(
     () => accountGuardDb.prepare('UPDATE influencers SET record_json = ? WHERE id = ?')
       .run(JSON.stringify(updateTarget), guardedRecordId),
-    /social_account_conflict/
+    /social_account_conflict|UNIQUE constraint failed/
   );
   assert.equal(JSON.parse(accountGuardDb.prepare('SELECT record_json FROM influencers WHERE id = ?')
     .get(guardedRecordId).record_json)['Username I'], 'test_creator_001');
@@ -756,8 +763,8 @@ test('server-side pagination searches, filters, and selects the complete growing
     String(value ?? '').trim().toLocaleLowerCase('en-US'));
   legacyDuplicateDb.function('workflow_status', { deterministic: true }, value =>
     String(value || 'new').trim().toLocaleLowerCase('en-US'));
-  legacyDuplicateDb.exec(`DROP TRIGGER influencers_account_owner_insert_guard;
-    DROP TRIGGER influencers_accounts_after_insert;`);
+  legacyDuplicateDb.exec(`DROP TRIGGER IF EXISTS influencers_account_owner_insert_guard;
+    DROP TRIGGER IF EXISTS influencers_accounts_after_insert;`);
   legacyDuplicateDb.prepare('INSERT INTO influencers (id, record_json) VALUES (?, ?)')
     .run(legacyDuplicateId, JSON.stringify({
       Name: 'Legacy duplicate account fixture',

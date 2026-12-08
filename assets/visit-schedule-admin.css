@@ -1,0 +1,190 @@
+.link-key-warning { flex-basis: 100%; margin: 0 0 18px; }
+
+.visit-schedules-panel {
+  margin-top: 24px;
+  padding: clamp(16px, 2.5vw, 26px);
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-xl);
+  background: var(--fk-surface);
+  box-shadow: var(--fk-shadow-sm);
+}
+
+.visit-schedules-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.visit-schedules-heading h2 { margin: 0; color: var(--fk-ink); }
+.visit-schedules-heading p { max-width: 720px; margin: 6px 0 0; color: var(--fk-muted); line-height: 1.8; }
+
+.visit-schedule-create-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-lg);
+  background: var(--fk-surface-2);
+}
+
+.visit-schedule-note-field { grid-column: span 2; }
+.visit-schedule-create-form > button { min-height: 44px; }
+.visit-schedule-feedback { min-height: 24px; margin: 10px 0; color: var(--fk-text-subtle); }
+.visit-schedule-feedback[data-error="true"] { color: var(--fk-danger-700); font-weight: 700; }
+
+.visit-schedule-list { display: grid; gap: 14px; }
+.visit-schedule-item {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-lg);
+  background: var(--fk-surface);
+}
+
+.visit-schedule-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.visit-schedule-card-title { margin: 0; color: var(--fk-ink); overflow-wrap: anywhere; }
+.visit-schedule-meta { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.visit-schedule-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--fk-line);
+  border-radius: 999px;
+  background: var(--fk-surface-2);
+  color: var(--fk-text-subtle);
+  font-size: 12px;
+}
+
+.visit-schedule-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.visit-schedule-actions .button { min-height: 40px; }
+.visit-schedule-copy[disabled] { cursor: not-allowed; }
+.visit-schedule-editor {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--fk-line);
+}
+
+.visit-schedule-edit-fields,
+.visit-schedule-search-row,
+.visit-schedule-import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.visit-schedule-edit-fields .form-field { flex: 1 1 220px; }
+.visit-schedule-edit-fields textarea { min-height: 42px; }
+.visit-schedule-search-row .field-control { flex: 1 1 240px; }
+.visit-schedule-candidates,
+.visit-schedule-selected,
+.visit-schedule-visits { display: grid; gap: 8px; margin: 12px 0; }
+.visit-schedule-candidate,
+.visit-schedule-entry {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(125px, 1fr));
+  align-items: end;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-md);
+  background: var(--fk-surface-2);
+}
+
+.visit-schedule-candidate { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.visit-schedule-candidate strong,
+.visit-schedule-entry strong { overflow-wrap: anywhere; }
+.visit-schedule-entry .form-field { min-width: 0; }
+.visit-schedule-entry .field-control { min-width: 0; }
+.visit-schedule-entry-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.visit-schedule-entry-actions { grid-column: 1 / -1; }
+.visit-scan-summary {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  color: var(--fk-text-subtle);
+}
+.visit-scan-alert { color: var(--fk-danger-700); font-weight: 700; }
+.visit-scan-map { color: var(--fk-blue-700); font-weight: 700; }
+.visit-manual-confirm {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-md);
+  background: var(--fk-surface);
+}
+.visit-manual-confirm .visit-schedule-entry-actions { grid-column: 1 / -1; }
+.visit-scan-log-dialog {
+  width: min(760px, calc(100% - 24px));
+  max-height: min(80vh, 760px);
+  overflow: auto;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-xl);
+  color: var(--fk-ink);
+  background: var(--fk-surface);
+  box-shadow: var(--fk-shadow-lg);
+}
+.visit-scan-log-dialog h2 { margin: 0 0 12px; }
+.visit-scan-log-dialog h3 { margin: 22px 0 10px; }
+.visit-history-item {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-md);
+  background: var(--fk-surface-2);
+}
+.visit-history-item p { margin: 0; color: var(--fk-text-subtle); overflow-wrap: anywhere; }
+.visit-history-item a { color: var(--fk-blue-700); font-weight: 700; }
+.visit-schedule-preview {
+  overflow: auto;
+  max-height: 360px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--fk-line);
+  border-radius: var(--fk-radius-md);
+}
+
+.visit-schedule-preview table { width: 100%; border-collapse: collapse; }
+.visit-schedule-preview th,
+.visit-schedule-preview td { padding: 7px; border-bottom: 1px solid var(--fk-line); text-align: start; vertical-align: top; }
+.visit-schedule-preview [data-status="ambiguous"],
+.visit-schedule-preview [data-status="invalid"] { color: var(--fk-danger-700); font-weight: 700; }
+.visit-schedule-template-help { color: var(--fk-muted); font-size: 13px; }
+
+@media (max-width: 900px) {
+  .visit-schedule-create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .visit-schedule-candidate,
+  .visit-schedule-entry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .visit-schedule-entry > strong { grid-column: 1 / -1; }
+}
+
+@media (max-width: 600px) {
+  .visit-schedules-heading { align-items: stretch; flex-direction: column; }
+  .visit-schedule-create-form { grid-template-columns: minmax(0, 1fr); }
+  .visit-schedule-note-field { grid-column: auto; }
+  .visit-schedule-card-head { flex-direction: column; }
+  .visit-schedule-candidate,
+  .visit-schedule-entry { grid-template-columns: minmax(0, 1fr); }
+  .visit-schedule-entry > strong { grid-column: auto; }
+  .visit-manual-confirm { grid-template-columns: minmax(0, 1fr); }
+}

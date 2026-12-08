@@ -126,51 +126,11 @@ async function seedDemo(baseUrl) {
   });
   if (!offerResult.catalog?.id || !offerResult.url) throw new Error('Client offer creation returned no preview URL.');
 
-  const { result: clientResult } = await api(baseUrl, '/api/client-accounts', {
-    method: 'POST',
-    cookie: adminCookie,
-    body: {
-      username: demoClient.username,
-      email: demoClient.email,
-      clientName: 'عميل تجريبي',
-      companyName: 'علامة تجريبية',
-      password: demoClient.password,
-      campaignIds: [campaign.id],
-      portalConfig: {
-        template: 'visit-schedule',
-        status: 'published',
-        sections: ['requestApproval', 'visitSchedule', 'campaignReport'],
-        fields: {
-          requestApproval: ['name', 'username', 'platform', 'followers', 'decision'],
-          visitSchedule: ['name', 'username', 'visitDate', 'visitTime', 'visitCity', 'visitBranch', 'visitAddress', 'visitStatus'],
-          deliveryCampaign: [],
-          campaignReport: ['campaignSummary', 'targetCount', 'visitSummary']
-        },
-        actions: {
-          allowDecisions: true,
-          allowRevert: true,
-          allowVisitConfirmation: true,
-          allowVisitChangeRequest: true,
-          allowShippingFollowUp: false
-        }
-      }
-    }
-  });
-  const clientAccount = clientResult.account;
-  if (!clientAccount?.id) throw new Error('Client account creation returned no account ID.');
-
-  await api(baseUrl, `/api/client-accounts/${clientAccount.id}`, {
-    method: 'PATCH',
-    cookie: adminCookie,
-    body: { catalogIds: [offerResult.catalog.id] }
-  });
-
   const { result: presentationResult } = await api(baseUrl, `/api/campaigns/${campaign.id}/presentations`, {
     method: 'POST',
     cookie: adminCookie,
     body: {
       brandId: 'fkretk',
-      clientAccountId: clientAccount.id,
       influencerIds: ids.slice(0, 4),
       fields: ['name', 'platform', 'username', 'visitDate', 'visitTime', 'visitCity', 'visitBranch', 'followers'],
       displayOptions: {
@@ -207,7 +167,10 @@ async function waitForServer(child, baseUrl) {
 function connectDiagnostics(page, description) {
   page.on('pageerror', (error) => pageErrors.push(`${description}: ${error.stack || error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error') pageErrors.push(`${description} console: ${message.text()}`);
+    if (message.type() === 'error'
+      && !/410 \(Gone\)|status of 410/.test(message.text())) {
+      pageErrors.push(`${description} console: ${message.text()}`);
+    }
   });
 }
 
@@ -297,6 +260,20 @@ async function captureAdminSection(page, screenshots, tabId, sectionId, name, wi
     file: await capture(page, name, width, theme, language),
     title: `${name} · ${width}px · ${language} · ${theme}`
   });
+  if (name === 'client-presentations' && language === 'ar' && theme === 'light') {
+    const trigger = page.locator('.fk-action-menu-trigger').first();
+    if (await trigger.count()) {
+      await trigger.scrollIntoViewIfNeeded();
+      await trigger.click();
+      const menuId = await trigger.getAttribute('aria-controls');
+      const menu = page.locator(`#${menuId}`);
+      await menu.waitFor({ state: 'visible' });
+      const file = `client-presentation-action-menu-${width}-${language}-${theme}.png`;
+      await page.screenshot({ path: join(outputDir, file), animations: 'disabled' });
+      screenshots.push({ file, title: `قائمة إجراءات العرض · ${width}px · ${language} · ${theme}` });
+      await page.keyboard.press('Escape');
+    }
+  }
 }
 
 async function verifyDatabasePolish(page, width) {
@@ -360,29 +337,6 @@ async function loginShowcase(page, credentials) {
   await page.locator('#login-form button[type="submit"]').click();
   await page.locator('#client-view').waitFor({ state: 'visible', timeout: 15000 });
   await page.locator('#creator-grid .creator-card').first().waitFor({ state: 'visible', timeout: 15000 });
-}
-
-async function loginPortal(page, credentials) {
-  await page.goto(`${baseUrl}/portal`, { waitUntil: 'domcontentloaded' });
-  await page.locator('#login-form input[name="email"]').fill(credentials.email);
-  await page.locator('#login-form input[name="password"]').fill(credentials.password);
-  await page.locator('#login-form button[type="submit"]').click();
-  await page.locator('#portal-panel').waitFor({ state: 'visible', timeout: 15000 });
-}
-
-async function verifyMobileFilterSheet(page, panelId, theme) {
-  const trigger = page.locator(`[data-mobile-filter-open="${panelId}"]`);
-  const panel = page.locator(`#${panelId}`);
-  await trigger.click();
-  await page.locator(`#${panelId}.mobile-filter-sheet-open`).waitFor({ state: 'visible' });
-  let fileName = '';
-  if (theme === 'light') {
-    fileName = `${panelId}-sheet-390.png`;
-    await page.screenshot({ path: join(outputDir, fileName), animations: 'disabled' });
-  }
-  await page.locator(`[data-mobile-filter-close="${panelId}"]`).click();
-  await panel.waitFor({ state: 'hidden' });
-  return fileName;
 }
 
 async function verifyClientPrintDisabled(page, description) {
@@ -508,10 +462,10 @@ try {
       const clientsPage = await context.newPage();
       connectDiagnostics(clientsPage, `client account management ${width} ${theme}`);
       await clientsPage.goto(`${baseUrl}/client-accounts.html`, { waitUntil: 'domcontentloaded' });
-      await clientsPage.locator('#accounts').waitFor({ state: 'visible', timeout: 15000 });
+      await clientsPage.locator('h1', { hasText: 'هذه الصفحة لم تعد متاحة' }).waitFor({ state: 'visible', timeout: 15000 });
       screenshots.push({
-        file: await capture(clientsPage, 'client-account-management', width, theme, language),
-        title: `إدارة العملاء · ${width}px · ${language} · ${theme}`
+        file: await capture(clientsPage, 'legacy-client-account-route-410', width, theme, language),
+        title: `مسار حسابات العملاء القديم 410 · ${width}px · ${language} · ${theme}`
       });
       await clientsPage.close();
 
@@ -521,10 +475,6 @@ try {
       await clientPage.goto(new URL(routes.offerUrl, baseUrl).href, { waitUntil: 'domcontentloaded' });
       await clientPage.locator('.card').first().waitFor({ state: 'visible', timeout: 15000 });
       await verifyClientPrintDisabled(clientPage, 'Client offer');
-      if (width === 390) {
-        const file = await verifyMobileFilterSheet(clientPage, 'client-filter-toolbar', theme);
-        if (file) screenshots.push({ file, title: `فلاتر العرض · 390px` });
-      }
       screenshots.push({
         file: await capture(clientPage, 'client-offer', width, theme, language),
         title: `عرض المؤثرين للعميل · ${width}px · ${language} · ${theme}`
@@ -532,29 +482,21 @@ try {
 
       const showcasePage = await context.newPage();
       connectDiagnostics(showcasePage, `client showcase ${width} ${theme}`);
-      await loginShowcase(showcasePage, routes.client);
-      await verifyClientPrintDisabled(showcasePage, 'Client showcase');
-      if (width === 390) {
-        const file = await verifyMobileFilterSheet(showcasePage, 'showcase-filters', theme);
-        if (file) screenshots.push({ file, title: `فلاتر المعرض · 390px` });
-      }
+      await showcasePage.goto(`${baseUrl}/showcase`, { waitUntil: 'domcontentloaded' });
+      await showcasePage.locator('h1', { hasText: 'هذه الصفحة لم تعد متاحة' }).waitFor({ state: 'visible', timeout: 15000 });
       screenshots.push({
-        file: await capture(showcasePage, 'client-showcase', width, theme, language),
-        title: `معرض العميل · ${width}px · ${language} · ${theme}`
+        file: await capture(showcasePage, 'legacy-client-showcase-route-410', width, theme, language),
+        title: `مسار معرض العميل القديم 410 · ${width}px · ${language} · ${theme}`
       });
 
       await context.clearCookies();
-      const portalPage = await context.newPage();
-      connectDiagnostics(portalPage, `client portal ${width} ${theme}`);
-      await loginPortal(portalPage, routes.client);
-      await verifyClientPrintDisabled(portalPage, 'Client portal');
-      if (width === 390) {
-        const file = await verifyMobileFilterSheet(portalPage, 'offer-filters', theme);
-        if (file) screenshots.push({ file, title: `فلاتر البوابة · 390px` });
-      }
+      const oldPortalPage = await context.newPage();
+      connectDiagnostics(oldPortalPage, `legacy portal ${width} ${theme}`);
+      await oldPortalPage.goto(`${baseUrl}/portal`, { waitUntil: 'domcontentloaded' });
+      await oldPortalPage.locator('h1').waitFor({ state: 'visible', timeout: 15000 });
       screenshots.push({
-        file: await capture(portalPage, 'client-portal', width, theme, language),
-        title: `بوابة العميل · ${width}px · ${language} · ${theme}`
+        file: await capture(oldPortalPage, 'legacy-portal-410', width, theme, language),
+        title: `بوابة قديمة متوقفة · ${width}px · ${language} · ${theme}`
       });
 
       const presentationPage = await context.newPage();
@@ -562,10 +504,6 @@ try {
       await presentationPage.goto(new URL(routes.campaignUrl, baseUrl).href, { waitUntil: 'domcontentloaded' });
       await presentationPage.locator('#app .intro').waitFor({ state: 'visible', timeout: 15000 });
       await verifyClientPrintDisabled(presentationPage, 'Campaign presentation');
-      if (width === 390) {
-        const file = await verifyMobileFilterSheet(presentationPage, 'presentation-filters', theme);
-        if (file) screenshots.push({ file, title: `فلاتر العرض التقديمي · 390px` });
-      }
       screenshots.push({
         file: await capture(presentationPage, 'campaign-presentation', width, theme, language),
         title: `عرض الحملة · ${width}px · ${language} · ${theme}`

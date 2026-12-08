@@ -41,10 +41,3 @@ function installPasswordVisibilityIn(root) {
 }
 
 installPasswordVisibilityIn(document);
-new MutationObserver((mutations) => {
-  for (const mutation of mutations) {
-    for (const node of mutation.addedNodes) {
-      if (node instanceof Element) installPasswordVisibilityIn(node);
-    }
-  }
-}).observe(document.documentElement, { childList: true, subtree: true });

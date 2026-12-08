@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title>تأكيد الزيارة</title>
+  <link rel="icon" href="/favicon.ico?v=2.0.1">
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.6">
+  <link rel="stylesheet" href="/assets/visit-checkin.css?v=1.0.0">
+  <script src="/assets/visit-checkin.js?v=1.0.0" defer></script>
+</head>
+<body>
+  <main class="checkin-page">
+    <header class="checkin-header">
+      <button class="fk-button fk-button-secondary checkin-theme-toggle" id="checkin-theme-toggle" type="button" aria-label="تغيير الوضع" aria-pressed="false">الوضع الداكن</button>
+    </header>
+    <section class="checkin-card fk-surface" aria-live="polite">
+      <h1 class="checkin-brand" id="checkin-brand" hidden></h1>
+      <p class="checkin-place" id="checkin-place" hidden></p>
+      <dl id="checkin-details" class="checkin-details" hidden></dl>
+      <p class="checkin-status" id="checkin-status" role="status">جارٍ التحقق من الزيارة…</p>
+      <img id="checkin-image" class="checkin-image" alt="" hidden>
+      <p class="checkin-name" id="checkin-name" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

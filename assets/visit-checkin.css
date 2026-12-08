@@ -1,0 +1,92 @@
+* { box-sizing: border-box; }
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  color: var(--fk-ink);
+  background: linear-gradient(145deg, var(--fk-blue-500), var(--fk-orange-500));
+  font-family: var(--fk-font-arabic);
+}
+
+.checkin-page {
+  width: min(620px, calc(100% - 32px));
+  min-height: 100vh;
+  margin-inline: auto;
+  padding: 18px 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 20px;
+}
+
+.checkin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.checkin-header img {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+}
+
+.checkin-theme-toggle {
+  width: 128px;
+  height: 44px;
+  flex: 0 0 128px;
+  white-space: nowrap;
+}
+
+.checkin-card {
+  align-self: center;
+  padding: clamp(24px, 7vw, 48px);
+  text-align: center;
+}
+
+.checkin-card h1 {
+  margin: 0;
+  color: var(--fk-ink);
+  font-size: clamp(24px, 7vw, 36px);
+  overflow-wrap: anywhere;
+}
+
+.checkin-brand {
+  margin: 0;
+  color: var(--fk-ink);
+  font-size: clamp(24px, 7vw, 36px);
+  font-weight: 700;
+}
+
+.checkin-place,
+.checkin-name {
+  margin: 8px 0;
+  color: var(--fk-text-subtle);
+  font-size: var(--fk-text-lg);
+  font-weight: 700;
+}
+
+.checkin-status {
+  margin: 14px 0 0;
+  color: var(--fk-ink);
+  font-size: clamp(18px, 5vw, 23px);
+  font-weight: 800;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.checkin-status[data-state="confirmed"] { color: var(--fk-blue-700); }
+.checkin-status[data-state="cancelled"],
+.checkin-status[data-state="wrong_day"],
+.checkin-status[data-state="invalid"] { color: var(--fk-danger-700); }
+.checkin-status[data-state="scan_registered"] { color: var(--fk-blue-700); }
+.checkin-image { width: 112px; height: 112px; margin: 0 auto 14px; border: 4px solid var(--fk-white); border-radius: 50%; object-fit: cover; box-shadow: 0 10px 28px #0b2c421f; }
+.checkin-details { display: grid; gap: 8px; margin: 18px auto 0; text-align: start; }
+.checkin-details div { display: grid; grid-template-columns: minmax(90px,120px) 1fr; gap: 10px; padding: 9px 12px; border: 1px solid var(--fk-line); border-radius: 10px; background: var(--fk-surface); }
+.checkin-details dt { color: var(--fk-text-subtle); font-size: var(--fk-text-sm); font-weight: 700; }
+.checkin-details dd { margin: 0; color: var(--fk-ink); font-weight: 800; overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}

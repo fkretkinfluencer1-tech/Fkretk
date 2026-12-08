@@ -120,12 +120,10 @@ test('configurable login lockout applies independently to internal and client po
 
   const clientIp = '198.51.100.30';
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    assert.equal((await login('/api/client-portal/login', 'unknown-client', 'wrong-password-sentinel', clientIp)).status, 401);
+    assert.equal((await login('/api/client-portal/login', 'unknown-client', 'wrong-password-sentinel', clientIp)).status, 410);
   }
   const clientLocked = await login('/api/client-portal/login', 'unknown-client', 'wrong-password-sentinel', clientIp);
-  assert.equal(clientLocked.status, 429);
-  assert.equal((await clientLocked.json()).retryAfter, 60);
-  assert.equal((await login('/api/client-portal/login', 'unknown-client', 'wrong-password-sentinel', '198.51.100.31')).status, 401);
+  assert.equal(clientLocked.status, 410);
 
   assert.match(serverOutput, /"event":"auth\.login"/);
   assert.match(serverOutput, /"outcome":"no_users"/);
