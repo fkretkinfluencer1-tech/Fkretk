@@ -694,11 +694,11 @@ try {
       assert.equal(publicOffer.body.influencers[0].delivery.gift, 'Synthetic Release Gift');
       assert.equal(publicOffer.body.influencers[0].delivery.contactPhone, '0000000000');
     }
-    const publicPage = await fetch(`${baseUrl}/client/${token}`);
+    const publicPage = await fetch(`${baseUrl}/offer/${token}`);
     assert.equal(publicPage.status, 200);
     const storedLink = await fetchApi(`/api/client-catalogs/${offerResult.body.catalog.id}/link`);
     assert.equal(storedLink.response.status, 200);
-    assert.ok(storedLink.body.url.endsWith(`/client/${token}`));
+    assert.ok(storedLink.body.url.endsWith(`/offer/${token}`));
     clientOffers.push({ type: offerType.type, token });
   }
   assert.equal(new Set(clientOffers.map((offer) => offer.type)).size, 3);
