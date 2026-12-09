@@ -1318,8 +1318,8 @@ html[data-theme="dark"] ::selection {
       .mobile-drawer-trigger svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.8; }
       .drawer-scrim { display: none; }
       .sidebar-drawer > .app-sidebar { display: none; }
-      .mobile-sidebar-state:checked ~ .drawer-scrim { position: fixed; z-index: 28; inset: 64px 0 0; display: block; background: rgba(8,21,36,.48); backdrop-filter: blur(2px); }
-      .mobile-sidebar-state:checked ~ .app-sidebar { position: fixed; z-index: 29; top: 108px; inset-inline-start: 10px; display: flex; width: min(280px,calc(100vw - 32px)); height: calc(100vh - 120px); max-height: calc(100vh - 120px); min-height: 0; align-items: stretch; margin: 0; padding: 16px 13px 12px; overflow: auto; border-radius: 18px; }
+      .mobile-sidebar-state:checked ~ .drawer-scrim { position: fixed; z-index: 28; inset: 64px 0 0; display: block; background: rgba(8,21,36,.48); }
+      .mobile-sidebar-state:checked ~ .app-sidebar { position: fixed; z-index: 29; top: 108px; inset-inline-start: 10px; display: flex; width: min(280px,calc(100vw - 32px)); height: calc(100vh - 120px); max-height: calc(100vh - 120px); min-height: 0; align-items: stretch; margin: 0; padding: 16px 13px 12px; overflow: auto; border-radius: 18px; contain: layout style paint; }
       .mobile-sidebar-state:checked ~ .app-sidebar .sidebar-brand { display: flex; }
       .mobile-sidebar-state:checked ~ .app-sidebar .sidebar-brand .brand-caption { display: block; }
       .mobile-sidebar-state:checked ~ .app-sidebar .sidebar-scroll { display: block; overflow-x: hidden; overflow-y: auto; }
