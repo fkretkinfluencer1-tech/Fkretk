@@ -12422,7 +12422,8 @@ async function handleRequest(request, response) {
   }
 
   if (request.method === 'GET' && url.pathname === '/api/preflight-status') {
-    if (!requireRole(user, ['admin'])) { json(response, 403, { error: 'حالة الجاهزية متاحة للمدير فقط.' }); return; }
+    const preflightUser = getSessionUser(request);
+    if (!requireRole(preflightUser, ['admin'])) { json(response, preflightUser ? 403 : 401, { error: 'حالة الجاهزية متاحة للمدير فقط.' }); return; }
     const key = String(process.env.FIKRATAK_LINK_KEY || '').trim();
     const checks = [
       { name: 'مفتاح الروابط', ok: key.length >= 32, detail: key.length >= 32 ? 'مضبوط' : 'غير مضبوط' },
