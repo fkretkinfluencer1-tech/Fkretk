@@ -603,8 +603,8 @@
           <div class="database-pagination-controls">
             <label for="database-page-size">عدد السجلات في الصفحة</label>
             <select id="database-page-size" aria-label="عدد السجلات في الصفحة">
-              <option value="25">25</option>
-              <option value="50" selected>50</option>
+              <option value="25" selected>25</option>
+              <option value="50">50</option>
               <option value="100">100</option>
             </select>
             <button class="button button-secondary" id="database-previous-page" type="button">السابق</button>
@@ -1979,7 +1979,7 @@
     };
     const ENGLISH_TO_ARABIC = Object.fromEntries(Object.entries(ENGLISH).map(([arabic, english]) => [english, arabic]));
     const CLIENT_PREP_RETURN_KEY = 'fikratak-client-prep-return-v1';
-    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientVisitSchedules: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
+    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 25, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientVisitSchedules: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
     let pendingImportDataFile = null;
     let pendingImportZipFile = null;
     let pendingImportPreview = null;
