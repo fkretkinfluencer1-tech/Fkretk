@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { deflateRawSync } from 'node:zlib';
-import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,14 +14,12 @@ const markerName = '.production-release-manifest.json';
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
   cwd: projectDir, encoding: 'utf8'
 }).trim();
+const versionArgument = process.argv.find((argument) => argument.startsWith('--version='));
 const files = [
   'server.mjs',
   'index.html',
   'campaign-presentation.html',
-  'client-accounts.html',
   'client.html',
-  'portal.html',
-  'showcase.html',
   'visit-schedule.html',
   'visit-checkin.html',
   '.env.example',
@@ -38,6 +36,7 @@ const files = [
   'scripts/backup-offsite.sh',
   'scripts/restore-offsite.sh',
   'data-access/sqlite.mjs',
+  'data-access/base-schema.mjs',
   'data-access/xlsx-workbook.mjs',
   'data-access/visit-schedule-state.mjs',
   'data-access/visit-qr-migration.mjs',
@@ -66,9 +65,7 @@ const files = [
   'assets/icons/sprite.svg',
   'assets/password-visibility.js',
   'assets/admin.css',
-  'assets/client-accounts.css',
   'assets/client.css',
-  'assets/portal.css',
   'assets/presentation.css',
   'assets/visit-schedule.css',
   'assets/visit-schedule.js',
@@ -90,14 +87,16 @@ const files = [
   'assets/avatars/female-hijab.svg',
   'assets/avatars/male.svg',
   'assets/avatars/neutral.svg',
-  'assets/showcase.css',
-  'assets/showcase.js'
 ];
 const packageFiles = [...files, 'README.md', 'package.json', markerName];
 const projectPackage = JSON.parse(await readFile(join(projectDir, 'package.json'), 'utf8'));
+const releaseVersion = versionArgument?.slice('--version='.length) || projectPackage.version;
+if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(releaseVersion)) {
+  throw new Error(`Invalid production release version: ${releaseVersion}`);
+}
 const releasePackage = {
   name: 'fikratak-influencer-crm',
-  version: projectPackage.version,
+  version: releaseVersion,
   private: true,
   type: 'module',
   engines: { node: '>=24' },
@@ -257,6 +256,10 @@ async function inspectRelease(directory) {
   }
 }
 
+for (const file of [...files, 'DEPLOYMENT.md', 'docs/HOSTING-SETUP-AR.md']) {
+  await stat(join(projectDir, file));
+}
+
 await rm(buildDir, { recursive: true, force: true });
 await rm(releaseDir, { recursive: true, force: true });
 await rm(zipPath, { force: true });
@@ -269,6 +272,7 @@ try {
   await writeFile(join(buildDir, markerName), `${JSON.stringify({
     generatedBy: 'scripts/create-production-release.mjs',
     sourceCommit,
+    version: releaseVersion,
     outOfZipDocuments: ['HOSTING-SETUP-AR.md'],
     files: packageFiles
   }, null, 2)}\n`);

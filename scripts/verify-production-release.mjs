@@ -16,6 +16,8 @@ const requiredFiles = [
   'server.mjs',
   'campaign-presentation.html',
   'client.html',
+  'start-production.sh',
+  'start-production.cmd',
   'visit-schedule.html',
   'visit-checkin.html',
   'assets/fikratak-favicon.svg',
@@ -28,6 +30,7 @@ const requiredFiles = [
   'scripts/backup-offsite.sh',
   'scripts/restore-offsite.sh',
   'data-access/sqlite.mjs',
+  'data-access/base-schema.mjs',
   'data-access/visit-qr-migration.mjs',
   'data-access/influencer-collaboration-migration.mjs',
   'data-access/influencer-qr-migration.mjs',
@@ -47,6 +50,7 @@ assert.match(manifest.sourceCommit, /^[a-f0-9]{40}$/);
 assert.equal(manifest.sourceCommit, execFileSync('git', ['rev-parse', 'HEAD'], {
   cwd: projectDir, encoding: 'utf8'
 }).trim());
+assert.match(manifest.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 assert.deepEqual(manifest.outOfZipDocuments, ['HOSTING-SETUP-AR.md']);
 assert.ok(!manifest.files.includes('HOSTING-SETUP-AR.md'));
 assert.ok(!manifest.files.includes('production-release.zip'));
@@ -95,6 +99,7 @@ assert.equal(secretScanCounts.privateKeyBlocks, 0, 'Secret scan found private ke
 assert.equal(secretScanCounts.credentialLiterals, 0, 'Secret scan found credential literals.');
 
 const releasePackage = JSON.parse(await readFile(join(releaseDir, 'package.json'), 'utf8'));
+assert.equal(releasePackage.version, manifest.version);
 assert.ok(!Object.hasOwn(releasePackage.scripts, 'test'));
 assert.ok(!Object.hasOwn(releasePackage.scripts, 'verify:release'));
 assert.equal(releasePackage.engines.node, '>=24');
@@ -103,6 +108,15 @@ assert.deepEqual(releasePackage.devDependencies || {}, {});
 assert.match(releasePackage.scripts.start, /start-production/);
 const startupScript = await readFile(join(releaseDir, 'start-production.sh'), 'utf8');
 assert.match(startupScript, /server\.mjs/);
+assert.match(startupScript, /FIKRATAK_DATA_DIR/);
+assert.match(startupScript, /FIKRATAK_BACKUP_DIR/);
+assert.match(startupScript, /FIKRATAK_ALLOWED_ORIGINS/);
+const windowsStartupScript = await readFile(join(releaseDir, 'start-production.cmd'), 'utf8');
+assert.match(windowsStartupScript, /FIKRATAK_DATA_DIR/);
+assert.match(windowsStartupScript, /FIKRATAK_BACKUP_DIR/);
+assert.match(windowsStartupScript, /FIKRATAK_ALLOWED_ORIGINS/);
+assert.match(windowsStartupScript, /NODE_ENV=production/);
+assert.match(windowsStartupScript, /server\.mjs/);
 const serverSource = await readFile(join(releaseDir, 'server.mjs'), 'utf8');
 for (const requiredEnginePart of [
   'Username Tiktok',
@@ -112,13 +126,15 @@ for (const requiredEnginePart of [
   'identity-conflict',
   'duplicate-account-in-file',
   'importBlocked: true',
-  'UNIQUE (platform, normalized_username)',
   'import_batches',
   'undo_data_json',
   'importUndoMatch'
 ]) {
   assert.ok(serverSource.includes(requiredEnginePart), `Release server is missing an importer invariant: ${requiredEnginePart}.`);
 }
+const baseSchemaSource = await readFile(join(releaseDir, 'data-access/base-schema.mjs'), 'utf8');
+assert.ok(baseSchemaSource.includes('UNIQUE (platform, normalized_username)'),
+  'Release base schema is missing the normalized-username uniqueness constraint.');
 const managementHtml = await readFile(join(releaseDir, 'index.html'), 'utf8');
 assert.match(managementHtml, /توقف الاستيراد: أعمدة غير معروفة/);
 assert.doesNotMatch(managementHtml, /import-account-match-approve|import-account-matches-panel/,
@@ -609,83 +625,84 @@ try {
     presentationDb.close();
   }
   assert.ok(presentationInfluencerId);
-  const campaignResult = await fetchApi('/api/campaigns', {
-    method: 'POST',
-    body: {
-      campaignName: 'Synthetic Release Presentation Campaign',
-      companyName: 'Synthetic Release Company',
-      campaignType: 'visit',
-      serviceType: 'influencer',
-      startDate: '2026-10-11',
-      endDate: '2026-10-20',
-      targets: [{
-        id: presentationInfluencerId,
-        visitDate: '2026-10-14',
-        visitTime: '15:30',
-        visitCity: 'Synthetic Riyadh',
-        visitBranch: 'Synthetic Release Branch'
-      }]
-    }
-  });
-  assert.equal(campaignResult.response.status, 201);
-  const campaignId = campaignResult.body.campaign.id;
-  const clientResult = await fetchApi('/api/client-accounts', {
-    method: 'POST',
-    body: {
-      username: 'synthetic-release-client',
-      email: 'synthetic.release@example.test',
-      clientName: 'Synthetic Release Client',
-      companyName: 'Synthetic Release Company',
-      password: `${randomBytes(32).toString('base64url')}!C`,
-      campaignIds: [campaignId]
-    }
-  });
-  assert.equal(clientResult.response.status, 201);
-  const presentationDefaults = {
-    brandId: 'fkretk',
-    clientAccountId: clientResult.body.account.id,
-    influencerIds: [presentationInfluencerId],
-    fields: ['name', 'visitDate', 'visitTime', 'visitCity', 'visitBranch'],
-    displayOptions: {
-      showInfluencerDetails: true,
-      showSocialAccounts: true,
-      showFollowers: true,
-      showAdditionalDetails: true,
-      showCompanyWork: false
+  const libraryVideos = [];
+  for (const [index, videoId] of ['aqz-KE-bpKQ', 'ScMzIvxBSi4', 'ysz5S6PUM-U'].entries()) {
+    const videoResult = await fetchApi('/api/company-work-videos', {
+      method: 'POST',
+      body: { url: `https://youtu.be/${videoId}`, title: `Synthetic release library ${index + 1}` }
+    });
+    assert.equal(videoResult.response.status, 201);
+    libraryVideos.push(videoResult.body.video);
+  }
+  const releaseOfferTypes = [
+    { type: 'prospective', details: {} },
+    {
+      type: 'visits',
+      details: {
+        visits: [{
+          influencerId: presentationInfluencerId,
+          visitDate: '2099-01-02',
+          startTime: '15:30',
+          placeName: 'Synthetic Release Visit Location'
+        }]
+      }
     },
-    companyWorkVideoIds: [],
-    videoReferences: []
-  };
-  const selectingResult = await fetchApi(`/api/campaigns/${campaignId}/presentations`, {
-    method: 'POST',
-    body: { ...presentationDefaults, fields: ['name', 'platform', 'username', 'visitDate', 'followers'] }
-  });
-  assert.equal(selectingResult.response.status, 201);
-  const selectingPage = await fetch(`${baseUrl}${selectingResult.body.url}`);
-  assert.equal(selectingPage.status, 200);
-  const selectingPublic = await fetch(`${baseUrl}/api/campaign-presentations/${selectingResult.body.token}`);
-  assert.equal(selectingPublic.status, 200);
-  const selectingData = await selectingPublic.json();
-  assert.equal(selectingData.presentation.mode, 'selecting');
-  assert.equal(selectingData.targets[0].name, 'Synthetic Creator 0001');
-  const visitsResult = await fetchApi(`/api/campaigns/${campaignId}/presentations`, {
-    method: 'POST',
-    body: {
-      ...presentationDefaults,
-      presentationMode: 'visits',
-      headerTitle: 'Synthetic Release Visits',
-      headerTagline: 'Synthetic visit schedule',
-      packageVisitsCount: 1
+    {
+      type: 'delivery',
+      details: {
+        delivery: [{
+          influencerId: presentationInfluencerId,
+          recipientName: 'Synthetic Recipient',
+          contactPhone: '0000000000',
+          mapUrl: 'https://maps.example.test/synthetic-release',
+          nationalAddress: 'Synthetic Address',
+          street: 'Synthetic Street',
+          city: 'Synthetic City',
+          gift: 'Synthetic Release Gift'
+        }]
+      }
     }
-  });
-  assert.equal(visitsResult.response.status, 201);
-  const visitsPage = await fetch(`${baseUrl}${visitsResult.body.url}`);
-  assert.equal(visitsPage.status, 200);
-  const visitsPublic = await fetch(`${baseUrl}/api/campaign-presentations/${visitsResult.body.token}`);
-  assert.equal(visitsPublic.status, 200);
-  const visitsData = await visitsPublic.json();
-  assert.equal(visitsData.presentation.mode, 'visits');
-  assert.equal(visitsData.targets[0].visitBranch, 'Synthetic Release Branch');
+  ];
+  const clientOffers = [];
+  for (const [index, offerType] of releaseOfferTypes.entries()) {
+    const offerResult = await fetchApi('/api/client-catalogs', {
+      method: 'POST',
+      body: {
+        brandId: 'fkretk',
+        offerType: offerType.type,
+        clientName: `Synthetic ${offerType.type} Client`,
+        companyName: `Synthetic ${offerType.type} Company`,
+        offerName: `Synthetic ${offerType.type} Offer`,
+        offerStatus: 'published',
+        influencerIds: [presentationInfluencerId],
+        showCompanyWork: true,
+        workVideoIds: [libraryVideos[index].id],
+        details: offerType.details
+      }
+    });
+    assert.equal(offerResult.response.status, 201, offerResult.text);
+    const token = offerResult.body.url.split('/').at(-1);
+    const publicOffer = await fetchApi(`/api/client-catalog/${token}`, { session: '' });
+    assert.equal(publicOffer.response.status, 200);
+    assert.equal(publicOffer.body.offerType, offerType.type);
+    assert.equal(publicOffer.body.influencers[0].name, 'Synthetic Creator 0001');
+    assert.deepEqual(publicOffer.body.companyWorkVideos.map((video) => video.id), [libraryVideos[index].id]);
+    if (offerType.type === 'visits') {
+      assert.equal(publicOffer.body.influencers[0].visits[0].placeName, 'Synthetic Release Visit Location');
+    }
+    if (offerType.type === 'delivery') {
+      assert.equal(publicOffer.body.influencers[0].delivery.gift, 'Synthetic Release Gift');
+      assert.equal(publicOffer.body.influencers[0].delivery.contactPhone, '0000000000');
+    }
+    const publicPage = await fetch(`${baseUrl}/client/${token}`);
+    assert.equal(publicPage.status, 200);
+    const storedLink = await fetchApi(`/api/client-catalogs/${offerResult.body.catalog.id}/link`);
+    assert.equal(storedLink.response.status, 200);
+    assert.ok(storedLink.body.url.endsWith(`/client/${token}`));
+    clientOffers.push({ type: offerType.type, token });
+  }
+  assert.equal(new Set(clientOffers.map((offer) => offer.type)).size, 3);
+  assert.equal(new Set(libraryVideos.map((video) => video.id)).size, 3);
 
   const lockoutUsername = `lockout-${randomBytes(5).toString('hex')}`;
   for (let attempt = 0; attempt < 6; attempt += 1) {
@@ -714,8 +731,9 @@ try {
     webFirstAdmin: 'wrong token HTTP 403; valid token created once; second setup HTTP 409; login succeeded',
     productionFiles: 'sensitive paths denied; verifier scripts, databases, backups, and credentials absent',
     missingProductionEnvironment: 'startup rejected with explicit required-path error',
+    productionLinkKey: 'configured key issued, decrypted, and served each public offer link',
     loginLockout: 'six failures, then HTTP 429 with Arabic 10-minute lockout message',
-    clientPresentations: { selecting: selectingData.presentation.mode, visits: visitsData.presentation.mode },
+    clientOffers: { types: clientOffers.map((offer) => offer.type), independentLibrarySelections: true },
     imports: { default: 'disabled', editor: editorImportResult.body.created, viewer: 'HTTP 403' },
     templates: '36 canonical headers accepted from XLSX and CSV',
     unknownColumns: 'preview blocked and commit rejected without writes',

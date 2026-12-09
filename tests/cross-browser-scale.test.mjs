@@ -576,7 +576,7 @@ test('all browser engines render public and internal pages with 3000 synthetic i
           assert.match(visitText, /@completed_visit_creator/);
           assert.match(visitText, /المنصة:\s*Instagram/);
           assert.match(visitText, /المنصة:\s*TikTok/);
-          assert.match(visitText, /الحالة:\s*قادمة/);
+          assert.match(visitText, /الحالة:\s*مجدولة/);
           assert.match(visitText, /الحالة:\s*تمت/);
           const visitCardLayouts = await visitCards.evaluateAll((cards) => cards.map((card) => {
             const name = card.querySelector('.identity strong').getBoundingClientRect();

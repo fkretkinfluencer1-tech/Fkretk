@@ -166,6 +166,8 @@ export function ensureBaseSchema(database) {
       company_name TEXT NOT NULL,
       campaign_type TEXT NOT NULL DEFAULT 'visit',
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+      agreed_visits INTEGER,
+      weekly_visit_target INTEGER,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );

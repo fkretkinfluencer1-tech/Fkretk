@@ -151,7 +151,8 @@ const secureCookieAttribute = isProduction ? '; Secure' : '';
 function logFailure(context, error) {
   const name = typeof error?.name === 'string' ? error.name : 'Error';
   const code = typeof error?.code === 'string' ? ` [${error.code}]` : '';
-  console.error(`${context}: ${name}${code}`);
+  const message = typeof error?.message === 'string' && error.message ? `: ${error.message}` : '';
+  console.error(`${context}: ${name}${code}${message}`);
 }
 function isWithinProjectDirectory(path) {
   const pathFromProject = relative(projectDir, resolve(path));
@@ -234,7 +235,7 @@ const defaultPortalActions = Object.freeze({
   allowVisitChangeRequest: false, allowShippingFollowUp: false
 });
 const shippingStatuses = new Set(['pending_preparation', 'ready', 'shipped', 'delivered', 'failed']);
-const visitStatuses = new Set(['pending_confirmation', 'confirmed', 'completed', 'cancelled']);
+const visitStatuses = new Set(['pending_confirmation', 'confirmed', 'completed', 'not_done', 'cancelled']);
 const defaultCampaignVisibility = Object.freeze({
   visit: Object.fromEntries(visitFieldKeys.map((field) => [field, true])),
   delivery: Object.fromEntries(deliveryFieldKeys.map((field) => [field, true]))
@@ -527,6 +528,8 @@ function ensureCampaignColumns() {
   if (!names.has('service_type')) database.exec("ALTER TABLE campaigns ADD COLUMN service_type TEXT NOT NULL DEFAULT 'influencer'");
   if (!names.has('start_date')) database.exec('ALTER TABLE campaigns ADD COLUMN start_date TEXT');
   if (!names.has('end_date')) database.exec('ALTER TABLE campaigns ADD COLUMN end_date TEXT');
+  if (!names.has('agreed_visits')) database.exec('ALTER TABLE campaigns ADD COLUMN agreed_visits INTEGER');
+  if (!names.has('weekly_visit_target')) database.exec('ALTER TABLE campaigns ADD COLUMN weekly_visit_target INTEGER');
   const targetColumns = new Set(database.prepare('PRAGMA table_info(campaign_targets)').all().map((column) => column.name));
   if (!targetColumns.has('visit_date')) database.exec('ALTER TABLE campaign_targets ADD COLUMN visit_date TEXT');
   if (!targetColumns.has('shipping_status')) database.exec("ALTER TABLE campaign_targets ADD COLUMN shipping_status TEXT NOT NULL DEFAULT 'not_shipped'");
@@ -708,6 +711,22 @@ function ensureClientPortalSchema() {
         created_at TEXT NOT NULL,
         UNIQUE (campaign_id, influencer_id, action_type)
       );
+      CREATE TABLE IF NOT EXISTS campaign_visit_status_history (
+        id TEXT PRIMARY KEY,
+        campaign_id TEXT NOT NULL,
+        influencer_id TEXT NOT NULL,
+        old_status TEXT,
+        new_status TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('qr', 'manual')),
+        actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        actor_username TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (campaign_id, influencer_id)
+          REFERENCES campaign_targets(campaign_id, influencer_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_campaign_visit_status_history_target
+        ON campaign_visit_status_history(campaign_id, influencer_id, created_at DESC);
       CREATE TABLE IF NOT EXISTS campaign_target_decisions (
         id TEXT PRIMARY KEY,
         campaign_id TEXT NOT NULL,
@@ -1235,6 +1254,9 @@ function ensureUnifiedOfferSchema() {
       start_time TEXT NOT NULL,
       end_time TEXT,
       place_name TEXT NOT NULL DEFAULT '',
+      visit_branch TEXT NOT NULL DEFAULT '',
+      visit_city TEXT NOT NULL DEFAULT '',
+      visit_details TEXT NOT NULL DEFAULT '',
       status_override TEXT CHECK (status_override IS NULL OR status_override IN ('confirmed','completed','not_done','cancelled')),
       confirmed_at TEXT,
       confirmation_source TEXT NOT NULL DEFAULT '',
@@ -1268,6 +1290,14 @@ function ensureUnifiedOfferSchema() {
       UNIQUE (legacy_kind, legacy_record_id)
     );
   `);
+  const visitColumns = new Set(database.prepare('PRAGMA table_info(client_offer_visits)').all().map((column) => column.name));
+  for (const [name, definition] of [
+    ['visit_branch', "TEXT NOT NULL DEFAULT ''"],
+    ['visit_city', "TEXT NOT NULL DEFAULT ''"],
+    ['visit_details', "TEXT NOT NULL DEFAULT ''"]
+  ]) {
+    if (!visitColumns.has(name)) database.exec(`ALTER TABLE client_offer_visits ADD COLUMN ${name} ${definition}`);
+  }
   const now = new Date().toISOString();
   const insertOffer = database.prepare(`INSERT OR IGNORE INTO client_offers
     (id,type,title,client_name,company_name,brand_id,brand_snapshot_json,status,expires_on,
@@ -5446,15 +5476,8 @@ function riyadhClock(date = new Date()) {
 }
 
 function completedPresentationVisits(rows) {
-  const now = riyadhClock();
-  return rows.reduce((count, row) => {
-    const visitDate = normalizedPresentationDate(row.visitDate);
-    if (!visitDate) return count;
-    if (visitDate < now.date) return count + 1;
-    if (visitDate > now.date) return count;
-    const visitTime = normalizedPresentationTime(row.visitTime);
-    return visitTime && visitTime <= now.time ? count + 1 : count;
-  }, 0);
+  return rows.filter((row) => row.visitStatus === 'completed'
+    || (!row.visitStatus && row.visitedAt)).length;
 }
 
 function normalizePublicVisitInput(value) {
@@ -6122,6 +6145,8 @@ function readPresentation(token) {
       p.brand_id AS brandId, p.brand_snapshot_json AS brandSnapshotJson,
       p.presentation_mode AS presentationMode, p.header_title AS headerTitle,
       p.header_tagline AS headerTagline, p.package_visits_count AS packageVisitsCount,
+      c.agreed_visits AS agreedVisits, c.weekly_visit_target AS weeklyVisitTarget,
+      c.start_date AS campaignStartDate, c.end_date AS campaignEndDate,
       COALESCE(NULLIF(p.client_name, ''), c.company_name) AS clientName,
       COALESCE(NULLIF(p.client_company, ''), c.company_name) AS clientCompany,
       c.campaign_name AS campaignName, c.company_name AS companyName, c.execution_mode AS campaignType,
@@ -6154,7 +6179,7 @@ function readPresentation(token) {
   const rows = database.prepare(`SELECT pt.influencer_id AS influencerId,
       ct.visit_date AS visitDate, ct.visit_time AS visitTime, ct.visit_city AS visitCity,
       ct.visit_branch AS visitBranch, ct.visit_address AS visitAddress,
-      ct.visit_status AS visitStatus${priceSelection}${deliverySelection},
+      ct.visit_status AS visitStatus, ct.visited_at AS visitedAt${priceSelection}${deliverySelection},
       i.record_json AS recordJson,
       image.content_hash AS profileImageHash
     FROM campaign_presentation_targets pt
@@ -6170,7 +6195,21 @@ function readPresentation(token) {
   const displayOptions = presentation.brandId === 'ryfaq'
     ? { ...presentationDisplayOptions(presentation.id), showCompanyWork: false }
     : presentationDisplayOptions(presentation.id);
-  const visibleRows = visitsMode ? rows.filter((row) => normalizedPresentationDate(row.visitDate)) : rows;
+  const visibleRows = visitsMode ? rows.filter((row) => normalizedPresentationDate(row.visitDate)
+    && normalizedPresentationTime(row.visitTime)) : rows;
+  const agreedVisits = visitsMode
+    ? (presentation.agreedVisits ?? presentation.packageVisitsCount ?? null) : null;
+  const visitProgress = visitsMode ? {
+    agreed: agreedVisits,
+    scheduled: visibleRows.length,
+    completed: completedPresentationVisits(visibleRows),
+    remaining: agreedVisits === null ? null : Math.max(Number(agreedVisits) - visibleRows.length, 0),
+    cancelled: visibleRows.filter((row) => row.visitStatus === 'cancelled').length,
+    notDone: visibleRows.filter((row) => row.visitStatus === 'not_done').length,
+    weeklyTarget: presentation.weeklyVisitTarget ?? null,
+    startDate: presentation.campaignStartDate || null,
+    endDate: presentation.campaignEndDate || null
+  } : null;
   const targets = visibleRows.map((row) => {
     const record = JSON.parse(row.recordJson || '{}');
     const accounts = [
@@ -6192,7 +6231,9 @@ function readPresentation(token) {
       visitDate: visitsMode ? normalizedPresentationDate(row.visitDate) || '' : row.visitDate || '',
       visitTime: visitsMode ? normalizedPresentationTime(row.visitTime) : row.visitTime || '',
       visitCity: row.visitCity || '', visitBranch: row.visitBranch || '', visitAddress: row.visitAddress || '',
-      visitStatus: row.visitStatus || '',
+      visitStatus: ['completed', 'not_done', 'cancelled'].includes(row.visitStatus)
+        ? row.visitStatus : 'scheduled',
+      visitCompletedAt: row.visitStatus === 'completed' ? row.visitedAt || '' : '',
       followers: String(followerAccount?.followers ?? ''),
       recipientName: row.recipientName || '',
       recipientPhone: row.recipientPhone || '',
@@ -6225,6 +6266,10 @@ function readPresentation(token) {
     return {
       influencerId: row.influencerId,
       ...Object.fromEntries(fields.map((field) => [field, values[field]])),
+      ...(visitsMode ? {
+        visitStatus: values.visitStatus,
+        visitCompletedAt: values.visitCompletedAt
+      } : {}),
       ...(fields.includes('profileImage') && displayOptions.showInfluencerDetails ? { placeholderImage } : {})
     };
   });
@@ -6239,9 +6284,9 @@ function readPresentation(token) {
       mode: visitsMode ? 'visits' : deliveryMode ? 'delivery' : 'selecting',
       title: presentation.headerTitle || '',
       tagline: presentation.headerTagline || '',
-      packageVisitsCount: visitsMode ? presentation.packageVisitsCount : null,
-      packageVisitsCompleted: visitsMode && presentation.packageVisitsCount !== null
-        ? completedPresentationVisits(rows) : null,
+      packageVisitsCount: agreedVisits,
+      packageVisitsCompleted: visitsMode && agreedVisits !== null ? visitProgress.completed : null,
+      visitProgress,
       clientLogoUrl: clientLogo
         ? `/api/campaign-presentations/${token}/client-logo` : ''
     },
@@ -6363,6 +6408,76 @@ function catalogCoverageVideos(catalog) {
     .all(catalog.id, catalog.company_name || '');
 }
 
+function normalizeClientOfferVisit(input = {}) {
+  const visitDate = String(input.visitDate || '').trim();
+  const startTime = String(input.startTime || '').trim();
+  if (visitDate) {
+    const parsedDate = new Date(`${visitDate}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || Number.isNaN(parsedDate.getTime())
+      || parsedDate.toISOString().slice(0, 10) !== visitDate) {
+      throw Object.assign(new Error('تاريخ الزيارة غير صالح.'), { status: 400 });
+    }
+  }
+  if (startTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) {
+    throw Object.assign(new Error('وقت الزيارة غير صالح.'), { status: 400 });
+  }
+  const fields = {
+    placeName: [input.placeName, 150],
+    branch: [input.branch, 150],
+    city: [input.city, 100],
+    details: [input.details, 2000]
+  };
+  const normalized = {};
+  for (const [field, [value, maxLength]] of Object.entries(fields)) {
+    normalized[field] = String(value || '').trim();
+    if (normalized[field].length > maxLength) {
+      throw Object.assign(new Error('تتجاوز تفاصيل الزيارة الحد المسموح.'), { status: 400 });
+    }
+  }
+  return { visitDate, startTime, ...normalized };
+}
+
+function isCompleteClientOfferVisit(visit) {
+  if (!visit || visit.status === 'cancelled'
+    || !/^\d{4}-\d{2}-\d{2}$/.test(String(visit.visitDate || ''))
+    || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(visit.startTime || ''))) return false;
+  const parsedDate = new Date(`${visit.visitDate}T00:00:00.000Z`);
+  return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === visit.visitDate;
+}
+
+function saveClientOfferVisit(offerId, influencerId, visit, now) {
+  const existing = database.prepare(`SELECT id FROM client_offer_visits
+    WHERE offer_id = ? AND influencer_id = ?
+    ORDER BY CASE WHEN visit_date <> '' AND start_time <> '' THEN 0 ELSE 1 END,
+      visit_date, start_time LIMIT 1`).get(offerId, influencerId);
+  if (existing) {
+    database.prepare(`UPDATE client_offer_visits SET visit_date = ?, start_time = ?,
+      place_name = ?, visit_branch = ?, visit_city = ?, visit_details = ?, updated_at = ?
+      WHERE id = ?`).run(visit.visitDate, visit.startTime, visit.placeName, visit.branch,
+      visit.city, visit.details, now, existing.id);
+    return;
+  }
+  database.prepare(`INSERT INTO client_offer_visits
+    (id,offer_id,influencer_id,visit_date,start_time,place_name,visit_branch,visit_city,
+     visit_details,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(randomBytes(16).toString('hex'), offerId, influencerId,
+    visit.visitDate, visit.startTime, visit.placeName, visit.branch, visit.city, visit.details, now, now);
+}
+
+function removeClientCatalogMember(catalogId, influencerId) {
+  const removed = database.prepare('DELETE FROM client_catalog_items WHERE catalog_id = ? AND influencer_id = ?')
+    .run(catalogId, influencerId).changes;
+  database.prepare('DELETE FROM client_offer_influencers WHERE offer_id = ? AND influencer_id = ?')
+    .run(catalogId, influencerId);
+  database.prepare('DELETE FROM client_offer_visits WHERE offer_id = ? AND influencer_id = ?')
+    .run(catalogId, influencerId);
+  database.prepare('DELETE FROM client_catalog_decisions WHERE catalog_id = ? AND influencer_id = ?')
+    .run(catalogId, influencerId);
+  database.prepare('DELETE FROM client_catalog_account_visibility WHERE catalog_id = ? AND influencer_id = ?')
+    .run(catalogId, influencerId);
+  return removed;
+}
+
 function catalogClientPresentation(catalog) {
   if (!catalog) return null;
   const items = database.prepare(`
@@ -6376,9 +6491,10 @@ function catalogClientPresentation(catalog) {
   const decisions = database.prepare('SELECT influencer_id, decision FROM client_catalog_decisions WHERE catalog_id = ?').all(catalog.id);
   const decisionMap = new Map(decisions.map((row) => [row.influencer_id, row.decision]));
   const visitRows = database.prepare(`SELECT influencer_id AS influencerId, visit_date AS visitDate,
-      start_time AS startTime, place_name AS placeName, status_override AS status
+      start_time AS startTime, place_name AS placeName, visit_branch AS branch,
+      visit_city AS city, visit_details AS details, status_override AS status
       FROM client_offer_visits WHERE offer_id = ? ORDER BY visit_date, start_time`)
-    .all(catalog.id);
+    .all(catalog.id).filter(isCompleteClientOfferVisit);
   const visitsMap = new Map();
   for (const visit of visitRows) {
     const list = visitsMap.get(visit.influencerId) || [];
@@ -6400,20 +6516,24 @@ function catalogClientPresentation(catalog) {
         WHERE cv.catalog_id = ? AND v.active = 1
         ORDER BY cv.position`).all(catalog.id)
     : [];
+  const offerType = catalog.offerType || catalog.offer_type || 'prospective';
+  const visibleItems = offerType === 'visits'
+    ? items.filter(({ id }) => (visitsMap.get(id) || []).length > 0)
+    : items;
   return {
     clientName: String(catalog.client_name || ''),
     offerName: catalog.offer_name || catalog.company_name,
     companyName: catalog.company_name,
-    offerType: catalog.offerType || catalog.offer_type || 'prospective',
+    offerType,
+    decisionsEnabled: offerType === 'prospective',
     brand: getBrandSnapshot(catalog),
-    decisionsEnabled: true,
     showCity: Boolean(catalog.show_city !== 0),
     showCategory: Boolean(catalog.show_category !== 0),
     showDetails: Boolean(catalog.show_details !== 0),
     showCompanyWork: catalog.brandId !== 'ryfaq' && Boolean(catalog.show_company_work),
     companyWorkVideos,
     coverageVideos: catalogCoverageVideos(catalog),
-    influencers: items.map(({ id, record_json, profileImageHash }) => {
+    influencers: visibleItems.map(({ id, record_json, profileImageHash }) => {
       const record = JSON.parse(record_json);
       const accountVisibility = catalogAccountVisibilityMap(catalog.id, id, record);
       const bestPlatformValue = String(record['Best Platform'] || '').trim();
@@ -6566,6 +6686,7 @@ function clientCatalogSummaries() {
       c.show_city AS showCity, c.show_category AS showCategory, c.show_details AS showDetails,
       c.show_company_work AS showCompanyWork,
       c.offer_name AS offerName, c.offer_status AS offerStatus,
+      c.offer_type AS offerType,
       c.link_ciphertext AS linkCiphertext,
       c.link_status AS linkStatus,
       c.expires_at AS expiresAt,
@@ -6711,21 +6832,33 @@ function campaignSummaries() {
       execution_mode AS executionMode, qr_enabled AS qrEnabled, service_type AS serviceType,
       field_visibility AS fieldVisibility,
       start_date AS startDate, end_date AS endDate,
-      created_at AS createdAt, updated_at AS updatedAt
+      created_at AS createdAt, updated_at AS updatedAt,
+      agreed_visits AS agreedVisits, weekly_visit_target AS weeklyVisitTarget
     FROM campaigns
     ORDER BY updated_at DESC, created_at DESC
-  `).all().map((campaign) => ({
-    ...campaign,
-    active: Boolean(campaign.active),
-    qrEnabled: Boolean(campaign.qrEnabled),
-    fieldVisibility: normalizeCampaignVisibility(campaign.fieldVisibility, campaign.campaignType),
-    schedules: schedules.get(campaign.id) || [],
-    targets: targets.get(campaign.id) || [],
-    coverageCount: coverageCounts.get(campaign.id) || 0,
-    coverageCompleted: (targets.get(campaign.id) || []).filter((target) => target.coverageStatus === 'completed').length,
-    coveragePending: (targets.get(campaign.id) || []).filter((target) => target.coverageStatus === 'pending').length,
-    coverageNotCompleted: (targets.get(campaign.id) || []).filter((target) => target.coverageStatus === 'not_completed').length
-  }));
+  `).all().map((campaign) => {
+    const campaignTargets = targets.get(campaign.id) || [];
+    const visitTargets = campaignTargets.filter((target) => target.executionType === 'visit');
+    const visitScheduledCount = visitTargets.filter((target) => target.visitDate && target.visitTime).length;
+    const visitCompletedCount = completedPresentationVisits(visitTargets);
+    return {
+      ...campaign,
+      active: Boolean(campaign.active),
+      qrEnabled: Boolean(campaign.qrEnabled),
+      fieldVisibility: normalizeCampaignVisibility(campaign.fieldVisibility, campaign.campaignType),
+      schedules: schedules.get(campaign.id) || [],
+      targets: campaignTargets,
+      visitScheduledCount,
+      visitCompletedCount,
+      visitUnscheduledCount: campaign.agreedVisits === null ? null : Math.max(Number(campaign.agreedVisits) - visitScheduledCount, 0),
+      visitCancelledCount: visitTargets.filter((target) => target.visitStatus === 'cancelled').length,
+      visitNotDoneCount: visitTargets.filter((target) => target.visitStatus === 'not_done').length,
+      coverageCount: coverageCounts.get(campaign.id) || 0,
+      coverageCompleted: campaignTargets.filter((target) => target.coverageStatus === 'completed').length,
+      coveragePending: campaignTargets.filter((target) => target.coverageStatus === 'pending').length,
+      coverageNotCompleted: campaignTargets.filter((target) => target.coverageStatus === 'not_completed').length
+    };
+  });
 }
 
 function normalizeCampaignVisibility(value, campaignType) {
@@ -6777,13 +6910,14 @@ function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
     if (!['visit', 'delivery'].includes(executionType)) {
       throw Object.assign(new Error('اختر زيارة أو توصيلًا لكل مؤثر في الحملة المختلطة.'), { status: 400 });
     }
-    const visitDate = String(detail.visitDate || startDate).trim();
+    const visitDate = String(detail.visitDate ?? startDate ?? '').trim();
     const visitTime = String(detail.visitTime || '').trim();
     const visitCity = String(detail.visitCity || '').trim();
     const visitBranch = String(detail.visitBranch || '').trim();
     const visitLocation = String(detail.visitLocation || '').trim();
     const visitAddress = String(detail.visitAddress || '').trim();
     const visitStatus = String(detail.visitStatus || 'pending_confirmation');
+    const visitStatusReason = String(detail.visitStatusReason || '').trim();
     const visitNotes = String(detail.visitNotes || '').trim();
     const coverageNotes = String(detail.coverageNotes || '').trim();
     const shippingAliases = { not_shipped: 'pending_preparation', in_progress: 'shipped' };
@@ -6814,16 +6948,25 @@ function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
       [deliveryDistrict,120], [deliveryAddress,500], [deliveryMapLink,1000], [orderDetails,2000],
       [deliveryNotes,2000], [giftDetails,2000], [shippingCarrier,100], [trackingNumber,150]
     ];
-    if (lengths.some(([value, max]) => value.length > max)) throw Object.assign(new Error('أحد تفاصيل الزيارة أو التوصيل يتجاوز الحد المسموح.'), { status: 400 });
+    if (visitStatusReason.length > 500 || lengths.some(([value, max]) => value.length > max)) {
+      throw Object.assign(new Error('أحد تفاصيل الزيارة أو التوصيل يتجاوز الحد المسموح.'), { status: 400 });
+    }
     if (deliveryMapLink) {
       let mapUrl;
       try { mapUrl = new URL(deliveryMapLink); } catch {}
       if (!mapUrl || !['http:', 'https:'].includes(mapUrl.protocol)) throw Object.assign(new Error('رابط الموقع يجب أن يبدأ بـ HTTPS أو HTTP.'), { status: 400 });
     }
     if (executionType === 'visit') {
-      const visitTimestamp = Date.parse(`${visitDate}T00:00:00Z`);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || visitDate < startDate || visitDate > endDate || !Number.isFinite(visitTimestamp) || new Date(visitTimestamp).toISOString().slice(0, 10) !== visitDate) {
-        throw Object.assign(new Error('حدد تاريخ زيارة صحيحًا لكل مؤثر داخل فترة الحملة.'), { status: 400 });
+      if (visitTime && !visitDate) {
+        throw Object.assign(new Error('حدد تاريخ الزيارة قبل إدخال وقتها.'), { status: 400 });
+      }
+      if (visitDate) {
+        const visitTimestamp = Date.parse(`${visitDate}T00:00:00Z`);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || !Number.isFinite(visitTimestamp)
+          || new Date(visitTimestamp).toISOString().slice(0, 10) !== visitDate
+          || (startDate && visitDate < startDate) || (endDate && visitDate > endDate)) {
+          throw Object.assign(new Error('تاريخ الزيارة غير صالح أو خارج فترة الحملة.'), { status: 400 });
+        }
       }
     } else if (deliveryDate) {
       const deliveryTimestamp = Date.parse(`${deliveryDate}T00:00:00Z`);
@@ -6841,6 +6984,7 @@ function normalizeCampaignTargets(body, campaignType, startDate, endDate) {
       visitLocation: executionType === 'visit' ? visitLocation : '',
       visitAddress: executionType === 'visit' ? visitAddress : '',
       visitStatus: executionType === 'visit' ? visitStatus : '',
+      visitStatusReason: executionType === 'visit' ? visitStatusReason : '',
       visitNotes: executionType === 'visit' ? visitNotes : '',
       coverageNotes,
       shippingStatus: executionType === 'delivery' ? shippingStatus : '',
@@ -6893,9 +7037,20 @@ function validateCampaignDetails(body) {
     const timestamp = Date.parse(`${value}T00:00:00Z`);
     return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
   };
-  if (!validDate(startDate) || !validDate(endDate) || startDate > endDate) {
+  if ((startDate && !validDate(startDate)) || (endDate && !validDate(endDate))
+    || (startDate && endDate && startDate > endDate)) {
     throw Object.assign(new Error('أدخل تاريخ بداية ونهاية صحيحين للحملة.'), { status: 400 });
   }
+  const optionalCount = (value, label, maximum, allowZero) => {
+    if (value === undefined || value === null || value === '') return null;
+    const count = Number(value);
+    if (!Number.isSafeInteger(count) || count < (allowZero ? 0 : 1) || count > maximum) {
+      throw Object.assign(new Error(`${label} غير صالح.`), { status: 400 });
+    }
+    return count;
+  };
+  const agreedVisits = optionalCount(body.agreedVisits, 'إجمالي الزيارات المتفق عليها', 1000000, true);
+  const weeklyVisitTarget = optionalCount(body.weeklyVisitTarget, 'الهدف الأسبوعي للزيارات', 100000, false);
   const fieldVisibility = campaignType === 'mix'
     ? {
       ...validateCampaignVisibility(body.fieldVisibility, 'visit'),
@@ -6907,8 +7062,20 @@ function validateCampaignDetails(body) {
   return {
     campaignName, companyName, campaignType,
     storedCampaignType: campaignType === 'delivery' ? 'delivery' : 'visit',
-    serviceType, startDate, endDate, schedules: normalizedSchedules, fieldVisibility, qrEnabled
+    serviceType, startDate: startDate || null, endDate: endDate || null, schedules: normalizedSchedules,
+    agreedVisits, weeklyVisitTarget, fieldVisibility, qrEnabled
   };
+}
+
+function recordCampaignVisitStatusChange({
+  campaignId, influencerId, oldStatus, newStatus, source, actor, createdAt, reason = ''
+}) {
+  if (oldStatus === newStatus) return;
+  database.prepare(`INSERT INTO campaign_visit_status_history
+    (id, campaign_id, influencer_id, old_status, new_status, source, actor_user_id, actor_username, reason, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(randomBytes(16).toString('hex'), campaignId, influencerId, oldStatus || null,
+      newStatus, source, actor?.id || null, actor?.username || '', reason, createdAt);
 }
 
 function saveInfluencer(id, record) {
@@ -7391,6 +7558,9 @@ async function handleApi(request, response, url) {
   if (publicDecisionsMatch && method === 'POST') {
     const result = publicCatalog(publicDecisionsMatch[1]);
     if (!result?.catalog) { json(response, result?.expired ? 410 : 404, { error: 'رابط العرض غير متاح.' }); return; }
+    if (result.catalog.decisionsEnabled !== true) {
+      json(response, 409, { error: 'قرارات العميل متاحة لعروض العميل المحتمل فقط.' }); return;
+    }
     const catalogRow = database.prepare(`SELECT id FROM client_catalogs
       WHERE token_hash = ? AND active = 1 AND link_status = 'active'`)
       .get(tokenHash(publicDecisionsMatch[1]));
@@ -7496,6 +7666,9 @@ async function handleApi(request, response, url) {
   if (publicDecisionMatch && method === 'POST') {
     const result = publicCatalog(publicDecisionMatch[1]);
     if (!result?.catalog) { json(response, result?.expired ? 410 : 404, { error: 'رابط العرض غير متاح.' }); return; }
+    if (result.catalog.decisionsEnabled !== true) {
+      json(response, 409, { error: 'قرارات العميل متاحة لعروض العميل المحتمل فقط.' }); return;
+    }
     const body = await readJson(request);
     const influencerId = typeof body.influencerId === 'string' ? body.influencerId : '';
     const decision = String(body.decision || '').trim();
@@ -7683,6 +7856,11 @@ async function handleApi(request, response, url) {
         .run(randomBytes(16).toString('hex'), target.campaignId, target.influencerId,
           actionType, user.id, user.username, checkedAt);
       if (actionType === 'visit') {
+        recordCampaignVisitStatusChange({
+          campaignId: target.campaignId, influencerId: target.influencerId,
+          oldStatus: target.visitStatus, newStatus: 'completed', source: 'qr',
+          actor: user, createdAt: checkedAt, reason: 'تم تسجيل الزيارة بمسح رمز QR.'
+        });
         updateCampaignCollaborationStatus(target.campaignId, target.influencerId, checkedAt);
       }
       database.exec('COMMIT');
@@ -9746,11 +9924,13 @@ async function handleApi(request, response, url) {
     try {
       database.prepare(`INSERT INTO campaigns
         (id, campaign_name, company_name, campaign_type, execution_mode, qr_enabled,
-         service_type, start_date, end_date, field_visibility, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+         service_type, start_date, end_date, agreed_visits, weekly_visit_target,
+         field_visibility, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id, details.campaignName, details.companyName, details.storedCampaignType,
           details.campaignType, Number(details.qrEnabled), details.serviceType,
-          details.startDate, details.endDate, JSON.stringify(details.fieldVisibility), now, now);
+          details.startDate, details.endDate, details.agreedVisits, details.weeklyVisitTarget,
+          JSON.stringify(details.fieldVisibility), now, now);
       const insertSchedule = database.prepare('INSERT INTO campaign_schedule (id, campaign_id, scheduled_at, position) VALUES (?, ?, ?, ?)');
       details.schedules.forEach((scheduledAt, position) => insertSchedule.run(randomBytes(16).toString('hex'), id, scheduledAt, position));
       const insertTarget = database.prepare(`INSERT INTO campaign_targets
@@ -9762,15 +9942,27 @@ async function handleApi(request, response, url) {
          visit_location, shipping_status, shipping_carrier, tracking_number, delivery_date,
          coverage_status, checkin_token)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-      targets.forEach((target, position) => insertTarget.run(
-        id, target.id, position, target.executionType, target.visitDate, target.visitTime, target.visitCity,
-        target.visitBranch, target.visitAddress, target.visitStatus, target.visitNotes,
-        target.coverageNotes, target.recipientName, target.recipientPhone, target.courierContact,
-        target.deliveryCity, target.deliveryDistrict, target.deliveryAddress, target.deliveryMapLink,
-        target.orderDetails, target.deliveryNotes, target.giftDetails, target.visitLocation, target.shippingStatus,
-        target.shippingCarrier, target.trackingNumber, target.deliveryDate, target.coverageStatus,
-        randomBytes(24).toString('base64url')
-      ));
+      targets.forEach((target, position) => {
+        insertTarget.run(
+          id, target.id, position, target.executionType, target.visitDate, target.visitTime, target.visitCity,
+          target.visitBranch, target.visitAddress, target.visitStatus, target.visitNotes,
+          target.coverageNotes, target.recipientName, target.recipientPhone, target.courierContact,
+          target.deliveryCity, target.deliveryDistrict, target.deliveryAddress, target.deliveryMapLink,
+          target.orderDetails, target.deliveryNotes, target.giftDetails, target.visitLocation, target.shippingStatus,
+          target.shippingCarrier, target.trackingNumber, target.deliveryDate, target.coverageStatus,
+          randomBytes(24).toString('base64url')
+        );
+        if (target.executionType === 'visit' && target.visitStatus !== 'pending_confirmation') {
+          if (target.visitStatus === 'completed') {
+            database.prepare(`UPDATE campaign_targets SET visited_at = ? WHERE campaign_id = ? AND influencer_id = ?`)
+              .run(now, id, target.id);
+          }
+          recordCampaignVisitStatusChange({
+            campaignId: id, influencerId: target.id, oldStatus: null, newStatus: target.visitStatus,
+            source: 'manual', actor: user, createdAt: now, reason: target.visitStatusReason
+          });
+        }
+      });
       upsertCampaignCollaborations({
         id, campaignName: details.campaignName, clientName: details.companyName
       }, targets, now);
@@ -9817,10 +10009,11 @@ async function handleApi(request, response, url) {
     try {
       database.prepare(`UPDATE campaigns SET campaign_name = ?, company_name = ?, campaign_type = ?,
         execution_mode = ?, qr_enabled = ?, service_type = ?, start_date = ?, end_date = ?, active = ?,
-        field_visibility = ?, updated_at = ? WHERE id = ?`)
+        agreed_visits = ?, weekly_visit_target = ?, field_visibility = ?, updated_at = ? WHERE id = ?`)
         .run(details.campaignName, details.companyName, details.storedCampaignType, details.campaignType,
           Number(details.qrEnabled), details.serviceType, details.startDate, details.endDate,
           Number(body.active === undefined ? Boolean(existingCampaign.active) : body.active),
+          details.agreedVisits, details.weeklyVisitTarget,
           JSON.stringify(details.fieldVisibility), new Date().toISOString(), id);
       if (details.schedules.length) {
         if (details.schedules.length > 100 || details.schedules.includes(null)) throw Object.assign(new Error('المواعيد القديمة تحتوي قيمة غير صالحة.'), { status: 400 });
@@ -9869,7 +10062,8 @@ async function handleApi(request, response, url) {
           tracking_number = excluded.tracking_number, delivery_date = excluded.delivery_date,
           coverage_status = excluded.coverage_status`);
       targets.forEach((target, position) => {
-        const current = database.prepare('SELECT checkin_token FROM campaign_targets WHERE campaign_id = ? AND influencer_id = ?').get(id, target.id);
+        const current = database.prepare(`SELECT checkin_token, visit_status AS visitStatus
+          FROM campaign_targets WHERE campaign_id = ? AND influencer_id = ?`).get(id, target.id);
         upsertTarget.run(
           id, target.id, position, target.executionType, target.visitDate, target.visitTime, target.visitCity,
           target.visitBranch, target.visitAddress, target.visitStatus, target.visitNotes,
@@ -9879,6 +10073,21 @@ async function handleApi(request, response, url) {
           target.shippingStatus, target.shippingCarrier, target.trackingNumber, target.deliveryDate,
           target.coverageStatus, current?.checkin_token || randomBytes(24).toString('base64url')
         );
+        if (target.executionType === 'visit' && current?.visitStatus !== target.visitStatus) {
+          const changedAt = new Date().toISOString();
+          if (target.visitStatus === 'completed') {
+            database.prepare(`UPDATE campaign_targets SET visited_at = COALESCE(visited_at, ?)
+              WHERE campaign_id = ? AND influencer_id = ?`).run(changedAt, id, target.id);
+          } else if (current?.visitStatus === 'completed') {
+            database.prepare(`UPDATE campaign_targets SET visited_at = NULL
+              WHERE campaign_id = ? AND influencer_id = ?`).run(id, target.id);
+          }
+          recordCampaignVisitStatusChange({
+            campaignId: id, influencerId: target.id, oldStatus: current?.visitStatus || null,
+            newStatus: target.visitStatus, source: 'manual', actor: user, createdAt: changedAt,
+            reason: target.visitStatusReason
+          });
+        }
       });
       upsertCampaignCollaborations({
         id, campaignName: details.campaignName, clientName: details.companyName
@@ -9893,6 +10102,21 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  const campaignVisitHistoryMatch = pathname.match(/^\/api\/campaigns\/([a-f0-9]{32})\/targets\/([a-f0-9]{32})\/visit-history$/);
+  if (campaignVisitHistoryMatch && method === 'GET') {
+    if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'سجل الزيارات متاح للمدير والمحرر.' }); return; }
+    const [, campaignId, influencerId] = campaignVisitHistoryMatch;
+    const target = database.prepare(`SELECT 1 FROM campaign_targets
+      WHERE campaign_id = ? AND influencer_id = ? AND execution_type = 'visit'`).get(campaignId, influencerId);
+    if (!target) { json(response, 404, { error: 'الزيارة غير موجودة.' }); return; }
+    const history = database.prepare(`SELECT old_status AS oldStatus, new_status AS newStatus,
+      source, actor_username AS actorUsername, reason, created_at AS createdAt
+      FROM campaign_visit_status_history WHERE campaign_id = ? AND influencer_id = ?
+      ORDER BY created_at DESC, id DESC`).all(campaignId, influencerId);
+    json(response, 200, { history });
+    return;
+  }
+
   const campaignTargetMatch = pathname.match(/^\/api\/campaigns\/([a-f0-9]{32})\/targets\/([a-f0-9]{32})$/);
   if (campaignTargetMatch && method === 'PATCH') {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'تعديل حالة مؤثر في الحملة متاح للمدير والمحرر.' }); return; }
@@ -9901,7 +10125,8 @@ async function handleApi(request, response, url) {
     const updates = [];
     const values = [];
     const campaign = database.prepare(`SELECT c.campaign_type, c.execution_mode, c.start_date, c.end_date,
-        ct.execution_type AS executionType
+        ct.execution_type AS executionType, ct.visit_status AS visitStatus,
+        ct.visit_date AS visitDate, ct.visit_time AS visitTime
       FROM campaigns c JOIN campaign_targets ct ON ct.campaign_id = c.id
       WHERE c.id = ? AND ct.influencer_id = ?`).get(campaignId, influencerId);
     if (!campaign) { json(response, 404, { error: 'الكامبين غير موجود.' }); return; }
@@ -9970,20 +10195,30 @@ async function handleApi(request, response, url) {
       }
       updates.push('visit_status = ?'); values.push(body.visitStatus);
     }
+    const visitStatusReason = String(body.visitStatusReason || '').trim();
+    if (visitStatusReason.length > 500) { json(response, 400, { error: 'سبب تعديل الحالة أطول من الحد المسموح.' }); return; }
     if (body.visitDate !== undefined) {
       const visitDate = String(body.visitDate || '');
       const visitTimestamp = Date.parse(`${visitDate}T00:00:00Z`);
       const validVisitDate = /^\d{4}-\d{2}-\d{2}$/.test(visitDate) && Number.isFinite(visitTimestamp) && new Date(visitTimestamp).toISOString().slice(0, 10) === visitDate;
-      if (campaign.executionType === 'visit' && (!validVisitDate || visitDate < campaign.start_date || visitDate > campaign.end_date)) {
+      if (campaign.executionType === 'visit' && visitDate
+        && (!validVisitDate || (campaign.start_date && visitDate < campaign.start_date)
+          || (campaign.end_date && visitDate > campaign.end_date))) {
         json(response, 400, { error: 'تاريخ الزيارة يجب أن يكون داخل فترة الحملة.' }); return;
       }
       if (campaign.executionType !== 'visit') { json(response, 400, { error: 'تاريخ الزيارة غير متاح لحملة التوصيل.' }); return; }
       updates.push('visit_date = ?'); values.push(visitDate || null);
+      if (!visitDate && body.visitTime === undefined) updates.push('visit_time = NULL');
     }
     if (body.visitTime !== undefined) {
       const visitTime = String(body.visitTime || '').trim();
       if (campaign.executionType !== 'visit' || (visitTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(visitTime))) {
         json(response, 400, { error: 'وقت الزيارة غير صالح.' }); return;
+      }
+      const effectiveVisitDate = body.visitDate !== undefined
+        ? String(body.visitDate || '').trim() : String(campaign.visitDate || '').trim();
+      if (visitTime && !effectiveVisitDate) {
+        json(response, 400, { error: 'حدد تاريخ الزيارة قبل إدخال وقتها.' }); return;
       }
       updates.push('visit_time = ?'); values.push(visitTime || null);
     }
@@ -10017,6 +10252,19 @@ async function handleApi(request, response, url) {
       if (!result.changes) {
         database.exec('ROLLBACK');
         json(response, 404, { error: 'المؤثر غير موجود في هذه الحملة.' }); return;
+      }
+      if (body.visitStatus !== undefined && body.visitStatus !== campaign.visitStatus) {
+        if (body.visitStatus === 'completed') {
+          database.prepare(`UPDATE campaign_targets SET visited_at = COALESCE(visited_at, ?)
+            WHERE campaign_id = ? AND influencer_id = ?`).run(new Date().toISOString(), campaignId, influencerId);
+        } else if (campaign.visitStatus === 'completed') {
+          database.prepare(`UPDATE campaign_targets SET visited_at = NULL
+            WHERE campaign_id = ? AND influencer_id = ?`).run(campaignId, influencerId);
+        }
+        recordCampaignVisitStatusChange({
+          campaignId, influencerId, oldStatus: campaign.visitStatus, newStatus: body.visitStatus,
+          source: 'manual', actor: user, createdAt: new Date().toISOString(), reason: visitStatusReason
+        });
       }
       updateCampaignCollaborationStatus(campaignId, influencerId, new Date().toISOString());
       database.exec('COMMIT');
@@ -11260,7 +11508,8 @@ async function handleApi(request, response, url) {
   if (catalogInfluencerMatch && method === 'GET') {
     if (!canManageData(user)) { json(response, 403, { error: 'عرض أعضاء القائمة متاح للمدير والمحرر.' }); return; }
     const catalogId = catalogInfluencerMatch[1];
-    if (!database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId)) {
+    const catalog = database.prepare('SELECT id, offer_type AS offerType FROM client_catalogs WHERE id = ?').get(catalogId);
+    if (!catalog) {
       json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
     }
     const influencerIds = database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ? ORDER BY position')
@@ -11269,47 +11518,126 @@ async function handleApi(request, response, url) {
     const accountVisibility = Object.fromEntries(records.map((record) => [
       record.id, catalogAccountVisibilityMap(catalogId, record.id, record)
     ]));
-    json(response, 200, { influencerIds, accountVisibility });
+    const visitSchedules = catalog.offerType === 'visits'
+      ? Object.fromEntries(database.prepare(`SELECT influencer_id AS influencerId,
+          visit_date AS visitDate, start_time AS startTime, place_name AS placeName,
+          visit_branch AS branch, visit_city AS city, visit_details AS details
+        FROM client_offer_visits WHERE offer_id = ?
+        ORDER BY CASE WHEN visit_date <> '' AND start_time <> '' THEN 0 ELSE 1 END,
+          visit_date, start_time`).all(catalogId)
+        .map((visit) => [visit.influencerId, visit]))
+      : {};
+    json(response, 200, { influencerIds, accountVisibility, visitSchedules });
+    return;
+  }
+
+  const catalogMemberRemovalMatch = pathname.match(/^\/api\/client-catalogs\/([a-f0-9]{32})\/influencers\/([a-f0-9]{32})$/);
+  if (catalogMemberRemovalMatch && method === 'DELETE') {
+    if (!canManageData(user)) { json(response, 403, { error: 'إزالة مؤثر من العرض متاحة للمدير والمحرر.' }); return; }
+    const [, catalogId, influencerId] = catalogMemberRemovalMatch;
+    if (!database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId)) {
+      json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
+    }
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      removeClientCatalogMember(catalogId, influencerId);
+      const now = new Date().toISOString();
+      database.prepare('UPDATE client_catalogs SET updated_at = ? WHERE id = ?').run(now, catalogId);
+      database.prepare('UPDATE client_offers SET updated_at = ? WHERE id = ?').run(now, catalogId);
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+    json(response, 200, { ok: true, catalog: clientCatalogSummaries().find((item) => item.id === catalogId) });
     return;
   }
 
   if (catalogInfluencerMatch && method === 'POST') {
     if (!canManageData(user)) { json(response, 403, { error: 'إضافة مؤثرين إلى العرض متاحة للمدير والمحرر.' }); return; }
     const catalogId = catalogInfluencerMatch[1];
-    if (!database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId)) {
+    const catalog = database.prepare('SELECT id, offer_type AS offerType FROM client_catalogs WHERE id = ?').get(catalogId);
+    if (!catalog) {
       json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
     }
     const body = await readJson(request);
-    if (!Array.isArray(body.influencerIds) || body.influencerIds.length > 5000) {
+    if (!Array.isArray(body.influencerIds) || body.influencerIds.length > 5000
+      || (body.removeInfluencerIds !== undefined
+        && (!Array.isArray(body.removeInfluencerIds) || body.removeInfluencerIds.length > 5000))) {
       json(response, 400, { error: 'قائمة المؤثرين غير صالحة أو تتجاوز 5000 سجل.' }); return;
     }
     const influencerIds = [...new Set(body.influencerIds.filter((id) => typeof id === 'string'))];
-    if (!influencerIds.length) { json(response, 400, { error: 'اختر مؤثرًا واحدًا على الأقل.' }); return; }
+    const removeInfluencerIds = [...new Set((body.removeInfluencerIds || []).filter((id) => typeof id === 'string'))];
+    if (!influencerIds.length && !removeInfluencerIds.length) {
+      json(response, 400, { error: 'اختر مؤثرًا واحدًا على الأقل.' }); return;
+    }
+    if (influencerIds.some((id) => removeInfluencerIds.includes(id))) {
+      json(response, 400, { error: 'لا يمكن إضافة المؤثر وإزالته في الطلب نفسه.' }); return;
+    }
     const found = getInfluencersByIds(influencerIds);
     if (found.missingIds.length) { json(response, 400, { error: 'تعذر العثور على بعض المؤثرين المختارين؛ لم تتم إضافة أي مؤثر.' }); return; }
     let accountVisibility;
     try { accountVisibility = validateCatalogAccountVisibility(body.accountVisibility, influencerIds, found.rows); }
     catch (error) { json(response, error.status || 400, { error: error.message }); return; }
+    let visitAssignments = [];
+    if (body.visits !== undefined) {
+      if (catalog.offerType !== 'visits' || !Array.isArray(body.visits)) {
+        json(response, 400, { error: 'تفاصيل الجدولة متاحة فقط لعروض الزيارات.' }); return;
+      }
+      const visitIds = new Set();
+      try {
+        visitAssignments = body.visits.map((visit) => {
+          const influencerId = String(visit?.influencerId || '');
+          if (!influencerIds.includes(influencerId) || visitIds.has(influencerId)) {
+            throw Object.assign(new Error('تتضمن الجدولة مؤثرًا غير محدد أو مكررًا.'), { status: 400 });
+          }
+          visitIds.add(influencerId);
+          return { influencerId, ...normalizeClientOfferVisit(visit) };
+        });
+      } catch (error) {
+        json(response, error.status || 400, { error: error.message }); return;
+      }
+    }
     const existingIds = new Set(database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?')
       .all(catalogId).map((row) => row.influencer_id));
+    if (removeInfluencerIds.some((id) => !existingIds.has(id))) {
+      json(response, 400, { error: 'لا يمكن إزالة مؤثر غير موجود في هذا العرض.' }); return;
+    }
     let position = Number(database.prepare('SELECT COALESCE(MAX(position), -1) AS position FROM client_catalog_items WHERE catalog_id = ?').get(catalogId).position) + 1;
     let added = 0;
+    const now = new Date().toISOString();
     database.exec('BEGIN IMMEDIATE');
     try {
+      let removed = 0;
+      for (const influencerId of removeInfluencerIds) {
+        removed += removeClientCatalogMember(catalogId, influencerId);
+      }
       const insert = database.prepare('INSERT OR IGNORE INTO client_catalog_items (catalog_id, influencer_id, position) VALUES (?, ?, ?)');
       for (const influencerId of influencerIds) {
         if (existingIds.has(influencerId)) continue;
         if (insert.run(catalogId, influencerId, position).changes) { added += 1; position += 1; }
       }
+      const catalogMembers = database.prepare(`SELECT influencer_id AS influencerId, position
+        FROM client_catalog_items WHERE catalog_id = ? ORDER BY position`).all(catalogId);
+      const insertMember = database.prepare(`INSERT OR IGNORE INTO client_offer_influencers
+        (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
+      for (const member of catalogMembers) {
+        insertMember.run(`${catalogId}:${member.influencerId}`, catalogId,
+          member.influencerId, member.position, now);
+      }
+      for (const visit of visitAssignments) {
+        saveClientOfferVisit(catalogId, visit.influencerId, visit, now);
+      }
       saveCatalogAccountVisibility(catalogId, accountVisibility, found.rows);
-      database.prepare('UPDATE client_catalogs SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), catalogId);
+      database.prepare('UPDATE client_catalogs SET updated_at = ? WHERE id = ?').run(now, catalogId);
+      database.prepare('UPDATE client_offers SET updated_at = ? WHERE id = ?').run(now, catalogId);
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
       throw error;
     }
     json(response, 200, {
-      added, alreadyInOffer: influencerIds.length - added,
+      added, removed: removeInfluencerIds.length, alreadyInOffer: influencerIds.length - added,
       catalog: clientCatalogSummaries().find((item) => item.id === catalogId)
     });
     return;
@@ -11390,6 +11718,23 @@ async function handleApi(request, response, url) {
     }
     const found = getInfluencersByIds(influencerIds);
     if (found.missingIds.length) { json(response, 400, { error: 'بعض المؤثرين المحددين لم يعودوا موجودين.' }); return; }
+    const visitAssignments = new Map();
+    if (offerType === 'visits') {
+      if (details.visits !== undefined && !Array.isArray(details.visits)) {
+        json(response, 400, { error: 'قائمة مواعيد الزيارات غير صالحة.' }); return;
+      }
+      try {
+        for (const visit of details.visits || []) {
+          const influencerId = String(visit?.influencerId || '');
+          if (!influencerIds.includes(influencerId) || visitAssignments.has(influencerId)) {
+            throw Object.assign(new Error('تتضمن الجدولة مؤثرًا غير محدد أو مكررًا.'), { status: 400 });
+          }
+          visitAssignments.set(influencerId, normalizeClientOfferVisit(visit));
+        }
+      } catch (error) {
+        json(response, error.status || 400, { error: error.message }); return;
+      }
+    }
     const catalogId = randomBytes(16).toString('hex');
     const token = offerStatus === 'published' ? randomBytes(32).toString('base64url') : '';
     const tokenCiphertext = token ? encryptLinkToken(token) : null;
@@ -11422,22 +11767,10 @@ async function handleApi(request, response, url) {
         (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
       influencerIds.forEach((id, position) =>
         insertUnifiedMember.run(`${catalogId}:${id}`, catalogId, id, position, now));
-      if (offerType === 'visits' && Array.isArray(details.visits)) {
-        const insertVisit = database.prepare(`INSERT OR IGNORE INTO client_offer_visits
-          (id,offer_id,influencer_id,visit_date,start_time,end_time,place_name,status_override,
-           confirmed_at,confirmation_source,internal_note,created_at,updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-        for (const visit of details.visits) {
-          if (!influencerIds.includes(visit.influencerId)) continue;
-          const visitDate = String(visit.visitDate || '').trim();
-          const startTime = String(visit.startTime || '').trim();
-          const placeName = String(visit.placeName || '').trim();
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate)
-            || !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime) || !placeName) {
-            throw Object.assign(new Error('أكمل تاريخ ووقت ومكان كل زيارة.'), { status: 400 });
-          }
-          insertVisit.run(randomBytes(16).toString('hex'), catalogId, visit.influencerId,
-            visitDate, startTime, null, placeName, null, null, '', '', now, now);
+      if (offerType === 'visits') {
+        for (const influencerId of influencerIds) {
+          saveClientOfferVisit(catalogId, influencerId,
+            visitAssignments.get(influencerId) || normalizeClientOfferVisit(), now);
         }
       }
       if (offerType === 'delivery' && Array.isArray(details.delivery)) {

@@ -80,7 +80,11 @@
         videoFallback: 'قد يكون الفيديو خاصًا أو لا يسمح بالتضمين. يمكنك فتحه مباشرة على YouTube.',
         openVideo: 'فتح على YouTube', date: 'التاريخ', time: 'الوقت', city: 'المدينة',
         branch: 'الفرع', address: 'العنوان', platform: 'المنصة', username: 'الحساب',
-        status: 'الحالة', upcoming: 'قادمة', completed: 'تمت', cancelled: 'ملغاة',
+        status: 'الحالة', upcoming: 'مجدولة', completed: 'تمت الزيارة', cancelled: 'ملغاة',
+        notDone: 'لم تتم الزيارة', agreed: 'الزيارات المتفق عليها', scheduled: 'الزيارات المجدولة',
+        completedCount: 'الزيارات المنفذة', remaining: 'المتبقي غير المجدول',
+        cancelledCount: 'الزيارات الملغاة', notDoneCount: 'الزيارات التي لم تتم',
+        weeklyTarget: 'المستهدف أسبوعيًا', campaignPeriod: 'فترة الحملة', completedAt: 'وقت التنفيذ',
         followers: 'المتابعون', price: 'التكلفة', serviceInfluencer: 'تعاون مع مؤثرين',
         serviceUGC: 'إنتاج محتوى UGC', serviceMixed: 'تعاون مختلط',
         visitsTitle: 'مواعيد الزيارات', visitsDescription: 'جدول الزيارات حسب اليوم والوقت.',
@@ -106,7 +110,11 @@
         videoFallback: 'This video may be private or may not allow embedding. You can open it directly on YouTube.',
         openVideo: 'Open on YouTube', date: 'Date', time: 'Time', city: 'City',
         branch: 'Branch', address: 'Address', platform: 'Platform', username: 'Account',
-        status: 'Status', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled',
+        status: 'Status', upcoming: 'Scheduled', completed: 'Completed', cancelled: 'Cancelled',
+        notDone: 'Not completed', agreed: 'Agreed visits', scheduled: 'Scheduled visits',
+        completedCount: 'Visits completed', remaining: 'Unscheduled remaining',
+        cancelledCount: 'Cancelled visits', notDoneCount: 'Not completed visits',
+        weeklyTarget: 'Weekly target', campaignPeriod: 'Campaign period', completedAt: 'Completed at',
         followers: 'Followers', price: 'Cost', serviceInfluencer: 'Influencer collaboration',
         serviceUGC: 'UGC content production', serviceMixed: 'Mixed collaboration',
         visitsTitle: 'Visit schedule', visitsDescription: 'Visits grouped by date and time.',
@@ -476,12 +484,18 @@
       company.textContent = visitsMode ? result.campaign.clientCompany || '' : result.campaign.company || '';
       const meta = document.createElement('div'); meta.className = 'intro-meta hero-stats';
       if (visitsMode) {
-        if (result.presentation.packageVisitsCount !== null) {
-          const progress = document.createElement('span'); progress.className = 'chip';
-          progress.textContent = words.packageProgress
-            .replace('{completed}', new Intl.NumberFormat(currentLanguage).format(result.presentation.packageVisitsCompleted || 0))
-            .replace('{total}', new Intl.NumberFormat(currentLanguage).format(result.presentation.packageVisitsCount));
-          meta.append(progress);
+        const progress = result.presentation.visitProgress || {};
+        const number = (value) => new Intl.NumberFormat(currentLanguage).format(value || 0);
+        addChip(meta, words.agreed, progress.agreed === null ? '' : number(progress.agreed));
+        addChip(meta, words.scheduled, number(progress.scheduled));
+        addChip(meta, words.completedCount, number(progress.completed));
+        addChip(meta, words.remaining, progress.remaining === null ? '' : number(progress.remaining));
+        if (progress.cancelled) addChip(meta, words.cancelledCount, number(progress.cancelled));
+        if (progress.notDone) addChip(meta, words.notDoneCount, number(progress.notDone));
+        if (progress.weeklyTarget !== null && progress.weeklyTarget !== undefined) addChip(meta, words.weeklyTarget, number(progress.weeklyTarget));
+        if (progress.startDate || progress.endDate) {
+          const period = [progress.startDate, progress.endDate].filter(Boolean).map(formattedVisitDate).join(' — ');
+          addChip(meta, words.campaignPeriod, period);
         }
       } else {
         addChip(meta, words.type, translateServiceType(result.campaign.serviceType));
@@ -568,10 +582,18 @@
               const statusLabel = {
                 pending_confirmation: words.upcoming,
                 confirmed: words.upcoming,
+                scheduled: words.upcoming,
                 completed: words.completed,
+                not_done: words.notDone,
                 cancelled: words.cancelled
               }[target.visitStatus] || words.upcoming;
               addChip(details, words.status, statusLabel);
+              if (target.visitStatus === 'completed' && target.visitCompletedAt) {
+                const completedAt = new Intl.DateTimeFormat(currentLanguage, {
+                  timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short'
+                }).format(new Date(target.visitCompletedAt));
+                addChip(details, words.completedAt, completedAt);
+              }
               card.append(avatar, identity, details); list.append(card);
             }
             group.append(list); section.append(group);

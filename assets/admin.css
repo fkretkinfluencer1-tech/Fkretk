@@ -336,6 +336,12 @@
     #catalog-visit-rows, #catalog-delivery-rows { display:grid; gap:10px; }
     .catalog-type-detail-row { display:grid; grid-template-columns:minmax(150px,1fr) repeat(3,minmax(130px,1fr)); gap:10px; align-items:end; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--white); }
     .catalog-type-detail-row label { display:grid; gap:5px; }
+    #catalog-visit-rows .catalog-type-detail-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .catalog-visit-influencer { display:grid; gap:4px; align-self:center; min-width:0; }
+    .catalog-visit-influencer strong { overflow-wrap:anywhere; }
+    .catalog-visit-influencer small { color:var(--muted); font-size:var(--fk-text-xs); font-weight:700; }
+    .catalog-visit-influencer small.is-scheduled { color:var(--green); }
+    .catalog-visit-extra { grid-column:span 2; }
     #catalog-delivery-rows .catalog-type-detail-row { grid-template-columns:minmax(150px,1fr) repeat(2,minmax(130px,1fr)); }
     .catalog-work-selection h3 { margin: 0; font-size: var(--fk-text-sm); }
     .catalog-work-toggle { display: inline-flex; width: fit-content; align-items: center; gap: 9px; color: var(--ink); font-size: var(--fk-text-xs); font-weight: 700; }
@@ -853,7 +859,8 @@ html[data-theme="dark"] ::selection {
       .field-control { flex: 1; }
     }
     @media (max-width: 560px) {
-      .catalog-type-detail-row, #catalog-delivery-rows .catalog-type-detail-row { grid-template-columns:1fr; }
+      .catalog-type-detail-row, #catalog-delivery-rows .catalog-type-detail-row, #catalog-visit-rows .catalog-type-detail-row { grid-template-columns:1fr; }
+      .catalog-visit-extra { grid-column:auto; }
       .database-filter-panel[open] .filters { width: min(860px, calc(100vw - 56px)); }
       #table-wrap { overflow: visible; }
       #table-wrap table { display: block; white-space: normal; }

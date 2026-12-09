@@ -7,7 +7,7 @@
   <meta name="description" content="عرض خاص لمجموعة مختارة من المؤثرين">
   <link id="brand-favicon" rel="icon" type="image/svg+xml" href="/assets/fikratak-favicon.svg?v=2.0.4">
   <title>عرض المؤثرين</title>
-  <link rel="stylesheet" href="/assets/client.css?v=2.0.4">
+  <link rel="stylesheet" href="/assets/client.css?v=2.0.5">
   <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.4">
 </head>
 <body class="presentation-enter">
@@ -34,10 +34,33 @@
         <div><strong id="hero-follower-count">0</strong><span>إجمالي المتابعين</span></div>
         <div><strong id="hero-city-count">0</strong><span>عدد المدن</span></div>
       </div>
+      <div class="visit-hero-stats" id="visit-hero-stats" aria-label="ملخص الزيارات" hidden>
+        <div><strong id="visit-creator-count">0</strong><span>مؤثر مجدول</span></div>
+        <div><strong id="visit-total-count">0</strong><span>زيارة</span></div>
+        <div><strong id="visit-days-count">0</strong><span>يوم حملة</span></div>
+      </div>
     </div>
   </header>
 
   <main>
+    <section class="visit-schedule" id="visit-schedule" aria-labelledby="visit-schedule-title" hidden>
+      <div class="visit-schedule-heading">
+        <span class="visit-schedule-kicker">جدول الحملة</span>
+        <h2 id="visit-schedule-title">مواعيد الزيارات</h2>
+        <p id="visit-schedule-intro">اختر يومًا للاطلاع على الزيارات المجدولة.</p>
+      </div>
+      <nav class="visit-day-tabs" id="visit-day-tabs" aria-label="أيام الزيارات"></nav>
+      <div class="visit-day-heading">
+        <div><span id="visit-selected-weekday"></span><h3 id="visit-selected-date"></h3></div>
+        <span class="visit-day-count" id="visit-selected-count"></span>
+      </div>
+      <div class="visit-cards" id="visit-cards" aria-live="polite"></div>
+      <div class="visit-empty-state" id="visit-empty-state" hidden>
+        <span class="visit-empty-icon" aria-hidden="true">◷</span>
+        <h3>لا توجد زيارات مجدولة لهذا اليوم</h3>
+        <p>سيظهر الجدول هنا عند تحديد مواعيد الزيارات.</p>
+      </div>
+    </section>
     <section class="decision-summary" id="decision-summary" aria-label="ملخص القرارات">
       <div class="decision-summary-counts">
         <span class="summary-count accepted"><strong id="accepted-count">0</strong> مقبول</span>
@@ -143,6 +166,7 @@
     let selectedWorkPlayer = null;
     let youtubeIframeApiPromise = null;
     let selectedWorkVideoTrigger = null;
+    let selectedVisitDate = '';
     const revealObserver = 'IntersectionObserver' in window
       ? new IntersectionObserver((entries, observer) => {
         for (const entry of entries) {
@@ -207,6 +231,18 @@
         brandTagline: 'حلول التسويق بالمؤثرين',
         preparedFor: 'عرض مُعدّ خصيصًا لـ',
         intro: 'مجموعة مختارة من المؤثرين وحساباتهم، أُعدّت لتناسب أهداف حملتكم.',
+        visitIntro: 'جدول الزيارات المعتمدة للحملة، مرتب حسب اليوم والوقت في المملكة العربية السعودية.',
+        visitScheduleIntro: 'اختر يومًا للاطلاع على الزيارات المجدولة لذلك التاريخ.',
+        visitScheduleTitle: 'جدول الزيارات',
+        scheduledCreators: 'مؤثر مجدول',
+        visitsLabel: 'زيارة',
+        campaignDays: 'يوم حملة',
+        visitLabel: 'موعد الزيارة',
+        locationDetails: 'تفاصيل الزيارة',
+        noVisits: 'لا توجد زيارات مجدولة',
+        noVisitsDescription: 'سيظهر الجدول هنا عند تحديد مواعيد الزيارات.',
+        visitCount: 'زيارة',
+        visitsCount: 'زيارات',
         listTitle: 'المؤثرون المرشحون',
         listSubtitle: 'تعرّفوا على الحسابات المرشحة وراجعوا تفاصيلها قبل اعتماد اختياراتكم.',
         coverageEyebrow: 'الأعمال والتغطية',
@@ -280,6 +316,18 @@
         brandTagline: 'Influencer marketing solutions',
         preparedFor: 'Prepared especially for',
         intro: 'A curated selection of creators and social accounts, prepared around your campaign goals.',
+        visitIntro: 'The confirmed campaign schedule, organized by date and local Saudi time.',
+        visitScheduleIntro: 'Choose a day to view its scheduled visits.',
+        visitScheduleTitle: 'Visit schedule',
+        scheduledCreators: 'scheduled creators',
+        visitsLabel: 'visits',
+        campaignDays: 'campaign days',
+        visitLabel: 'Visit time',
+        locationDetails: 'Visit details',
+        noVisits: 'No visits scheduled for this day',
+        noVisitsDescription: 'Scheduled visits will appear here once dates and times are set.',
+        visitCount: 'visit',
+        visitsCount: 'visits',
         listTitle: 'Recommended creators',
         listSubtitle: 'Explore the selected profiles and review their details before confirming your choices.',
         coverageEyebrow: 'Portfolio · Coverage',
@@ -434,9 +482,16 @@
       const coverageSubtitle = document.querySelector('#coverage-subtitle');
       const coverageCountLabel = document.querySelector('#coverage-count-label');
       const companyIdentity = document.querySelector('#company-identity');
+      const visitScheduleTitle = document.querySelector('#visit-schedule-title');
+      const visitScheduleIntro = document.querySelector('#visit-schedule-intro');
+      const visitEmptyTitle = document.querySelector('#visit-empty-state h3');
+      const visitEmptyDescription = document.querySelector('#visit-empty-state p');
+      const visitsPresentation = catalogSettings.offerType === 'visits';
+      document.querySelector('#visit-hero-stats').hidden = !visitsPresentation;
+      document.querySelector('.client-hero-stats').hidden = visitsPresentation;
       if (brandName) brandName.textContent = clientText('brandName');
       if (brandTagline) brandTagline.textContent = clientText('brandTagline');
-      if (intro) intro.textContent = clientText('intro');
+      if (intro) intro.textContent = clientText(visitsPresentation ? 'visitIntro' : 'intro');
       if (listTitle) listTitle.textContent = clientText('listTitle');
       if (listSubtitle) listSubtitle.textContent = clientText('listSubtitle');
       if (footer) footer.textContent = clientText('footer');
@@ -447,6 +502,14 @@
       if (coverageTitle) coverageTitle.textContent = clientText('coverageTitle');
       if (coverageSubtitle) coverageSubtitle.textContent = clientText('coverageSubtitle');
       if (coverageCountLabel) coverageCountLabel.textContent = clientText('coverageCount');
+      if (visitScheduleTitle) visitScheduleTitle.textContent = clientText('visitScheduleTitle');
+      if (visitScheduleIntro) visitScheduleIntro.textContent = clientText('visitScheduleIntro');
+      if (visitEmptyTitle) visitEmptyTitle.textContent = clientText('noVisits');
+      if (visitEmptyDescription) visitEmptyDescription.textContent = clientText('noVisitsDescription');
+      document.querySelector('#visit-creator-count').nextElementSibling.textContent = clientText('scheduledCreators');
+      document.querySelector('#visit-total-count').nextElementSibling.textContent = clientText('visitsLabel');
+      document.querySelector('#visit-days-count').nextElementSibling.textContent = clientText('campaignDays');
+      document.body.dataset.offerType = catalogSettings.offerType;
       if (companyIdentity) {
         companyIdentity.textContent = catalogClientName ? `${clientText('preparedFor')} ${catalogClientName}` : '';
         companyIdentity.hidden = !catalogClientName;
@@ -747,6 +810,124 @@
       sendButton.textContent = clientText('sendDecisions');
       sendButton.disabled = !influencers.some((influencer) => influencer.decision !== influencer.savedDecision)
         || decisionRequests.size > 0;
+    }
+
+    function visitDateLabel(date, options) {
+      const parsed = new Date(`${date}T12:00:00.000Z`);
+      return Number.isNaN(parsed.getTime()) ? '' : new Intl.DateTimeFormat(
+        clientLanguage === 'ar' ? 'ar-SA' : 'en-GB',
+        { calendar: 'gregory', numberingSystem: clientLanguage === 'ar' ? 'arab' : 'latn', timeZone: 'Asia/Riyadh', ...options }
+      ).format(parsed);
+    }
+
+    function renderVisitSchedule() {
+      const section = document.querySelector('#visit-schedule');
+      const tabs = document.querySelector('#visit-day-tabs');
+      const cards = document.querySelector('#visit-cards');
+      const empty = document.querySelector('#visit-empty-state');
+      const days = new Map();
+      let totalVisits = 0;
+      for (const influencer of influencers) {
+        for (const visit of Array.isArray(influencer.visits) ? influencer.visits : []) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(visit.visitDate || ''))
+            || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(visit.startTime || ''))) continue;
+          const date = new Date(`${visit.visitDate}T12:00:00.000Z`);
+          if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== visit.visitDate) continue;
+          const entries = days.get(visit.visitDate) || [];
+          entries.push({ influencer, visit });
+          days.set(visit.visitDate, entries);
+          totalVisits += 1;
+        }
+      }
+      const sortedDays = [...days.keys()].sort();
+      const scheduledCreators = new Set([...days.values()].flat().map(({ influencer }) => influencer.influencerId));
+      document.querySelector('#visit-creator-count').textContent = new Intl.NumberFormat(clientLanguage).format(scheduledCreators.size);
+      document.querySelector('#visit-total-count').textContent = new Intl.NumberFormat(clientLanguage).format(totalVisits);
+      document.querySelector('#visit-days-count').textContent = new Intl.NumberFormat(clientLanguage).format(sortedDays.length);
+      if (!sortedDays.includes(selectedVisitDate)) selectedVisitDate = sortedDays[0] || '';
+      tabs.replaceChildren();
+      for (const date of sortedDays) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'visit-day-tab';
+        button.setAttribute('aria-pressed', String(date === selectedVisitDate));
+        button.setAttribute('aria-label', `${visitDateLabel(date, { weekday: 'long', day: 'numeric', month: 'long' })} · ${days.get(date).length}`);
+        const weekday = document.createElement('span');
+        weekday.className = 'visit-day-name';
+        weekday.textContent = visitDateLabel(date, { weekday: 'long' });
+        const day = document.createElement('span');
+        day.className = 'visit-day-date';
+        day.textContent = visitDateLabel(date, { day: 'numeric', month: 'long' });
+        const count = document.createElement('span');
+        count.className = 'visit-day-visits';
+        count.textContent = `${new Intl.NumberFormat(clientLanguage).format(days.get(date).length)} ${clientText(days.get(date).length === 1 ? 'visitCount' : 'visitsCount')}`;
+        button.append(weekday, day, count);
+        button.addEventListener('click', () => {
+          selectedVisitDate = date;
+          renderVisitSchedule();
+          document.querySelector('.visit-day-tab[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        });
+        tabs.append(button);
+      }
+      cards.replaceChildren();
+      section.hidden = false;
+      const entries = days.get(selectedVisitDate) || [];
+      document.querySelector('.visit-day-heading').hidden = !sortedDays.length;
+      tabs.hidden = !sortedDays.length;
+      empty.hidden = Boolean(entries.length);
+      document.querySelector('#visit-selected-weekday').textContent = selectedVisitDate
+        ? visitDateLabel(selectedVisitDate, { weekday: 'long' }) : '';
+      document.querySelector('#visit-selected-date').textContent = selectedVisitDate
+        ? visitDateLabel(selectedVisitDate, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+      document.querySelector('#visit-selected-count').textContent = entries.length
+        ? `${new Intl.NumberFormat(clientLanguage).format(entries.length)} ${clientText(entries.length === 1 ? 'visitCount' : 'visitsCount')}` : '';
+      entries.sort((left, right) => left.visit.startTime.localeCompare(right.visit.startTime)
+        || String(left.influencer.name || '').localeCompare(String(right.influencer.name || ''), clientLanguage === 'ar' ? 'ar' : 'en'));
+      for (const { influencer, visit } of entries) {
+        const card = document.createElement('article');
+        card.className = 'visit-card';
+        const time = document.createElement('div');
+        time.className = 'visit-time';
+        const timeValue = document.createElement('strong');
+        timeValue.textContent = visit.startTime;
+        const timeLabel = document.createElement('span');
+        timeLabel.textContent = clientText('visitLabel');
+        time.append(timeValue, timeLabel);
+
+        const creator = document.createElement('div');
+        creator.className = 'visit-creator';
+        const avatar = document.createElement('div');
+        avatar.className = 'visit-avatar';
+        const creatorInfo = document.createElement('div');
+        creatorInfo.className = 'visit-creator-info';
+        const name = document.createElement('h4');
+        name.textContent = influencer.name || (clientLanguage === 'ar' ? 'مؤثر' : 'Creator');
+        const username = document.createElement('span');
+        username.className = 'visit-creator-handle';
+        const handle = String(influencer.mainUsername || influencer[`${String(influencer.bestPlatform || '').toLowerCase()}Username`] || '').replace(/^@/, '');
+        username.textContent = handle ? `@${handle}` : '';
+        const platform = document.createElement('span');
+        platform.className = 'visit-platform';
+        platform.textContent = influencer.bestPlatform || influencer.platform || '';
+        creatorInfo.append(name);
+        if (handle) creatorInfo.append(username);
+        if (platform.textContent) creatorInfo.append(platform);
+        creator.append(avatar, creatorInfo);
+        setInfluencerAvatar(avatar, influencer);
+
+        const location = document.createElement('div');
+        location.className = 'visit-location';
+        const place = document.createElement('strong');
+        place.textContent = visit.placeName || '';
+        const branchCity = [visit.branch, visit.city].filter(Boolean).join(' · ');
+        const branch = document.createElement('span');
+        branch.textContent = branchCity;
+        const details = document.createElement('p');
+        details.textContent = visit.details || '';
+        location.append(place, branch, details);
+        card.append(time, creator, location);
+        cards.append(card);
+      }
     }
 
     function openCreatorDetails(card) {
@@ -1234,6 +1415,19 @@
       cards.replaceChildren();
       cards.setAttribute('aria-busy', 'false');
       updatePresentationStats();
+      if (catalogSettings.offerType === 'visits') {
+        loading.hidden = true;
+        renderVisitSchedule();
+        renderCompanyWorkGallery();
+        renderCoverageGallery();
+        document.querySelector('.content-panel').hidden = ![
+          document.querySelector('#company-work-gallery'),
+          document.querySelector('#coverage-gallery')
+        ].some((gallery) => !gallery.hidden);
+        sanitizeRyfaqSurface();
+        return;
+      }
+      document.querySelector('.content-panel').hidden = false;
       if (!influencers.length) {
         loading.hidden = false;
         loading.textContent = clientText('noCatalog');
@@ -1305,9 +1499,9 @@
           </div>
           ${visitDetails ? `<div class="offer-detail-block"><strong>مواعيد الزيارة</strong>${visitDetails}</div>` : ''}
           ${deliveryDetails}
-          <div class="decision-row">
+          ${catalogSettings.decisionsEnabled ? `<div class="decision-row">
             <span class="decision-pill ${decisionClass}" aria-label="${escapeHTML(decisionLabel)}" title="${escapeHTML(decisionLabel)}">${decisionMark ? `<span aria-hidden="true">${decisionMark}</span>` : ''}${escapeHTML(decisionLabel)}</span>
-          </div>
+          </div>` : ''}
           ${catalogSettings.showDetails ? `<details class="full-details">
                 <summary>${clientText('details')}</summary>
             <div class="detail-list">${buildDetailsList(influencer.details || {})}</div>
@@ -1389,7 +1583,7 @@
           showCity: result.showCity !== false,
           showCategory: result.showCategory !== false,
           showDetails: result.showDetails === true,
-           decisionsEnabled: !previewMode && result.decisionsEnabled !== false,
+           decisionsEnabled: !previewMode && result.offerType === 'prospective' && result.decisionsEnabled === true,
            showCompanyWork: result.showCompanyWork === true,
            offerType: result.offerType || 'prospective',
           companyWorkVideos: Array.isArray(result.companyWorkVideos) ? result.companyWorkVideos : [],

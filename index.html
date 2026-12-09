@@ -8,7 +8,7 @@
   <meta name="keywords" content="شركة تسويق بالمؤثرين, إدارة حملات المؤثرين, التسويق عبر المؤثرين في السعودية, شركات إدارة المؤثرين, صناع المحتوى في السعودية, حملات تسويقية مع المؤثرين, Influencer Marketing Agency">
   <title>فكرتك | إدارة المؤثرين</title>
   <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.6">
-  <link rel="stylesheet" href="/assets/admin.css?v=2.0.6">
+  <link rel="stylesheet" href="/assets/admin.css?v=2.0.7">
   <link rel="stylesheet" href="/assets/visit-schedule-admin.css?v=1.0.0">
 </head>
 <body>
@@ -163,7 +163,7 @@
         <div class="campaign-workspace">
           <section class="campaign-builder" id="campaign-builder-panel">
             <h2 id="campaign-form-title">إنشاء كامبين</h2>
-            <p>سجّل الشركة ونوع الخدمة وفترة الحملة، ثم حدّد لكل مؤثر يوم الزيارة أو حالة الشحن والتغطية.</p>
+            <p>سجّل بيانات الاتفاق، ثم حدّد المواعيد الفعلية عند توفرها. يمكن حفظ الزيارات دون موعد واستكمال جدولتها لاحقًا.</p>
             <p class="form-help">رمز QR اختياري. فتحه لا يسجل أي إجراء؛ يلزم تسجيل الدخول والتأكيد يدويًا.</p>
             <form id="campaign-form">
               <div class="campaign-form-grid">
@@ -171,8 +171,10 @@
                 <div class="form-field"><label for="campaign-company">اسم الشركة</label><input id="campaign-company" name="companyName" maxlength="150" required></div>
                 <div class="form-field"><label for="campaign-service-type">نوع الخدمة</label><select id="campaign-service-type" name="serviceType" required><option value="ugc">UGC</option><option value="influencer">مؤثر</option><option value="mix">مزيج</option></select></div>
                 <div class="form-field"><label for="campaign-type">طريقة التنفيذ</label><select id="campaign-type" name="campaignType" required><option value="visit">زيارة</option><option value="delivery">توصيل</option><option value="mix">ميكس — مسار واحد لكل مؤثر</option></select></div>
-                <div class="form-field"><label for="campaign-start-date">تاريخ البداية</label><input class="field-control" id="campaign-start-date" name="startDate" type="date" required></div>
-                <div class="form-field"><label for="campaign-end-date">تاريخ النهاية</label><input class="field-control" id="campaign-end-date" name="endDate" type="date" required></div>
+                <div class="form-field"><label for="campaign-agreed-visits">إجمالي الزيارات المتفق عليها</label><input class="field-control" id="campaign-agreed-visits" name="agreedVisits" type="number" min="0" max="1000000" step="1"></div>
+                <div class="form-field"><label for="campaign-weekly-visit-target">الهدف الأسبوعي (اختياري)</label><input class="field-control" id="campaign-weekly-visit-target" name="weeklyVisitTarget" type="number" min="1" max="100000" step="1"></div>
+                <div class="form-field"><label for="campaign-start-date">تاريخ بداية الحملة (اختياري)</label><input class="field-control" id="campaign-start-date" name="startDate" type="date"></div>
+                <div class="form-field"><label for="campaign-end-date">تاريخ نهاية الحملة (اختياري)</label><input class="field-control" id="campaign-end-date" name="endDate" type="date"></div>
               </div>
               <label class="campaign-inactive-toggle"><input id="campaign-qr-enabled" name="qrEnabled" type="checkbox"> تفعيل رموز QR للزيارات</label>
               <div class="campaign-target-picker">
@@ -1192,6 +1194,7 @@
       'العملاء': 'Clients',
       'إنشاء كامبين': 'Create a campaign',
       'سجّل الشركة ونوع الخدمة وفترة الحملة، ثم حدّد لكل مؤثر يوم الزيارة أو حالة الشحن والتغطية.': 'Set the company, service type, campaign period, and each influencer’s visit date, shipping, and coverage status.',
+      'سجّل بيانات الاتفاق، ثم حدّد المواعيد الفعلية عند توفرها. يمكن حفظ الزيارات دون موعد واستكمال جدولتها لاحقًا.': 'Set the campaign agreement, then add actual appointments when available. Visits can be saved without appointments and scheduled later.',
       'رمز QR يسجّل الزيارة عند فتحه. الخادم يعمل محليًا حاليًا؛ مسحه من هاتف آخر يتطلب نشرًا آمنًا قابلًا للوصول من الهاتف.': 'Opening the QR records a visit. The server is currently local-only; scanning from another phone requires secure hosting accessible to that phone.',
       'سجّل الشركة، قائمة المعلنين المستهدفين، ونوع التنفيذ ومواعيده المحددة للزيارة أو التوصيل.': 'Set the company, targeted influencer list, execution type, and scheduled visit or delivery appointments.',
       'اسم الكامبين': 'Campaign name',
@@ -1199,6 +1202,10 @@
       'طريقة التنفيذ': 'Execution method',
       'تاريخ البداية': 'Start date',
       'تاريخ النهاية': 'End date',
+      'إجمالي الزيارات المتفق عليها': 'Total agreed visits',
+      'الهدف الأسبوعي (اختياري)': 'Weekly target (optional)',
+      'تاريخ بداية الحملة (اختياري)': 'Campaign start date (optional)',
+      'تاريخ نهاية الحملة (اختياري)': 'Campaign end date (optional)',
       'UGC': 'UGC',
       'مؤثر': 'Influencer',
       'مزيج': 'Mixed',
@@ -1229,6 +1236,24 @@
       'تغطية مكتملة': 'Coverage completed',
       'تغطية معلقة': 'Coverage pending',
       'تغطية لم تتم': 'Coverage not completed',
+      'زيارات متفق عليها': 'Agreed visits',
+      'زيارات مجدولة': 'Scheduled visits',
+      'زيارات تمت': 'Completed visits',
+      'زيارات متبقية': 'Visits remaining',
+      'ملغاة': 'Cancelled',
+      'لم تتم الزيارة': 'Not completed',
+      'الهدف الأسبوعي': 'Weekly target',
+      'بانتظار تحديد الموعد': 'Awaiting appointment',
+      'مجدولة': 'Scheduled',
+      'تمت الزيارة': 'Visit completed',
+      'سجل الزيارة': 'Visit history',
+      'مصدر التسجيل': 'Recorded via',
+      'تغيير الحالة': 'Status change',
+      'رمز QR': 'QR code',
+      'تعديل يدوي': 'Manual update',
+      'لم يسجل أي تغيير للحالة بعد.': 'No status changes have been recorded yet.',
+      'الزيارة غير محددة': 'Visit not scheduled',
+      'نسبة الاتفاق': 'Agreement progress',
       'متابعة قائمة المؤثرين': 'Track campaign influencers',
       'تم مسح QR': 'QR scanned',
       'بانتظار مسح QR': 'Waiting for QR scan',
@@ -1947,7 +1972,7 @@
     };
     const ENGLISH_TO_ARABIC = Object.fromEntries(Object.entries(ENGLISH).map(([arabic, english]) => [english, arabic]));
     const CLIENT_PREP_RETURN_KEY = 'fikratak-client-prep-return-v1';
-    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
+    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientVisitSchedules: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
     let pendingImportDataFile = null;
     let pendingImportZipFile = null;
     let pendingImportPreview = null;
@@ -2344,7 +2369,6 @@
       $('#account-conflicts-tab').hidden = !canManageApp(user);
       $('#client-prep-tab').hidden = !['admin', 'editor'].includes(user.role);
       $('#catalog-builder-panel').hidden = !canManageApp(user);
-      $('#client-inquiries-panel').hidden = !canManageApp(user);
       $('#import-followers-only-option').hidden = !canEdit;
       $('#add-button').hidden = !canEdit;
       $('#dashboard-add-button').hidden = !canEdit;
@@ -5295,6 +5319,11 @@
       deliverySection.hidden = type !== 'delivery';
       const visitRows = $('#catalog-visit-rows');
       const deliveryRows = $('#catalog-delivery-rows');
+      visitRows.querySelectorAll('[data-influencer-id]').forEach((row) => {
+        state.clientVisitSchedules.set(row.dataset.influencerId, Object.fromEntries(
+          [...row.querySelectorAll('[data-field]')].map((input) => [input.dataset.field, input.value])
+        ));
+      });
       const rows = await recordsByIds([...state.clientSelectedIds]);
       if (type === 'visits') {
         visitRows.replaceChildren();
@@ -5302,10 +5331,24 @@
           const row = document.createElement('div');
           row.className = 'catalog-type-detail-row';
           row.dataset.influencerId = record.id;
-          row.innerHTML = `<strong>${escapeHTML(record.Name || '@' + String(fieldValue(record, 'Main_Username')).replace(/^@/, ''))}</strong>
-            <label>التاريخ<input type="date" class="field-control" data-field="visitDate" required></label>
-            <label>وقت البداية<input type="time" class="field-control" data-field="startTime" required></label>
-            <label>المكان<input class="field-control" data-field="placeName" maxlength="150" required></label>`;
+          const schedule = state.clientVisitSchedules.get(record.id) || {};
+          row.innerHTML = `<div class="catalog-visit-influencer"><strong>${escapeHTML(record.Name || '@' + String(fieldValue(record, 'Main_Username')).replace(/^@/, ''))}</strong><small data-visit-status></small></div>
+            <label>التاريخ<input type="date" class="field-control" data-field="visitDate"></label>
+            <label>الوقت<input type="time" class="field-control" data-field="startTime"></label>
+            <label>المكان / البراند<input class="field-control" data-field="placeName" maxlength="150"></label>
+            <label>الفرع<input class="field-control" data-field="branch" maxlength="150"></label>
+            <label>المدينة<input class="field-control" data-field="city" maxlength="100"></label>
+            <label class="catalog-visit-extra">تفاصيل إضافية<textarea class="field-control" data-field="details" rows="2" maxlength="2000"></textarea></label>`;
+          row.querySelectorAll('[data-field]').forEach((input) => {
+            input.value = schedule[input.dataset.field] || '';
+            input.addEventListener('input', () => {
+              const next = Object.fromEntries([...row.querySelectorAll('[data-field]')]
+                .map((field) => [field.dataset.field, field.value]));
+              state.clientVisitSchedules.set(record.id, next);
+              updateVisitRowStatus(row);
+            });
+          });
+          updateVisitRowStatus(row);
           visitRows.append(row);
         });
       } else if (type === 'delivery') {
@@ -5325,6 +5368,15 @@
           deliveryRows.append(row);
         });
       }
+    }
+
+    function updateVisitRowStatus(row) {
+      const date = row.querySelector('[data-field="visitDate"]')?.value || '';
+      const time = row.querySelector('[data-field="startTime"]')?.value || '';
+      const status = row.querySelector('[data-visit-status]');
+      if (!status) return;
+      status.textContent = date && time ? 'مجدول' : 'بانتظار تحديد الموعد';
+      status.classList.toggle('is-scheduled', Boolean(date && time));
     }
 
     async function renderClientCandidates() {
@@ -5434,7 +5486,7 @@
         remove.setAttribute('aria-label', `${text('إزالة')} ${name.textContent}`);
         remove.innerHTML = FKIcons.icon('close', { size: 16 });
         item.append(name, moveUp, moveDown, visibilityDetails);
-        if (!state.clientExistingIds.has(record.id)) item.append(remove);
+        item.append(remove);
         selected.append(item);
       });
       response.rows.forEach((record) => {
@@ -5493,6 +5545,7 @@
       state.clientSelectedIds.clear();
       state.clientExistingIds.clear();
       state.clientAccountVisibility.clear();
+      state.clientVisitSchedules.clear();
       state.catalogImportPreview = null;
       $('#catalog-import-preview').replaceChildren();
       $('#catalog-import-preview').classList.add('hidden');
@@ -5500,6 +5553,7 @@
       const form = $('#catalog-create-form');
       if (catalog) {
         form.elements.brandId.value = catalog.brandId || 'fkretk';
+        form.elements.offerType.value = catalog.offerType || 'prospective';
         form.elements.offerName.value = catalog.offerName || catalog.companyName;
         form.elements.clientName.value = catalog.clientName || '';
         form.elements.companyName.value = catalog.companyName;
@@ -5515,6 +5569,7 @@
           state.clientExistingIds = new Set(result.influencerIds);
           state.clientSelectedIds = new Set(result.influencerIds);
           state.clientAccountVisibility = new Map(Object.entries(result.accountVisibility || {}));
+          state.clientVisitSchedules = new Map(Object.entries(result.visitSchedules || {}));
         } catch (error) {
           showToast(error.message);
           return;
@@ -5522,6 +5577,7 @@
       } else {
         form.reset();
         form.elements.brandId.value = 'fkretk';
+        form.elements.offerType.value = 'prospective';
         form.elements.offerStatus.value = 'published';
         form.elements.expiresAt.value = '';
         form.elements.showCity.checked = true;
@@ -5529,11 +5585,13 @@
         form.elements.showCompanyWork.checked = false;
         renderCatalogWorkVideoSelection([]);
       }
-      for (const name of ['brandId', 'offerName', 'clientName', 'companyName', 'offerStatus', 'showCity', 'showCategory', 'showDetails']) {
+      for (const name of ['brandId', 'offerType', 'offerName', 'clientName', 'companyName', 'offerStatus', 'showCity', 'showCategory', 'showDetails']) {
         form.elements[name].disabled = Boolean(catalog);
       }
       $('#catalog-work-selection').hidden = form.elements.brandId.value === 'ryfaq';
-      $('#catalog-create-button').textContent = catalog ? 'حفظ الظهور وإضافة المحددين' : 'إنشاء صفحة العرض';
+      $('#catalog-create-button').textContent = catalog
+        ? (catalog.offerType === 'visits' ? 'حفظ جدول الزيارات والمؤثرين' : 'حفظ الظهور وإضافة المحددين')
+        : 'إنشاء صفحة العرض';
       $('#catalog-create-button').disabled = false;
       $('#catalog-work-save').hidden = !catalog;
       $('#catalog-expiry-save').hidden = !catalog;
@@ -5777,7 +5835,7 @@
         acceptedToggle.dataset.action = 'toggle-accepted-names';
         acceptedToggle.dataset.id = catalog.id;
         acceptedToggle.textContent = `${text(state.expandedClientCatalogIds.has(catalog.id) ? 'إخفاء القرارات' : 'مراجعة المقبولين والمرفوضين')} (${acceptedRecords.length} / ${rejectedRecords.length})`;
-        actions.append(acceptedToggle);
+        if (catalog.offerType === 'prospective') actions.append(acceptedToggle);
         if (canManageApp()) {
           const preview = document.createElement('button');
           preview.className = 'button button-secondary';
@@ -5807,14 +5865,14 @@
           const menu = FKUI.createActionMenu({
             label: text('المزيد ⋯'),
             groups: [
-              {
+              ...(catalog.offerType === 'prospective' ? [{
                 label: text('نسخ'),
                 items: [
                   { label: text('نسخ حسابات الموافق عليهم'), data: { action: 'copy-catalog-users', decision: 'accepted', id: catalog.id } },
                   { label: text('نسخ حسابات المرفوضين'), data: { action: 'copy-catalog-users', decision: 'rejected', id: catalog.id } },
                   { label: text('نسخ أسماء الحسابات المقبولة والمرفوضة'), data: { action: 'copy-catalog-users', decision: 'all-names', id: catalog.id } }
                 ]
-              },
+              }] : []),
               {
                 label: text('إدارة'),
                 items: [
@@ -5886,6 +5944,7 @@
 
     function renderClientInquiries() {
       const container = $('#client-inquiries');
+      if (!container) return;
       container.replaceChildren();
       if (!state.clientInquiries.length) {
         const empty = document.createElement('p');
@@ -5931,7 +5990,7 @@
     async function loadClientPreparation() {
       const catalogs = await api('/api/client-catalogs');
       state.clientCatalogs = catalogs.catalogs;
-      if (canManageApp()) {
+      if (canManageApp() && $('#client-inquiries')) {
         const inquiries = await api('/api/client-inquiries');
         state.clientInquiries = inquiries.inquiries;
       } else {
@@ -6215,7 +6274,7 @@
           const visitStatusField=document.createElement('label');visitStatusField.className='form-field';visitStatusField.textContent=text('حالة الزيارة');
           const visitStatusSelect=document.createElement('select');visitStatusSelect.className='field-control';
           visitStatusSelect.dataset.targetField=id;visitStatusSelect.dataset.fieldName='visitStatus';
-          [['pending_confirmation','بانتظار التأكيد'],['confirmed','مؤكدة'],['completed','تمت'],['cancelled','ملغاة']].forEach(([value,label])=>visitStatusSelect.add(new Option(text(label),value,false,(details.visitStatus||'pending_confirmation')===value)));
+          [['pending_confirmation','بانتظار تحديد الموعد'],['confirmed','مجدولة'],['completed','تمت الزيارة'],['not_done','لم تتم الزيارة'],['cancelled','ملغاة']].forEach(([value,label])=>visitStatusSelect.add(new Option(text(label),value,false,(details.visitStatus||'pending_confirmation')===value)));
           visitStatusField.append(visitStatusSelect);row.append(visitStatusField);
           addVisitText('visitNotes', 'ملاحظات الزيارة', 2000);
           addVisitText('coverageNotes', 'ملاحظات التغطية', 2000);
@@ -7051,7 +7110,7 @@
                 ? target.executionType === 'visit'
                 : true
           );
-          const missingDateCount = eligibleTargets.filter((target) => !target.visitDate).length;
+          const missingDateCount = eligibleTargets.filter((target) => !target.visitDate || !target.visitTime).length;
           const visitsWarning = document.createElement('p'); visitsWarning.className = missingDateCount
             ? 'campaign-presentation-warning' : 'muted';
           if (missingDateCount) {
@@ -7061,8 +7120,8 @@
           }
           visitsWarning.dataset.presentationMissingDates = '';
           visitsWarning.textContent = missingDateCount
-            ? text(`تنبيه: ${missingDateCount} زيارة بلا تاريخ؛ لن تظهر للعميل في وضع الزيارات.`)
-            : text('الزيارات بلا تاريخ لا تظهر للعميل في وضع الزيارات.');
+            ? text(`تنبيه: ${missingDateCount} زيارة بلا موعد مكتمل؛ لن تظهر للعميل في وضع الزيارات.`)
+            : text('الزيارات بلا موعد مكتمل لا تظهر للعميل في وضع الزيارات.');
           visitsPanel.append(visitsWarning);
           const targetOptions = eligibleTargets.map((target) => [
             target.id,
@@ -7212,11 +7271,11 @@
         label.textContent = `${item.clientName} · ${modeLabel} · ${item.influencerCount} ${text('مؤثر')} · ${text('حالة الرابط')}: ${statusLabel}`;
         const selectedIds = new Set(item.influencerIds || []);
         const missingDateCount = item.presentationMode === 'visits'
-          ? targets.filter((target) => selectedIds.has(target.id) && !target.visitDate).length : 0;
+          ? targets.filter((target) => selectedIds.has(target.id) && (!target.visitDate || !target.visitTime)).length : 0;
         if (missingDateCount) {
           const warning = document.createElement('small'); warning.className = 'campaign-presentation-warning';
           warning.style.color = '#854d0e'; warning.style.fontWeight = '700';
-          warning.textContent = text(`تنبيه: ${missingDateCount} زيارة بلا تاريخ؛ لن تظهر للعميل.`);
+          warning.textContent = text(`تنبيه: ${missingDateCount} زيارة بلا موعد مكتمل؛ لن تظهر للعميل.`);
           card.append(label, warning);
         } else card.append(label);
         const actions = document.createElement('div'); actions.className = 'campaign-workspace-controls';
@@ -7323,6 +7382,23 @@
         if (targets.length) info.append(createCampaignSelectedTable(campaign, targets));
         const progress = document.createElement('div');
         progress.className = 'campaign-progress';
+        if (campaign.executionMode !== 'delivery' && campaign.campaignType !== 'delivery') {
+          const visitCounts = [
+            [`${text('زيارات متفق عليها')}: ${campaign.agreedVisits ?? '—'}`, campaign.agreedVisits],
+            [`${text('زيارات مجدولة')}: ${campaign.visitScheduledCount || 0}`, campaign.visitScheduledCount],
+            [`${text('زيارات تمت')}: ${campaign.visitCompletedCount || 0}`, campaign.visitCompletedCount],
+            [`${text('زيارات متبقية')}: ${campaign.visitUnscheduledCount ?? '—'}`, campaign.visitUnscheduledCount],
+            [`${text('ملغاة')}: ${campaign.visitCancelledCount || 0}`, campaign.visitCancelledCount],
+            [`${text('لم تتم الزيارة')}: ${campaign.visitNotDoneCount || 0}`, campaign.visitNotDoneCount],
+            ...(campaign.weeklyVisitTarget === null || campaign.weeklyVisitTarget === undefined
+              ? [] : [[`${text('الهدف الأسبوعي')}: ${campaign.weeklyVisitTarget}`, campaign.weeklyVisitTarget]])
+          ];
+          visitCounts.forEach(([label]) => {
+            const item = document.createElement('span');
+            item.textContent = label;
+            progress.append(item);
+          });
+        }
         [
           [`${campaign.coverageCompleted || 0} ${text('تغطية مكتملة')}`, campaign.coverageCompleted || 0],
           [`${campaign.coveragePending || 0} ${text('تغطية معلقة')}`, campaign.coveragePending || 0],
@@ -7395,8 +7471,36 @@
           } else {
             const visitStatus = document.createElement('span');
             visitStatus.className = 'campaign-operation-status';
-            visitStatus.textContent = target.visitedAt ? `${text('تم مسح QR')}: ${new Date(target.visitedAt).toLocaleString(state.language === 'en' ? 'en' : 'ar')}` : text('بانتظار مسح QR');
+            const visitStatusLabels = {
+              pending_confirmation: 'بانتظار تحديد الموعد', confirmed: 'مجدولة', completed: 'تمت الزيارة',
+              not_done: 'لم تتم الزيارة', cancelled: 'ملغاة'
+            };
+            const recordedAt = target.visitedAt
+              ? new Intl.DateTimeFormat(state.language === 'en' ? 'en' : 'ar', {
+                timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short'
+              }).format(new Date(target.visitedAt))
+              : '';
+            visitStatus.textContent = `${text(visitStatusLabels[target.visitStatus] || 'بانتظار تحديد الموعد')}${recordedAt ? ` · ${text('تم مسح QR')}: ${recordedAt}` : ''}`;
             row.append(visitStatus);
+            if (['admin', 'editor'].includes(state.user?.role)) {
+              const statusSelect = document.createElement('select');
+              statusSelect.className = 'field-control';
+              statusSelect.dataset.targetStatus = 'visitStatus';
+              statusSelect.dataset.influencerId = target.id;
+              [
+                ['pending_confirmation', 'بانتظار تحديد الموعد'], ['confirmed', 'مجدولة'],
+                ['completed', 'تمت الزيارة'], ['not_done', 'لم تتم الزيارة'], ['cancelled', 'ملغاة']
+              ].forEach(([value, label]) => statusSelect.add(new Option(text(label), value, false, (target.visitStatus || 'pending_confirmation') === value)));
+              row.append(statusSelect);
+              const historyButton = document.createElement('button');
+              historyButton.className = 'button button-secondary';
+              historyButton.type = 'button';
+              historyButton.dataset.action = 'visit-history';
+              historyButton.dataset.id = campaign.id;
+              historyButton.dataset.influencerId = target.id;
+              historyButton.textContent = text('سجل الزيارة');
+              row.append(historyButton);
+            }
           }
           const coverage = document.createElement('select');
           coverage.className = 'field-control';
@@ -7679,6 +7783,53 @@
       return result;
     }
 
+    async function showCampaignVisitHistory(campaignId, influencerId) {
+      const { history } = await api(`/api/campaigns/${encodeURIComponent(campaignId)}/targets/${encodeURIComponent(influencerId)}/visit-history`);
+      const target = state.campaigns.find((campaign) => campaign.id === campaignId)?.targets
+        .find((item) => item.id === influencerId);
+      const dialog = document.createElement('dialog');
+      dialog.className = 'campaign-visit-history-dialog';
+      const title = document.createElement('h2');
+      title.textContent = `${text('سجل الزيارة')}: ${target?.name || text('اسم غير مسجل')}`;
+      const close = document.createElement('button');
+      close.className = 'button button-secondary';
+      close.type = 'button';
+      close.textContent = text('إغلاق');
+      close.addEventListener('click', () => dialog.close());
+      const list = document.createElement('ol');
+      list.className = 'campaign-visit-history-list';
+      const labels = {
+        pending_confirmation: 'بانتظار تحديد الموعد', confirmed: 'مجدولة',
+        completed: 'تمت الزيارة', not_done: 'لم تتم الزيارة', cancelled: 'ملغاة'
+      };
+      for (const entry of history || []) {
+        const item = document.createElement('li');
+        const status = document.createElement('strong');
+        status.textContent = `${text(labels[entry.oldStatus] || '—')} ← ${text(labels[entry.newStatus] || entry.newStatus)}`;
+        const meta = document.createElement('small');
+        const timestamp = new Intl.DateTimeFormat(state.language === 'en' ? 'en' : 'ar', {
+          timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short'
+        }).format(new Date(entry.createdAt));
+        meta.textContent = `${entry.source === 'qr' ? text('رمز QR') : text('تعديل يدوي')} · ${entry.actorUsername || '—'} · ${timestamp}`;
+        item.append(status, meta);
+        if (entry.reason) {
+          const reason = document.createElement('p');
+          reason.textContent = entry.reason;
+          item.append(reason);
+        }
+        list.append(item);
+      }
+      if (!history?.length) {
+        const empty = document.createElement('p');
+        empty.textContent = text('لم يسجل أي تغيير للحالة بعد.');
+        list.append(empty);
+      }
+      dialog.append(title, close, list);
+      dialog.addEventListener('close', () => dialog.remove(), { once: true });
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+
     async function loadCampaigns() {
       const result = await api('/api/campaigns');
       state.campaigns = result.campaigns;
@@ -7733,6 +7884,8 @@
       $('#campaign-qr-enabled').checked = campaign.qrEnabled !== false;
       $('#campaign-start-date').value = campaign.startDate || '';
       $('#campaign-end-date').value = campaign.endDate || '';
+      $('#campaign-agreed-visits').value = campaign.agreedVisits ?? '';
+      $('#campaign-weekly-visit-target').value = campaign.weeklyVisitTarget ?? '';
       $('#campaign-form-title').textContent = text('تعديل كامبين');
       $('#campaign-save-button').textContent = text('حفظ التغييرات');
       $('#campaign-cancel-edit').hidden = false;
@@ -7779,6 +7932,11 @@
           targetRow?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           targetRow?.classList.add('is-highlighted'); setTimeout(() => targetRow?.classList.remove('is-highlighted'), 1800);
         }
+        return;
+      }
+      if (button.dataset.action === 'visit-history') {
+        try { await showCampaignVisitHistory(button.dataset.id, button.dataset.influencerId); }
+        catch (error) { showToast(error.message); }
         return;
       }
       const campaign = state.campaigns.find((entry) => entry.id === button.dataset.id);
@@ -8262,6 +8420,8 @@
         qrEnabled: $('#campaign-qr-enabled').checked,
         startDate: form.get('startDate'),
         endDate: form.get('endDate'),
+        agreedVisits: form.get('agreedVisits') || null,
+        weeklyVisitTarget: form.get('weeklyVisitTarget') || null,
         targetIds: [...state.campaignTargetIds],
         targets: [...state.campaignTargetIds].map((id) => ({ id, ...campaignTargetDetails(id) }))
       };
@@ -8294,7 +8454,7 @@
         await renderClientCandidates();
       }
       renderClientCatalogs();
-      if (canManageApp()) renderClientInquiries();
+      if (canManageApp() && $('#client-inquiries')) renderClientInquiries();
     }
 
     async function handleClientCatalogAction(event) {
@@ -9518,42 +9678,45 @@
     $('#catalog-create-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!canManageApp()) return;
-      if (!state.clientSelectedIds.size) {
+      if (!state.clientSelectedIds.size && !state.editingCatalogId) {
         showToast(text('اختر مؤثرًا واحدًا على الأقل.'));
         return;
       }
       const formElement = event.currentTarget;
       const form = new FormData(formElement);
+      const offerType = $('#catalog-offer-type').value;
       const offerDetails = {};
-      if (form.get('offerType') === 'visits') {
+      if (offerType === 'visits') {
         offerDetails.visits = [...$('#catalog-visit-rows').querySelectorAll('[data-influencer-id]')].map((row) => ({
           influencerId: row.dataset.influencerId,
           visitDate: row.querySelector('[data-field="visitDate"]').value,
           startTime: row.querySelector('[data-field="startTime"]').value,
-          placeName: row.querySelector('[data-field="placeName"]').value
+          placeName: row.querySelector('[data-field="placeName"]').value,
+          branch: row.querySelector('[data-field="branch"]').value,
+          city: row.querySelector('[data-field="city"]').value,
+          details: row.querySelector('[data-field="details"]').value
         }));
-        if (offerDetails.visits.some((visit) => !visit.visitDate || !visit.startTime || !visit.placeName)) {
-          showToast('أكمل تاريخ ووقت ومكان كل زيارة قبل إنشاء العرض.');
-          return;
-        }
-      } else if (form.get('offerType') === 'delivery') {
+      } else if (offerType === 'delivery') {
         offerDetails.delivery = [...$('#catalog-delivery-rows').querySelectorAll('[data-influencer-id]')].map((row) =>
           Object.fromEntries([['influencerId', row.dataset.influencerId], ...[...row.querySelectorAll('[data-field]')]
             .map((input) => [input.dataset.field, input.value.trim()])]));
       }
       try {
         if (state.editingCatalogId) {
+          const removedIds = [...state.clientExistingIds].filter((id) => !state.clientSelectedIds.has(id));
           const result = await api(`/api/client-catalogs/${encodeURIComponent(state.editingCatalogId)}/influencers`, {
             method: 'POST',
             body: {
               influencerIds: [...state.clientSelectedIds],
+              removeInfluencerIds: removedIds,
+              ...(offerType === 'visits' ? { visits: offerDetails.visits || [] } : {}),
               accountVisibility: catalogVisibilityPayload()
             }
           });
           state.clientSelectedIds.clear();
           await loadClientPreparation();
           selectCatalogForEditing('');
-          showToast(`أُضيف ${result.added} مؤثرًا إلى العرض، وكان ${result.alreadyInOffer} موجودًا بالفعل.`);
+          showToast(`أُضيف ${result.added} مؤثرًا، وأُزيل ${result.removed || 0} من العرض، وكان ${result.alreadyInOffer} موجودًا بالفعل.`);
           return;
         }
         const result = await api('/api/client-catalogs', {

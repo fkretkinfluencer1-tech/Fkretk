@@ -840,7 +840,7 @@ test('campaign internal workspace files, operations, and scoped client presentat
   assert.equal(deliveryPresentation.response.status, 200);
 });
 
-test('visit-only presentations hide undated visits and amounts and keep branding scoped to each public link', async () => {
+test('visit-only presentations hide incomplete appointments and count only completed visits', async () => {
   const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(new Date()).map((part) => [part.type, part.value]));
@@ -910,18 +910,22 @@ test('visit-only presentations hide undated visits and amounts and keep branding
     }
   } });
   const publicResponse = await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`);
-  assert.equal(publicResponse.status, 200);
+  assert.equal(publicResponse.status, 200, serverErrors);
   const publicData = await publicResponse.json();
   assert.equal(publicData.presentation.mode, 'visits');
   assert.doesNotMatch(JSON.stringify(publicData), /Phone Shared|رقم مشترك/);
   assert.equal(publicData.presentation.title, 'Synthetic visit schedule');
   assert.equal(publicData.presentation.tagline, 'Synthetic client tagline');
   assert.equal(publicData.presentation.packageVisitsCount, 4);
-  assert.equal(publicData.presentation.packageVisitsCompleted, 1);
+  assert.equal(publicData.presentation.packageVisitsCompleted, 0);
+  assert.deepEqual(publicData.presentation.visitProgress, {
+    agreed: 4, scheduled: 1, completed: 0, remaining: 3, cancelled: 0, notDone: 0,
+    weeklyTarget: null, startDate: today, endDate: today
+  });
   assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 200);
-  assert.equal(publicData.targets.length, 2);
+  assert.equal(publicData.targets.length, 1);
   assert.equal(publicData.targets.some((target) => target.influencerId === 'c'.repeat(32)), false);
-  assert.ok(publicData.targets.some((target) => target.visitTime === ''));
+  assert.ok(publicData.targets.every((target) => target.visitTime && target.visitDate));
   assert.ok(publicData.targets.every((target) => !('price' in target)));
   assert.ok(!JSON.stringify(publicData).includes('SYNTHETIC_AMOUNT_NEVER_CLIENT'));
   assertNoClientInfluencerPrivateData(publicData);
@@ -991,10 +995,12 @@ test('visit-only presentations hide undated visits and amounts and keep branding
     assert.equal(await page.locator('#client-brand-logo').isVisible(), true);
     assert.equal(await page.locator('#client-brand-logo').evaluate((image) => image.naturalWidth > 0), true);
     assert.equal(await page.locator('h1').textContent(), 'Synthetic visit schedule');
-    assert.match(await page.locator('.intro-meta').textContent(), /تمّت ١ من ٤ زيارات|تمّت 1 من 4 زيارات/);
+    assert.match(await page.locator('.intro-meta').textContent(), /الزيارات المتفق عليها: 4/);
+    assert.match(await page.locator('.intro-meta').textContent(), /الزيارات المجدولة: 1/);
+    assert.match(await page.locator('.intro-meta').textContent(), /الزيارات المنفذة: 0/);
     assert.ok((await page.locator('.date-group h3').allTextContents()).includes('00:00'));
-    assert.ok((await page.locator('.date-group h3').allTextContents()).includes('الوقت يُحدد لاحقًا'));
-    assert.equal(await page.locator('.visit-card').count(), 2);
+    assert.ok(!(await page.locator('.date-group h3').allTextContents()).includes('الوقت يُحدد لاحقًا'));
+    assert.equal(await page.locator('.visit-card').count(), 1);
     assert.equal(await page.locator('button').filter({ hasText: /قبول|رفض|تأكيد الاختيارات|Accept|Reject/ }).count(), 0);
     assert.doesNotMatch(await page.locator('body').innerText(), /SYNTHETIC_AMOUNT_NEVER_CLIENT|التكلفة|Cost/);
     assert.equal(await page.locator('.visit-schedule').evaluate((schedule) =>
@@ -1033,7 +1039,7 @@ test('visit-only presentations hide undated visits and amounts and keep branding
     const visitsEditorTab = workspace.locator('[data-presentation-tab="visits"]');
     await visitsEditorTab.waitFor();
     await visitsEditorTab.click();
-    assert.match(await workspace.locator('[data-presentation-missing-dates]').textContent(), /بلا تاريخ/);
+    assert.match(await workspace.locator('[data-presentation-missing-dates]').textContent(), /بلا موعد مكتمل/);
     await workspace.locator('[data-presentation-tab="settings"]').click();
     await workspace.locator('select[data-presentation-mode]').selectOption('visits');
     await workspace.locator('[data-presentation-client-name]').fill('Synthetic visits client');
@@ -1086,7 +1092,7 @@ test('visit-only presentations hide undated visits and amounts and keep branding
     .run(yesterdayDate, campaign.id, influencerIds[1]);
   dateUpdate.close();
   const completedAfterEndOfDay = await (await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`)).json();
-  assert.equal(completedAfterEndOfDay.presentation.packageVisitsCompleted, 2);
+  assert.equal(completedAfterEndOfDay.presentation.packageVisitsCompleted, 0);
 
   const editorDelete = await call(`/api/campaigns/${campaign.id}/presentations/${created.id}`, {
     cookie: editorCookie, method: 'DELETE'
@@ -1500,6 +1506,126 @@ test('public client decisions confirm together, keep their history dates, and gr
   assert.equal((await mustCall(`/api/client-catalog/${token}`, { cookie: '' })).influencers[0].decision, 'accepted');
 });
 
+test('visit offers keep unscheduled creators private and support live schedule management after publication', async () => {
+  const currentAdminCookie = await login('portal-admin', 'Portal-admin-pass-2026!');
+  const additionalCreators = [];
+  for (const suffix of ['d', 'e', 'f']) {
+    const created = await mustCall('/api/influencers', {
+      method: 'POST', cookie: currentAdminCookie,
+      body: { Name: `Synthetic Visit Creator ${suffix}`, Main_Username: `visit_synthetic_${suffix}`, 'Best Platform': 'Instagram', 'Username I': `visit_handle_${suffix}` }
+    });
+    additionalCreators.push(created.record.id);
+  }
+  const creatorIds = [influencerIds[0], influencerIds[1], 'c'.repeat(32), ...additionalCreators.slice(0, 2)];
+  const offer = await mustCall('/api/client-catalogs', {
+    method: 'POST', cookie: currentAdminCookie,
+    body: {
+      brandId: 'fkretk', offerType: 'visits', companyName: 'Synthetic Visit Campaign',
+      offerName: 'Synthetic Visit Schedule', offerStatus: 'published', influencerIds: creatorIds,
+      details: { visits: creatorIds.slice(0, 3).map((influencerId, index) => ({
+        influencerId, visitDate: `2030-04-0${index + 1}`, startTime: `1${index}:30`,
+        placeName: `Synthetic Venue ${index + 1}`, branch: `Branch ${index + 1}`,
+        city: 'Riyadh', details: `Synthetic visit note ${index + 1}`
+      })) }
+    }
+  });
+  const token = offer.url.split('/').at(-1);
+  const initialPublic = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+  assert.equal(initialPublic.offerType, 'visits');
+  assert.equal(initialPublic.decisionsEnabled, false);
+  assert.deepEqual(initialPublic.influencers.map((item) => item.influencerId).sort(), creatorIds.slice(0, 3).sort());
+  assert.equal(initialPublic.influencers[0].visits[0].branch.startsWith('Branch '), true);
+  for (const endpoint of ['decisions', 'decision']) {
+    const decision = await call(`/api/client-catalog/${token}/${endpoint}`, {
+      method: 'POST', cookie: '',
+      body: endpoint === 'decisions'
+        ? { decisions: [{ influencerId: creatorIds[0], decision: 'accepted' }] }
+        : { influencerId: creatorIds[0], decision: 'accepted' }
+    });
+    assert.equal(decision.response.status, 409);
+  }
+  const initialEditor = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, { cookie: currentAdminCookie });
+  assert.deepEqual(initialEditor.influencerIds, creatorIds);
+  assert.equal(initialEditor.visitSchedules[creatorIds[3]].visitDate, '');
+  assert.equal(initialEditor.visitSchedules[creatorIds[4]].startTime, '');
+
+  await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST', cookie: currentAdminCookie,
+    body: {
+      influencerIds: creatorIds,
+      visits: [{ influencerId: creatorIds[3], visitDate: '2030-04-04', startTime: '09:15',
+        placeName: 'Synthetic Venue 4', branch: 'North', city: 'Riyadh', details: 'Moved later' }]
+    }
+  });
+  let published = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+  assert.equal(published.influencers.length, 4);
+  assert.equal(published.influencers.find((item) => item.influencerId === creatorIds[3]).visits[0].visitDate, '2030-04-04');
+
+  await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST', cookie: currentAdminCookie,
+    body: {
+      influencerIds: creatorIds,
+      visits: [{ influencerId: creatorIds[0], visitDate: '2030-04-08', startTime: '08:30',
+        placeName: 'Synthetic Venue 1', branch: 'Central', city: 'Riyadh' }]
+    }
+  });
+  published = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+  assert.equal(published.influencers.find((item) => item.influencerId === creatorIds[0]).visits[0].visitDate, '2030-04-08');
+
+  await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST', cookie: currentAdminCookie,
+    body: {
+      influencerIds: [additionalCreators[2]],
+      visits: [{ influencerId: additionalCreators[2], visitDate: '2030-04-09', startTime: '10:00',
+        placeName: 'Post-publication Venue', branch: 'West', city: 'Jeddah' }],
+      accountVisibility: {}
+    }
+  });
+  published = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+  assert.equal(published.influencers.length, 5);
+  assert.ok(published.influencers.some((item) => item.influencerId === additionalCreators[2]));
+
+  await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST', cookie: currentAdminCookie,
+    body: { influencerIds: creatorIds.filter((id) => id !== creatorIds[1]).concat(additionalCreators[2]),
+      removeInfluencerIds: [creatorIds[1]], visits: [], accountVisibility: {} }
+  });
+  published = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+  assert.equal(published.influencers.length, 4);
+  assert.equal(published.influencers.some((item) => item.influencerId === creatorIds[1]), false);
+  const stillStored = await mustCall('/api/influencers/by-ids', {
+    method: 'POST', cookie: currentAdminCookie, body: { ids: [creatorIds[1]] }
+  });
+  assert.equal(stillStored.rows.length, 1);
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(`${baseUrl}/client/${token}`);
+    await page.locator('.visit-card').first().waitFor();
+    assert.equal(await page.locator('.actions, .decision-row').count(), 0);
+    assert.equal(await page.locator('#send-decisions').isVisible(), false);
+    const dayTabs = page.locator('.visit-day-tab');
+    assert.equal(await dayTabs.count(), 4);
+    let visibleVisitCount = 0;
+    for (let index = 0; index < await dayTabs.count(); index += 1) {
+      await dayTabs.nth(index).click();
+      visibleVisitCount += await page.locator('.visit-card').count();
+    }
+    assert.equal(visibleVisitCount, 4);
+    await page.locator('#client-theme-toggle').click();
+    assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileDimensions = await page.evaluate(() => ({
+      viewport: document.documentElement.clientWidth,
+      page: document.documentElement.scrollWidth
+    }));
+    assert.ok(mobileDimensions.page <= mobileDimensions.viewport, `visit schedule overflows on mobile: ${JSON.stringify(mobileDimensions)}`);
+  } finally {
+    await browser.close();
+  }
+  if (offer.catalog?.id) await mustCall(`/api/client-catalogs/${offer.catalog.id}`, { method: 'DELETE', cookie: currentAdminCookie });
+});
+
 test('client showcase stays readable across languages, themes, and screen sizes and submits staged decisions', async () => {
   const extraCreator = await mustCall('/api/influencers', { method: 'POST', cookie: editorCookie, body: {
     Name: 'Synthetic creator with a deliberately long bilingual profile name صانع محتوى تجريبي طويل جدًا',
@@ -1771,6 +1897,137 @@ test('mixed campaigns assign exactly one execution type per target and QR requir
     body: { confirmationUsername: 'portal-admin', confirmationPassword: 'Portal-admin-pass-2026!' }
   });
   assert.equal(disabledQr.response.status, 404);
+});
+
+test('campaign visit agreements track scheduled, completed, remaining, manual, and QR visit states', async () => {
+  const creatorIds = Array.from({ length: 12 }, (_, index) => (index + 10).toString(16).padStart(32, '0'));
+  const db = new DatabaseSync(databasePath);
+  db.function('account_username', { deterministic: true }, (value) => String(value || '')
+    .replace(/[^\p{L}\p{N}_.-]/gu, '').replace(/^@+/, '').trim().toLowerCase());
+  const insertCreator = db.prepare('INSERT INTO influencers (id, record_json) VALUES (?, ?)');
+  creatorIds.forEach((id, index) => insertCreator.run(id, JSON.stringify({
+    Name: `Synthetic agreement creator ${index + 1}`,
+    Main_Username: `agreement_creator_${index + 1}`,
+    'Best Platform': 'Instagram',
+    'Username I': `agreement_creator_${index + 1}`
+  })));
+  db.close();
+
+  const campaign = (await mustCall('/api/campaigns', { method: 'POST', body: {
+    campaignName: 'Synthetic 20-visit agreement',
+    companyName: 'Synthetic agreement client',
+    campaignType: 'visit',
+    serviceType: 'influencer',
+    qrEnabled: true,
+    agreedVisits: 20,
+    weeklyVisitTarget: 5,
+    targets: creatorIds.map((id, index) => ({
+      id, visitDate: '2030-06-15', visitTime: `${String(index + 8).padStart(2, '0')}:00`,
+      visitCity: 'Synthetic Riyadh', visitBranch: `Synthetic branch ${index + 1}`
+    }))
+  } })).campaign;
+  assert.equal(campaign.startDate, null);
+  assert.equal(campaign.endDate, null);
+  assert.equal(campaign.visitScheduledCount, 12);
+  assert.equal(campaign.visitCompletedCount, 0);
+  assert.equal(campaign.visitUnscheduledCount, 8);
+  assert.equal(campaign.weeklyVisitTarget, 5);
+
+  const presentation = await mustCall(`/api/campaigns/${campaign.id}/presentations`, {
+    method: 'POST',
+    body: {
+      brandId: 'fkretk',
+      clientName: 'Synthetic agreement client',
+      clientCompany: 'Synthetic agreement company',
+      influencerIds: creatorIds,
+      fields: ['name', 'visitDate', 'visitTime', 'visitStatus'],
+      presentationMode: 'visits',
+      headerTitle: 'Synthetic agreement visits',
+      headerTagline: '',
+      packageVisitsCount: null,
+      displayOptions: {
+        showInfluencerDetails: true, showSocialAccounts: true, showFollowers: true,
+        showAdditionalDetails: true, showCompanyWork: false
+      },
+      companyWorkVideoIds: [],
+      videoReferences: []
+    }
+  });
+
+  const qrDb = new DatabaseSync(databasePath, { readOnly: true });
+  const qrTokens = qrDb.prepare(`SELECT influencer_id AS influencerId, checkin_token AS token
+    FROM campaign_targets WHERE campaign_id = ? ORDER BY position`).all(campaign.id);
+  qrDb.close();
+  for (const { token } of qrTokens.slice(0, 5)) {
+    const confirmed = await mustCall(`/api/campaign-checkin/${token}`, {
+      method: 'POST', body: { action: 'visit' }
+    });
+    assert.equal(confirmed.action, 'visit');
+    assert.ok(confirmed.visitedAt);
+  }
+  const duplicate = await call(`/api/campaign-checkin/${qrTokens[0].token}`, {
+    method: 'POST', body: { action: 'visit' }
+  });
+  assert.equal(duplicate.response.status, 409);
+
+  const manualStatus = await call(`/api/campaigns/${campaign.id}/targets/${creatorIds[5]}`, {
+    method: 'PATCH',
+    cookie: editorCookie,
+    body: { visitStatus: 'not_done', visitStatusReason: 'Synthetic manual status correction' }
+  });
+  assert.equal(manualStatus.response.status, 200);
+  assert.equal(manualStatus.body.target.visitStatus, 'not_done');
+
+  const campaignAfterVisits = (await mustCall('/api/campaigns')).campaigns.find((item) => item.id === campaign.id);
+  assert.equal(campaignAfterVisits.visitScheduledCount, 12);
+  assert.equal(campaignAfterVisits.visitCompletedCount, 5);
+  assert.equal(campaignAfterVisits.visitUnscheduledCount, 8);
+  assert.equal(campaignAfterVisits.visitNotDoneCount, 1);
+  assert.equal(campaignAfterVisits.visitCancelledCount, 0);
+
+  const qrHistoryPath = `/api/campaigns/${campaign.id}/targets/${creatorIds[0]}/visit-history`;
+  const qrHistory = await mustCall(qrHistoryPath);
+  assert.equal(qrHistory.history.length, 1);
+  assert.equal(qrHistory.history[0].source, 'qr');
+  assert.equal(qrHistory.history[0].newStatus, 'completed');
+  assert.equal(qrHistory.history[0].actorUsername, 'portal-admin');
+  assert.ok(qrHistory.history[0].createdAt);
+  assert.equal((await call(qrHistoryPath, { cookie: '' })).response.status, 401);
+  assert.equal((await call(qrHistoryPath, { cookie: viewerCookie })).response.status, 403);
+  const manualHistory = await mustCall(`/api/campaigns/${campaign.id}/targets/${creatorIds[5]}/visit-history`);
+  assert.equal(manualHistory.history[0].source, 'manual');
+  assert.equal(manualHistory.history[0].newStatus, 'not_done');
+  assert.equal(manualHistory.history[0].reason, 'Synthetic manual status correction');
+
+  const publicResponse = await fetch(`${baseUrl}/api/campaign-presentations/${presentation.token}`);
+  assert.equal(publicResponse.status, 200);
+  const publicData = await publicResponse.json();
+  assert.deepEqual(publicData.presentation.visitProgress, {
+    agreed: 20, scheduled: 12, completed: 5, remaining: 8, cancelled: 0, notDone: 1,
+    weeklyTarget: 5, startDate: null, endDate: null
+  });
+  assert.equal(publicData.targets.length, 12);
+  assert.equal(publicData.targets.filter((target) => target.visitStatus === 'completed').length, 5);
+  assert.equal(publicData.targets.filter((target) => target.visitStatus === 'not_done').length, 1);
+  assert.ok(publicData.targets.filter((target) => target.visitStatus === 'completed')
+    .every((target) => target.visitCompletedAt));
+  assert.equal(publicData.targets.find((target) => target.influencerId === creatorIds[5]).visitStatus, 'not_done');
+
+  const fiveVisitCampaign = (await mustCall('/api/campaigns', { method: 'POST', body: {
+    campaignName: 'Synthetic 5-visit agreement',
+    companyName: 'Synthetic second client',
+    campaignType: 'visit',
+    serviceType: 'influencer',
+    agreedVisits: 5,
+    targets: creatorIds.slice(0, 5).map((id, index) => index < 2
+      ? { id, visitDate: '2030-07-01', visitTime: `${String(index + 9).padStart(2, '0')}:30` }
+      : { id })
+  } })).campaign;
+  assert.equal(fiveVisitCampaign.agreedVisits, 5);
+  assert.equal(fiveVisitCampaign.weeklyVisitTarget, null);
+  assert.equal(fiveVisitCampaign.visitScheduledCount, 2);
+  assert.equal(fiveVisitCampaign.visitUnscheduledCount, 3);
+  assert.equal(fiveVisitCampaign.targets.filter((target) => !target.visitDate && !target.visitTime).length, 3);
 });
 
 test('Excel offer imports match existing usernames safely and public offer decisions stay account-independent', async () => {
@@ -3653,7 +3910,7 @@ test('visit presentation day navigation follows Riyadh time across midnight and 
     {
       instant: `${riyadhDay}T20:59:00.000Z`,
       localToday: riyadhDay,
-      completed: 1,
+      completed: 0,
       yesterday: [],
       today: ['Visit Creator'],
       tomorrow: ['Delivery Creator']
@@ -3661,7 +3918,7 @@ test('visit presentation day navigation follows Riyadh time across midnight and 
     {
       instant: `${riyadhDay}T21:00:00.000Z`,
       localToday: nextDay,
-      completed: 1,
+      completed: 0,
       yesterday: ['Visit Creator'],
       today: ['Delivery Creator'],
       tomorrow: []
@@ -3669,7 +3926,7 @@ test('visit presentation day navigation follows Riyadh time across midnight and 
     {
       instant: `${riyadhDay}T21:01:00.000Z`,
       localToday: nextDay,
-      completed: 2,
+      completed: 0,
       yesterday: ['Visit Creator'],
       today: ['Delivery Creator'],
       tomorrow: []
