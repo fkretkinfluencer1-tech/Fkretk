@@ -2469,6 +2469,7 @@
       state.filterOptionsGeneration += 1;
       state.filterOptionsLoading = null;
       rememberRecords(result.stats.recent);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
       renderStats();
       void loadFilterOptions().catch((error) => showToast(error.message));
       if ($('#database-section').hidden) {
