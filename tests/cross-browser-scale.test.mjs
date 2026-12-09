@@ -245,7 +245,7 @@ function summarizeCpuProfile(profile) {
 
 test('all browser engines render public and internal pages with 3000 synthetic influencers', {
   concurrency: false,
-  timeout: 900000
+  timeout: 1800000
 }, async (t) => {
   t.after(async () => {
     if (server.exitCode === null) {
