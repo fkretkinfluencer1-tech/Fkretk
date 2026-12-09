@@ -3709,7 +3709,7 @@
       return `${detailItems}${extraItems}`;
     }
     function resetDatabasePage() { state.databasePage = 1; }
-    const DATABASE_RENDER_BATCH_SIZE = 5;
+    const DATABASE_RENDER_BATCH_SIZE = 1;
     async function renderRows() {
       const requestId = ++state.databaseRequestId;
       databaseRowsLoaded = false;
