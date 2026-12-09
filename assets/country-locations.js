@@ -30,7 +30,7 @@
     const [iso, dialCode] = entry.split(':');
     return { iso, dialCode: dialCode || '' };
   });
-  const selectableCountryIsos = new Set(['BH', 'EG', 'KW', 'OM', 'QA', 'SA', 'AE']);
+  const selectableCountryIsos = new Set(countryCodes.map(({ iso }) => iso));
 
   const englishNames = new Intl.DisplayNames(['en'], { type: 'region' });
   const arabicNames = new Intl.DisplayNames(['ar'], { type: 'region' });

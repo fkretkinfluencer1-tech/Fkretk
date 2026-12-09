@@ -4636,6 +4636,7 @@ function normalizePhoneFields(record) {
       (sourceNumber.startsWith('+') || sourceNumber.startsWith('00') || local.length > dialCode.length + 6)) {
     local = local.slice(dialCode.length);
   }
+  if (dialCode && local.startsWith('0')) local = local.slice(1);
   if (dialCode) record['Country Code'] = `+${dialCode}`;
   if (local) record.Number = local;
   if (dialCode && local) record.Full_Mobile_Number = `+${dialCode}${local}`;

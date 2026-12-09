@@ -8,12 +8,12 @@ const context = vm.createContext({});
 vm.runInContext(source, context);
 const locations = context.FikratakLocationData;
 
-test('قائمة الدول تقتصر على مصر ودول الخليج وتعرض رموز الاتصال', () => {
+test('قائمة الدول تشمل جميع الدول وتعرض رموز الاتصال لمصر وقطر والخليج', () => {
   const arabicChoices = locations.getCountryChoices('ar');
-  assert.deepEqual(
-    Array.from(arabicChoices, (choice) => choice.iso).sort(),
-    ['AE', 'BH', 'EG', 'KW', 'OM', 'QA', 'SA']
-  );
+  assert.ok(arabicChoices.length > 190);
+  assert.ok(arabicChoices.some((choice) => choice.iso === 'EG'));
+  assert.ok(arabicChoices.some((choice) => choice.iso === 'QA'));
+  assert.ok(arabicChoices.some((choice) => choice.iso === 'US'));
   const saudi = arabicChoices.find((choice) => choice.iso === 'SA');
   assert.equal(saudi.dialCode, '966');
   assert.match(saudi.label, /\+966/);
@@ -44,10 +44,10 @@ test('قائمة الدول تقتصر على مصر ودول الخليج وت�
 
 test('القائمة لا تعرض القيم التاريخية وتعرض القيمة القديمة فقط عند تعديلها', () => {
   const choices = locations.getCountryChoices('en', ['Old Imported Territory', 'Saudi Arabia', 'السعودية', 'France']);
-  assert.equal(choices.length, 7);
+  assert.ok(choices.length > 190);
   assert.ok(!choices.some((choice) => choice.historical));
   assert.equal(choices.filter((choice) => choice.value === 'Saudi Arabia').length, 1);
-  assert.ok(!choices.some((choice) => choice.value === 'France'));
+  assert.ok(choices.some((choice) => choice.iso === 'FR'));
   const oldValue = locations.getCountryChoices('en', ['Old Imported Territory'], 'Old Imported Territory')
     .find((choice) => choice.value === 'Old Imported Territory');
   assert.equal(oldValue.historical, true);
