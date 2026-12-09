@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import https from 'node:https';
@@ -12396,6 +12396,20 @@ async function handleRequest(request, response) {
 
   if (request.method === 'GET' && url.pathname === '/health') {
     json(response, 200, { status: 'ok' });
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/preflight-status') {
+    if (!requireRole(user, ['admin'])) { json(response, 403, { error: 'حالة الجاهزية متاحة للمدير فقط.' }); return; }
+    const key = String(process.env.FIKRATAK_LINK_KEY || '').trim();
+    const checks = [
+      { name: 'مفتاح الروابط', ok: key.length >= 32, detail: key.length >= 32 ? 'مضبوط' : 'غير مضبوط' },
+      { name: 'قاعدة البيانات', ok: existsSync(resolve(projectDir, 'data/fikratak.sqlite')) || existsSync(resolve(projectDir, 'data')), detail: 'SQLite جاهز للخادم' },
+      { name: 'علم الاستيراد', ok: process.env.FIKRATAK_IMPORT_ENABLED !== '1', detail: process.env.FIKRATAK_IMPORT_ENABLED === '1' ? 'مفعّل للاختبار فقط' : 'مغلق افتراضيًا' },
+      { name: 'القوالب والأصول', ok: ['offer.html','index.html','assets/offer.css','assets/offer.js','assets/cairo-arabic.woff2','influencer-template.csv'].every((file) => existsSync(resolve(projectDir, file))), detail: 'الملفات الأساسية موجودة' },
+      { name: 'نسخة SQLite', ok: existsSync(resolve(projectDir, 'fikratak-copy.sqlite')) || existsSync('C:\\Users\\hp\\fikratak-private-backup-copy\\fikratak-copy.sqlite'), detail: 'نسخة الحماية متاحة' }
+    ];
+    json(response, 200, { ready: checks.every((check) => check.ok), checks });
     return;
   }
 

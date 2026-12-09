@@ -466,6 +466,13 @@
           </div>
         </div>
         <p id="dashboard-load-error" role="status" aria-live="polite" hidden></p>
+        <section class="dashboard-panel" id="system-status-card" aria-labelledby="system-status-title" hidden>
+          <div class="dashboard-panel-heading">
+            <div><h3 id="system-status-title">حالة النظام</h3><p id="system-status-summary">جارٍ فحص الجاهزية…</p></div>
+            <button class="dashboard-panel-link" id="system-status-refresh" type="button">إعادة الفحص</button>
+          </div>
+          <div class="dashboard-breakdown" id="system-status-checks"></div>
+        </section>
         <div class="dashboard-metrics" aria-label="مؤشرات قاعدة المؤثرين">
           <article class="dashboard-metric"><div class="dashboard-metric-label"><span>الحسابات</span><span class="dashboard-metric-icon dashboard-metric-icon-accounts" data-icon="share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg></span></div><strong id="dashboard-accounts">—</strong><span class="dashboard-metric-note">حسابات إنستجرام وتيك توك وسناب شات</span></article>
           <article class="dashboard-metric"><div class="dashboard-metric-label"><span>شهادة موثوق</span><span class="dashboard-metric-icon dashboard-metric-icon-success"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></span></div><strong id="dashboard-mawthouq">—</strong><span class="dashboard-metric-note">مؤثرون حاصلون على شهادة موثوق</span></article>
@@ -2412,6 +2419,31 @@
       return pending;
     }
 
+    async function loadSystemStatus() {
+      if (state.user?.role !== 'admin') {
+        $('#system-status-card').hidden = true;
+        return;
+      }
+      $('#system-status-card').hidden = false;
+      $('#system-status-summary').textContent = 'جارٍ فحص الجاهزية…';
+      try {
+        const result = await api('/api/preflight-status');
+        $('#system-status-summary').textContent = result.ready ? 'النظام جاهز لبيئة التشغيل' : 'توجد عناصر تحتاج مراجعة';
+        const container = $('#system-status-checks');
+        container.replaceChildren();
+        for (const check of result.checks) {
+          const item = document.createElement('span');
+          item.className = `dashboard-breakdown-item ${check.ok ? '' : 'dashboard-breakdown-item-warning'}`;
+          item.textContent = `${check.ok ? '✓' : '!'} ${check.name}: ${check.detail}`;
+          container.append(item);
+        }
+      } catch (error) {
+        $('#system-status-summary').textContent = error.message || 'تعذر فحص الجاهزية';
+      }
+    }
+
+    $('#system-status-refresh').addEventListener('click', () => { void loadSystemStatus(); });
+
     async function refreshRecords() {
       let result;
       if (!state.stats) showDashboardLoading();
@@ -2449,6 +2481,7 @@
         await ensureDatabaseRows();
       }
       await renderLookupResults($('#lookup-input').value.trim());
+      void loadSystemStatus();
     }
 
     async function boot() {

@@ -1,6 +1,6 @@
 {
   "name": "fikratak-influencer-crm",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,6 +13,7 @@
     "start:production": "sh ./start-production.sh",
     "start:windows": "start-production.cmd",
     "check": "node --check server.mjs && node scripts/contrast-check.mjs",
+    "preflight": "node scripts/preflight.mjs",
     "test": "node scripts/run-tests.mjs",
     "a11y:contrast": "node scripts/a11y-contrast.mjs",
     "screenshots": "node scripts/screenshots.mjs",
