@@ -1289,6 +1289,19 @@ function ensureUnifiedOfferSchema() {
       created_at TEXT NOT NULL,
       UNIQUE (legacy_kind, legacy_record_id)
     );
+    CREATE TABLE IF NOT EXISTS client_offer_visit_attempts (
+      id TEXT PRIMARY KEY,
+      visit_id TEXT NOT NULL REFERENCES client_offer_visits(id) ON DELETE CASCADE,
+      influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
+      outcome TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      attempted_at TEXT NOT NULL,
+      latitude REAL,
+      longitude REAL,
+      accuracy REAL,
+      device_type TEXT NOT NULL DEFAULT '',
+      user_id TEXT
+    );
   `);
   const visitColumns = new Set(database.prepare('PRAGMA table_info(client_offer_visits)').all().map((column) => column.name));
   for (const [name, definition] of [
@@ -7466,6 +7479,14 @@ async function handleApi(request, response, url) {
         .run(randomBytes(16).toString('hex'), target.permanentInfluencerId, target.id,
           attemptedAt, deviceType, validGeo ? latitude : null, validGeo ? longitude : null,
           validGeo ? accuracy : null);
+      if (target.offerVisitId) {
+        database.prepare(`INSERT INTO client_offer_visit_attempts
+          (id, visit_id, influencer_id, outcome, reason, attempted_at, latitude, longitude, accuracy, device_type)
+          VALUES (?, ?, ?, 'confirmed', 'scan_registered', ?, ?, ?, ?, ?)`)
+          .run(randomBytes(16).toString('hex'), target.offerVisitId, target.permanentInfluencerId,
+            attemptedAt, validGeo ? latitude : null, validGeo ? longitude : null,
+            validGeo ? accuracy : null, deviceType);
+      }
       json(response, 200, {
         status: 'confirmed',
         message: 'تم تأكيد الزيارة',
