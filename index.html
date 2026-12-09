@@ -2486,7 +2486,6 @@
     }
 
     async function boot() {
-      state.legacyRecordsAvailable = loadLegacyRecords().length > 0;
       if (location.protocol === 'file:') {
         state.fileMode = true;
         configureAuth(false);
@@ -2507,9 +2506,12 @@
           return;
         }
         showApp(session.user);
-        setTimeout(() => { void refreshRecords(); }, 500);
-        try { await restoreClientPreparationReturnState(session.user); }
-        catch (error) { showToast(error.message || text('تعذر استعادة حالة تجهيز العرض.')); }
+        setTimeout(() => {
+          state.legacyRecordsAvailable = loadLegacyRecords().length > 0;
+          void refreshRecords();
+          void restoreClientPreparationReturnState(session.user).catch((error) =>
+            showToast(error.message || text('تعذر استعادة حالة تجهيز العرض.')));
+        }, 500);
       } catch {
         showAuth(text('تعذر الاتصال بخادم النظام. تحقق من اتصالك أو تواصل مع مسؤول النظام.'));
       }
