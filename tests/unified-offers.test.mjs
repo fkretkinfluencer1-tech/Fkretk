@@ -20,7 +20,7 @@ test('unified offer route and page are present without mixed client actions', as
   assert.match(script, /renderDelivery\(result\)/);
   assert.match(script, /type === 'prospective'/);
   assert.doesNotMatch(script.slice(script.indexOf('function renderVisits'), script.indexOf('function renderDelivery')), /قبول|رفض|decision|تأكيد الاختيارات/);
-  assert.doesNotMatch(script.slice(script.indexOf('function renderDelivery'), script.indexOf('function escapeHtml')), /قبول|رفض|decision|تأكيد الاختيارات/);
+  assert.doesNotMatch(script.slice(script.indexOf('function renderDelivery'), script.indexOf('async function load')), /قبول|رفض|decision|تأكيد الاختيارات/);
 });
 
 test('permanent QR routing includes unified offer visits', async () => {

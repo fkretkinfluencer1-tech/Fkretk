@@ -3,7 +3,6 @@
 const app = document.querySelector('#offer-app');
 const token = location.pathname.split('/').filter(Boolean).at(-1) || '';
 const themeKey = 'fikratak-offer-theme';
-let data = null;
 
 function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -19,19 +18,21 @@ document.querySelector('#offer-theme-toggle').addEventListener('click', () => {
   setTheme(dark);
 });
 
-function platformAccounts(item) {
+function accounts(item) {
   return [
     ['Instagram', item.instagramUsername, item.instagramFollowers],
     ['TikTok', item.tiktokUsername, item.tiktokFollowers],
     ['Snapchat', item.snapchatUsername, item.snapchatFollowers]
-  ].filter(([, username]) => username).map(([platform, username, followers]) =>
-    `${platform}: @${String(username).replace(/^@/, '')}${followers ? ` · ${followers}` : ''}`);
+  ].filter((entry) => entry[1]).map((entry) => {
+    const username = String(entry[1]).replace(/^@/, '');
+    return entry[0] + ': @' + username + (entry[2] ? ' · ' + entry[2] : '');
+  }).join(' · ');
 }
 
-function card(item, type) {
+function card(item, type, index) {
   const article = document.createElement('article');
   article.className = type === 'delivery' ? 'offer-delivery-card' : 'offer-card';
-  article.style.animationDelay = `${Math.min(Number(article.dataset.index || 0) * 70, 420)}ms`;
+  article.style.animationDelay = Math.min(index * 70, 420) + 'ms';
   const head = document.createElement('div');
   head.className = 'offer-card-head';
   const image = document.createElement('img');
@@ -40,146 +41,227 @@ function card(item, type) {
   image.alt = item.name || item.mainUsername || 'معلن';
   image.loading = 'lazy';
   const identity = document.createElement('div');
-  const name = document.createElement('h2'); name.className = 'offer-name'; name.textContent = item.name || item.mainUsername || 'معلن';
+  const name = document.createElement('h2');
+  name.className = 'offer-name';
+  name.textContent = item.name || item.mainUsername || 'معلن';
   identity.append(name);
-  const accounts = platformAccounts(item);
-  if (accounts.length) {
-    const account = document.createElement('p'); account.className = 'offer-account'; account.textContent = accounts.join(' · ');
+  const accountText = accounts(item);
+  if (accountText) {
+    const account = document.createElement('p');
+    account.className = 'offer-account';
+    account.textContent = accountText;
     identity.append(account);
   }
   head.append(image, identity);
   article.append(head);
-
   if (type === 'prospective') {
-    const actions = document.createElement('div'); actions.className = 'offer-actions';
-    for (const [decision, label] of [['accepted', 'قبول'], ['rejected', 'رفض']]) {
+    const actions = document.createElement('div');
+    actions.className = 'offer-actions';
+    [['accepted', 'قبول'], ['rejected', 'رفض']].forEach((entry) => {
       const button = document.createElement('button');
-      button.type = 'button'; button.className = `offer-button ${decision === 'accepted' ? 'offer-button-primary' : 'offer-button-secondary'}`;
-      button.dataset.offerDecision = decision; button.dataset.influencerId = item.influencerId; button.textContent = label;
+      button.type = 'button';
+      button.className = 'offer-button ' + (entry[0] === 'accepted' ? 'offer-button-primary' : 'offer-button-secondary');
+      button.dataset.offerDecision = entry[0];
+      button.dataset.influencerId = item.influencerId;
+      button.textContent = entry[1];
       actions.append(button);
-    }
+    });
     article.append(actions);
   }
   return article;
 }
 
-async function copyText(button, text) {
-  try { await navigator.clipboard.writeText(text); }
+async function copyText(button, value) {
+  try { await navigator.clipboard.writeText(value); }
   catch {
-    const textarea = document.createElement('textarea'); textarea.value = text; textarea.style.position = 'fixed'; textarea.style.opacity = '0';
-    document.body.append(textarea); textarea.select(); document.execCommand('copy'); textarea.remove();
+    const textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.append(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
   }
   button.textContent = 'تم النسخ ✓';
   setTimeout(() => { button.textContent = 'نسخ'; }, 1600);
 }
 
+function hero(result) {
+  const section = document.createElement('section');
+  section.className = 'offer-hero';
+  const title = document.createElement('h1');
+  title.textContent = result.offerName || result.companyName || '';
+  const subtitle = document.createElement('p');
+  subtitle.textContent = result.clientName || result.companyName || '';
+  section.append(title, subtitle);
+  return section;
+}
+
 function renderProspective(result) {
-  app.innerHTML = '';
-  const hero = document.createElement('section'); hero.className = 'offer-hero';
-  hero.innerHTML = `<h1>${escapeHtml(result.offerName || result.companyName)}</h1><p>${escapeHtml(result.clientName || result.companyName)}</p>`;
-  app.append(hero);
-  const grid = document.createElement('div'); grid.className = 'offer-grid';
-  result.influencers.forEach((item, index) => {
-    const article = card(item, 'prospective'); article.dataset.index = String(index); grid.append(article);
-  });
+  app.replaceChildren(hero(result));
+  const grid = document.createElement('div');
+  grid.className = 'offer-grid';
+  result.influencers.forEach((item, index) => grid.append(card(item, 'prospective', index)));
   app.append(grid);
 }
 
 function timeLabel(value) {
   if (!value || !/^\d{2}:\d{2}$/.test(value)) return 'الوقت يُحدد لاحقًا';
-  const [hour, minute] = value.split(':').map(Number);
-  const suffix = hour >= 12 ? 'م' : 'ص';
-  const hour12 = hour % 12 || 12;
-  return `${hour12}:${String(minute).padStart(2, '0')} ${suffix}`;
+  const parts = value.split(':').map(Number);
+  const suffix = parts[0] >= 12 ? 'م' : 'ص';
+  const hour = parts[0] % 12 || 12;
+  return hour + ':' + String(parts[1]).padStart(2, '0') + ' ' + suffix;
 }
 
-function formatRiyadhDate(value) {
+function riyadhDate(value) {
+  const date = new Date(String(value) + 'T12:00:00+03:00');
   return new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
     timeZone: 'Asia/Riyadh', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-  }).format(new Date(`${value}T12:00:00+03:00'));
+  }).format(date);
 }
 
 function renderVisits(result) {
-  app.innerHTML = '';
-  const hero = document.createElement('section'); hero.className = 'offer-hero';
-  hero.innerHTML = `<h1>${escapeHtml(result.offerName || result.companyName)}</h1><p>${escapeHtml(result.clientName || result.companyName)}</p>`;
-  const dates = [...new Set(result.influencers.flatMap((item) => (item.visits || []).map((visit) => visit.visitDate)).filter(Boolean))].sort();
-  const confirmed = result.influencers.flatMap((item) => item.visits || []).filter((visit) => visit.status === 'completed' || visit.confirmedAt).length;
-  hero.insertAdjacentHTML('beforeend', `<div class="offer-stats"><div class="offer-stat"><span>الزيارات</span><strong>${dates.length ? result.influencers.reduce((n,item)=>n+(item.visits||[]).length,0) : 0}</strong></div><div class="offer-stat"><span>الأيام</span><strong>${dates.length}</strong></div><div class="offer-stat"><span>المؤكدة</span><strong>${confirmed}</strong></div></div>`);
-  app.append(hero);
-  const timeline = document.createElement('div'); timeline.className = 'offer-timeline';
-  for (const date of dates) {
-    const day = document.createElement('section'); day.className = 'offer-day'; day.dataset.visitDate = date;
-    day.innerHTML = `<h2 class="offer-day-title">${escapeHtml(new Intl.DateTimeFormat('ar-SA-u-ca-gregory',{timeZone:'Asia/Riyadh',weekday:'long'}).format(new Date(`${date}T12:00:00+03:00`)))}</h2><p class="offer-day-date">${escapeHtml(formatRiyadhDate(date))}</p>`;
-    const rows = result.influencers.flatMap((item) => (item.visits || []).filter((visit) => visit.visitDate === date).map((visit) => ({ item, visit }))).sort((a,b) => (a.visit.startTime || '99:99').localeCompare(b.visit.startTime || '99:99'));
-    rows.forEach(({item, visit}, index) => {
-      const row = document.createElement('div'); row.className = 'offer-time-row';
-      row.innerHTML = `<time class="offer-time">${escapeHtml(timeLabel(visit.startTime))}</time>`;
-      const article = card(item, 'visits'); article.dataset.index = String(index);
-      const place = document.createElement('p'); place.textContent = visit.placeName || visit.branch || visit.city || 'مكان الزيارة';
+  const section = hero(result);
+  const dates = Array.from(new Set(result.influencers.flatMap((item) =>
+    (item.visits || []).map((visit) => visit.visitDate)).filter(Boolean))).sort();
+  const confirmed = result.influencers.flatMap((item) => item.visits || [])
+    .filter((visit) => visit.status === 'completed' || visit.confirmedAt).length;
+  const total = result.influencers.reduce((count, item) => count + (item.visits || []).length, 0);
+  const stats = document.createElement('div');
+  stats.className = 'offer-stats';
+  [['الزيارات', total], ['الأيام', dates.length], ['المؤكدة', confirmed]].forEach((entry) => {
+    const stat = document.createElement('div');
+    stat.className = 'offer-stat';
+    const label = document.createElement('span');
+    label.textContent = entry[0];
+    const value = document.createElement('strong');
+    value.textContent = String(entry[1]);
+    stat.append(label, value);
+    stats.append(stat);
+  });
+  section.append(stats);
+  app.replaceChildren(section);
+  const timeline = document.createElement('div');
+  timeline.className = 'offer-timeline';
+  dates.forEach((date) => {
+    const day = document.createElement('section');
+    day.className = 'offer-day';
+    day.dataset.visitDate = date;
+    const dayTitle = document.createElement('h2');
+    dayTitle.className = 'offer-day-title';
+    dayTitle.textContent = new Intl.DateTimeFormat('ar-SA-u-ca-gregory', {
+      timeZone: 'Asia/Riyadh', weekday: 'long'
+    }).format(new Date(String(date) + 'T12:00:00+03:00'));
+    const dayDate = document.createElement('p');
+    dayDate.className = 'offer-day-date';
+    dayDate.textContent = riyadhDate(date);
+    day.append(dayTitle, dayDate);
+    const rows = result.influencers.flatMap((item) =>
+      (item.visits || []).filter((visit) => visit.visitDate === date).map((visit) => ({ item, visit })))
+      .sort((left, right) => (left.visit.startTime || '99:99').localeCompare(right.visit.startTime || '99:99'));
+    rows.forEach((entry, index) => {
+      const row = document.createElement('div');
+      row.className = 'offer-time-row';
+      const time = document.createElement('time');
+      time.className = 'offer-time';
+      time.textContent = timeLabel(entry.visit.startTime);
+      row.append(time);
+      const article = card(entry.item, 'visits', index);
+      const place = document.createElement('p');
+      place.textContent = entry.visit.placeName || entry.visit.branch || entry.visit.city || 'مكان الزيارة';
       article.append(place);
       const status = document.createElement('span');
-      const confirmedVisit = visit.status === 'completed' || Boolean(visit.confirmedAt);
-      status.className = `offer-status ${confirmedVisit ? 'confirmed' : visit.status === 'cancelled' ? 'cancelled' : ''}`;
-      status.textContent = confirmedVisit ? 'تم تأكيد الزيارة ✓' : visit.status === 'cancelled' ? 'ملغاة' : visit.status === 'not_done' ? 'لم تتم الزيارة' : 'قادمة';
-      article.append(status); row.append(article); day.append(row);
+      const confirmedVisit = entry.visit.status === 'completed' || Boolean(entry.visit.confirmedAt);
+      status.className = 'offer-status ' + (confirmedVisit ? 'confirmed' : entry.visit.status === 'cancelled' ? 'cancelled' : '');
+      status.textContent = confirmedVisit ? 'تم تأكيد الزيارة ✓' : entry.visit.status === 'cancelled' ? 'ملغاة' : entry.visit.status === 'not_done' ? 'لم تتم الزيارة' : 'قادمة';
+      article.append(status);
+      row.append(article);
+      day.append(row);
     });
     timeline.append(day);
-  }
+  });
   app.append(timeline);
-  if (!dates.length) app.insertAdjacentHTML('beforeend','<p class="offer-card">لا توجد زيارات مجدولة بعد.</p>');
+  if (!dates.length) {
+    const empty = document.createElement('p');
+    empty.className = 'offer-card';
+    empty.textContent = 'لا توجد زيارات مجدولة بعد.';
+    app.append(empty);
+  }
 }
 
 function renderDelivery(result) {
-  app.innerHTML = '';
-  const hero = document.createElement('section'); hero.className = 'offer-hero';
+  const section = hero(result);
   const ready = result.influencers.filter((item) => item.delivery).length;
-  hero.innerHTML = `<h1>${escapeHtml(result.offerName || result.companyName)}</h1><p>${escapeHtml(result.clientName || result.companyName)}</p><div class="offer-stats"><div class="offer-stat"><span>المعلنون</span><strong>${result.influencers.length}</strong></div><div class="offer-stat"><span>الجاهزون</span><strong>${ready}</strong></div></div>`;
-  app.append(hero);
-  const grid = document.createElement('div'); grid.className = 'offer-delivery-grid';
+  const stats = document.createElement('div');
+  stats.className = 'offer-stats';
+  [['المعلنون', result.influencers.length], ['الجاهزون', ready]].forEach((entry) => {
+    const stat = document.createElement('div');
+    stat.className = 'offer-stat';
+    const label = document.createElement('span');
+    label.textContent = entry[0];
+    const value = document.createElement('strong');
+    value.textContent = String(entry[1]);
+    stat.append(label, value);
+    stats.append(stat);
+  });
+  section.append(stats);
+  app.replaceChildren(section);
+  const grid = document.createElement('div');
+  grid.className = 'offer-delivery-grid';
   result.influencers.forEach((item, index) => {
-    const article = card(item, 'delivery'); article.dataset.index = String(index);
+    const article = card(item, 'delivery', index);
     const delivery = item.delivery;
-    const copyBlock = document.createElement('div'); copyBlock.className = 'offer-copy-block';
+    const copyBlock = document.createElement('div');
+    copyBlock.className = 'offer-copy-block';
     if (!delivery) {
       copyBlock.textContent = 'بيانات التوصيل لم تُضف بعد';
     } else {
-      const values = [item.name, delivery.contactPhone, delivery.mapUrl, delivery.nationalAddress, delivery.street, delivery.city].filter((value) => String(value || '').trim());
+      const values = [item.name, delivery.contactPhone, delivery.mapUrl, delivery.nationalAddress, delivery.street, delivery.city]
+        .filter((value) => String(value || '').trim());
       copyBlock.textContent = values.join('\n');
-      const copyButton = document.createElement('button'); copyButton.type='button'; copyButton.className='offer-copy'; copyButton.textContent='نسخ';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.className = 'offer-copy';
+      copyButton.textContent = 'نسخ';
       copyButton.addEventListener('click', () => copyText(copyButton, values.join('\n')));
       copyBlock.append(copyButton);
     }
     article.append(copyBlock);
     if (delivery) {
-      const gift = document.createElement('div'); gift.className='offer-gift-block';
+      const gift = document.createElement('div');
+      gift.className = 'offer-gift-block';
       gift.textContent = delivery.gift || 'لم تُضف هدية';
-      const giftButton=document.createElement('button'); giftButton.type='button'; giftButton.className='offer-copy'; giftButton.textContent='نسخ الهدية';
-      giftButton.addEventListener('click',()=>copyText(giftButton,String(delivery.gift||'')));
-      gift.append(giftButton); article.append(gift);
+      const giftButton = document.createElement('button');
+      giftButton.type = 'button';
+      giftButton.className = 'offer-copy';
+      giftButton.textContent = 'نسخ الهدية';
+      giftButton.addEventListener('click', () => copyText(giftButton, String(delivery.gift || '')));
+      gift.append(giftButton);
+      article.append(gift);
     }
     grid.append(article);
   });
   app.append(grid);
 }
 
-function escapeHtml(value) {
-  const span = document.createElement('span'); span.textContent = String(value || ''); return span.innerHTML;
-}
-
 async function load() {
   try {
-    const response = await fetch(`/api/public/offers/${encodeURIComponent(token)}`, { headers:{Accept:'application/json'} });
+    const response = await fetch('/api/public/offers/' + encodeURIComponent(token), { headers: { Accept: 'application/json' } });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'الرابط غير متاح');
-    data = result;
-    document.querySelector('#offer-client-label').textContent = result.clientName || result.companyName || 'عرض فكرتك';
-    document.title = result.offerName || 'عرض فكرتك';
     if (result.offerType === 'visits') renderVisits(result);
     else if (result.offerType === 'delivery') renderDelivery(result);
     else renderProspective(result);
   } catch (error) {
-    app.innerHTML = `<section class="offer-hero"><h1>الرابط غير متاح</h1><p>${escapeHtml(error.message)}</p></section>`;
+    const section = document.createElement('section');
+    section.className = 'offer-hero';
+    const title = document.createElement('h1');
+    title.textContent = 'الرابط غير متاح';
+    const text = document.createElement('p');
+    text.textContent = error.message;
+    section.append(title, text);
+    app.replaceChildren(section);
   }
 }
 
@@ -188,15 +270,18 @@ app.addEventListener('click', async (event) => {
   if (!button) return;
   button.disabled = true;
   try {
-    const legacyToken = token;
-    const response = await fetch(`/api/public/offers/${encodeURIComponent(legacyToken)}/decisions`, {
-      method: 'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
+    const response = await fetch('/api/public/offers/' + encodeURIComponent(token) + '/decisions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ influencerId: button.dataset.influencerId, decision: button.dataset.offerDecision })
     });
     if (!response.ok) throw new Error('تعذر حفظ القرار');
     await load();
-  } catch (error) { button.disabled=false; alert(error.message); }
+  } catch (error) {
+    button.disabled = false;
+    alert(error.message);
+  }
 });
 
 void load();
-setInterval(() => { if (data?.offerType === 'visits') void load(); }, 60000);
