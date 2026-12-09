@@ -1,6 +1,6 @@
 # Generated after the ZIP; covers manifest-listed release files and production-release.zip. The hosting guide is outside the ZIP.
 9090b79a0879a181d8f86e7e53946f53a64b2efe09bcf41c7bbd29f83cb97ce2  production-release/.env.example
-b0ac7f8309d9c4c328b0db28c1c02bc39ec00ea4186366e7a1a903b7d6cde522  production-release/.production-release-manifest.json
+59c1dcfff540e0032d85c71dcd0d3241595df0d31a55abf956623312dd250a06  production-release/.production-release-manifest.json
 d5d814294afa28a2cc4578c64cb0e0008a530c2cb583c9833abaae87b2844c8c  production-release/assets/admin.css
 c274c2d0ae2421a5236bddf5d1763dfa70683bae2dbbca0502f5e08eef603c5b  production-release/assets/avatars/female-hijab.svg
 1829c57e6645abf9d504ec04a293353b33025c16beb5d6f30f0692dc69d58ce6  production-release/assets/avatars/female.svg
@@ -73,4 +73,4 @@ a49a16e2075b628da7acf11822355c111d0d81cc25ea67e31f957daf0d3ba107  production-rel
 4a8af55aaf65477abf150ad9d85f4afbbca403486ca33b8818b076d9705ca04a  production-release/start-production.sh
 272bc4cc044fb2f4a66796a316e8a71a6cee697e924d1b735ab8644932843358  production-release/visit-checkin.html
 d1d5e9d6987ed632476e804cea2d20442b6e6253f7624899d963d26bf38103d9  production-release/visit-schedule.html
-c3f85658014ce348dfddc8a2c981284559cfe14297d271890ad18a71f51b0944  production-release.zip
+a2d2f53f35b19e01a9ea5b25e3d13048b640395d461fdf9b83ee06331a9533ec  production-release.zip
