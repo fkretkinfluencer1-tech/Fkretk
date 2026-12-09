@@ -2507,7 +2507,7 @@
           return;
         }
         showApp(session.user);
-        await refreshRecords();
+        setTimeout(() => { void refreshRecords(); }, 500);
         try { await restoreClientPreparationReturnState(session.user); }
         catch (error) { showToast(error.message || text('تعذر استعادة حالة تجهيز العرض.')); }
       } catch {
