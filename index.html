@@ -7,8 +7,8 @@
   <meta name="description" content="شركة تسويق بالمؤثرين في السعودية، إدارة حملات المؤثرين، اختيار صناع المحتوى، وتنظيم الحملات التسويقية عبر منصة متكاملة لإدارة البيانات والتعاونات والمخرجات.">
   <meta name="keywords" content="شركة تسويق بالمؤثرين, إدارة حملات المؤثرين, التسويق عبر المؤثرين في السعودية, شركات إدارة المؤثرين, صناع المحتوى في السعودية, حملات تسويقية مع المؤثرين, Influencer Marketing Agency">
   <title>فكرتك | إدارة المؤثرين</title>
-  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.6">
-  <link rel="stylesheet" href="/assets/admin.css?v=2.0.7">
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.8">
+  <link rel="stylesheet" href="/assets/admin.css?v=2.0.8">
   <link rel="stylesheet" href="/assets/visit-schedule-admin.css?v=1.0.0">
 </head>
 <body>
@@ -451,18 +451,14 @@
       <section class="dashboard section-panel" id="dashboard-section" role="tabpanel" aria-labelledby="dashboard-tab">
         <div class="dashboard-intro">
           <div class="dashboard-intro-copy">
-            <p class="eyebrow">مساحة عمل فكرتك</p>
-            <h2>أهلاً بك في لوحة المؤثرين</h2>
-            <p>كل ما تحتاجه لإدارة قاعدة المؤثرين ومتابعة مؤشرات العمل من مكان واحد.</p>
+            <p class="eyebrow">فكرتك الرقمية</p>
+            <h2>مركز قيادة المؤثرين والحملات</h2>
+            <p>نظرة شاملة على قاعدة المواهب، مؤشرات التوثيق، وجاهزية الحسابات لإطلاق حملاتك القادمة.</p>
             <div class="dashboard-intro-actions">
               <button class="button button-primary" id="dashboard-add-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg> إضافة مؤثر</button>
-              <button class="button button-secondary" id="dashboard-search-button" type="button">استعراض القاعدة</button>
+              <button class="button button-secondary" id="dashboard-prep-button" type="button">تجهيز عرض عميل</button>
+              <button class="button button-quiet" id="dashboard-search-button" type="button">استعراض قاعدة البيانات</button>
             </div>
-          </div>
-          <div class="dashboard-total-highlight">
-            <span>إجمالي المؤثرين</span>
-            <strong id="dashboard-total">—</strong>
-            <small>سجل محفوظ في قاعدة البيانات</small>
           </div>
         </div>
         <p id="dashboard-load-error" role="status" aria-live="polite" hidden></p>
@@ -474,12 +470,15 @@
           <div class="dashboard-breakdown" id="system-status-checks"></div>
         </section>
         <div class="dashboard-metrics" aria-label="مؤشرات قاعدة المؤثرين">
-          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>الحسابات</span><span class="dashboard-metric-icon dashboard-metric-icon-accounts" data-icon="share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg></span></div><strong id="dashboard-accounts">—</strong><span class="dashboard-metric-note">حسابات إنستجرام وتيك توك وسناب شات</span></article>
-          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>شهادة موثوق</span><span class="dashboard-metric-icon dashboard-metric-icon-success"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></span></div><strong id="dashboard-mawthouq">—</strong><span class="dashboard-metric-note">مؤثرون حاصلون على شهادة موثوق</span></article>
-          <article class="dashboard-metric dashboard-metric-accent"><div class="dashboard-metric-label"><span>حسابات موثّقة</span><span class="dashboard-metric-icon dashboard-metric-icon-info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.2 1.4 2.6-.3 1.4 2.2 2.4 1 .1 2.6 1.5 2.1-1.2 2.4.3 2.6-2.2 1.4-1 2.4-2.6.1L12 23l-2.2-1.5-2.6.3-1.4-2.2-2.4-1-.1-2.6L1.8 14l1.2-2.4-.3-2.6 2.2-1.4 1-2.4 2.6-.1L12 2Z"/><path d="m8.5 12 2.2 2.2 4.8-4.8"/></svg></span></div><strong id="dashboard-verified">—</strong><span class="dashboard-metric-note">مؤثرون بشارة التوثيق على المنصة</span></article>
-          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>رجال</span><span class="dashboard-metric-icon dashboard-metric-icon-male"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="6"/><path d="m14.5 9.5 7-7m-6 0h6v6"/></svg></span></div><strong id="dashboard-male">—</strong><span class="dashboard-metric-note">حسب الجنس المسجل في الملف</span></article>
-          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>سيدات</span><span class="dashboard-metric-icon dashboard-metric-icon-female"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M12 14v8m-4-4h8"/></svg></span></div><strong id="dashboard-female">—</strong><span class="dashboard-metric-note">حسب الجنس المسجل في الملف</span></article>
-          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>المدن</span><span class="dashboard-metric-icon dashboard-metric-icon-cities"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span></div><strong id="dashboard-cities">—</strong><span class="dashboard-metric-note">مدن مختلفة مذكورة في السجلات</span></article>
+          <article class="dashboard-metric dashboard-metric-primary"><div class="dashboard-metric-label"><span>إجمالي المؤثرين</span><span class="dashboard-metric-icon dashboard-metric-icon-total"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><strong id="dashboard-total">—</strong><span class="dashboard-metric-share" id="dashboard-share-total">100% من القاعدة</span><span class="dashboard-metric-note">سجلات محفوظة في قاعدة البيانات</span></article>
+          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>إجمالي الحسابات الاجتماعية</span><span class="dashboard-metric-icon dashboard-metric-icon-accounts" data-icon="share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg></span></div><strong id="dashboard-accounts">—</strong><span class="dashboard-metric-share" id="dashboard-share-accounts">100% من الحسابات</span><span class="dashboard-metric-note">إنستجرام وتيك توك وسناب شات</span></article>
+          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>شهادة موثوق</span><span class="dashboard-metric-icon dashboard-metric-icon-success"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg></span></div><strong id="dashboard-mawthouq">—</strong><span class="dashboard-metric-share" id="dashboard-share-mawthouq">0% من المؤثرين</span><span class="dashboard-metric-note">مؤثرون حاصلون على شهادة موثوق</span></article>
+          <article class="dashboard-metric"><div class="dashboard-metric-label"><span>حسابات موثّقة</span><span class="dashboard-metric-icon dashboard-metric-icon-info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 2.2 1.4 2.6-.3 1.4 2.2 2.4 1 .1 2.6 1.5 2.1-1.2 2.4.3 2.6-2.2 1.4-1 2.4-2.6.1L12 23l-2.2-1.5-2.6.3-1.4-2.2-2.4-1-.1-2.6L1.8 14l1.2-2.4-.3-2.6 2.2-1.4 1-2.4 2.6-.1L12 2Z"/><path d="m8.5 12 2.2 2.2 4.8-4.8"/></svg></span></div><strong id="dashboard-verified">—</strong><span class="dashboard-metric-share" id="dashboard-share-verified">0% من الحسابات</span><span class="dashboard-metric-note">حسابات تحمل شارة التوثيق على المنصة</span></article>
+        </div>
+        <div class="dashboard-summary-strip" aria-label="ملخص بيانات الجمهور">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="14" r="6"/><path d="m14.5 9.5 7-7m-6 0h6v6"/></svg> رجال <strong id="dashboard-male">—</strong></span>
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M12 14v8m-4-4h8"/></svg> سيدات <strong id="dashboard-female">—</strong></span>
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg> المدن <strong id="dashboard-cities">—</strong></span>
         </div>
         <div class="dashboard-grid">
           <section class="dashboard-panel" aria-labelledby="dashboard-platform-title">
@@ -490,13 +489,13 @@
             <div class="dashboard-panel-heading"><div><h3 id="dashboard-classification-title">الفئات الأكثر تسجيلًا</h3><p>أكثر الفئات ظهورًا في الملفات.</p></div><button class="dashboard-panel-link" id="dashboard-classification-link" type="button">فتح القاعدة ←</button></div>
             <div class="dashboard-breakdown" id="dashboard-classification-breakdown"></div>
           </section>
-          <section class="dashboard-panel" aria-labelledby="dashboard-tier-title">
-            <div class="dashboard-panel-heading"><div><h3 id="dashboard-tier-title">شرائح المتابعين</h3><p>عدد الحسابات حسب الشريحة.</p></div><button class="dashboard-panel-link" id="dashboard-tier-link" type="button">فتح القاعدة ←</button></div>
-            <div class="dashboard-breakdown" id="dashboard-tier-breakdown"></div>
-          </section>
           <section class="dashboard-panel" aria-labelledby="dashboard-gender-title">
             <div class="dashboard-panel-heading"><div><h3 id="dashboard-gender-title">الجنس</h3><p>بحسب البيانات المسجلة في الملفات.</p></div><button class="dashboard-panel-link" id="dashboard-gender-link" type="button">فتح القاعدة ←</button></div>
             <div class="dashboard-breakdown" id="dashboard-gender-breakdown"></div>
+          </section>
+          <section class="dashboard-panel" aria-labelledby="dashboard-tier-title">
+            <div class="dashboard-panel-heading"><div><h3 id="dashboard-tier-title">شرائح المتابعين</h3><p>عدد الحسابات حسب الشريحة.</p></div><button class="dashboard-panel-link" id="dashboard-tier-link" type="button">فتح القاعدة ←</button></div>
+            <div class="dashboard-breakdown" id="dashboard-tier-breakdown"></div>
           </section>
           <section class="dashboard-panel" aria-labelledby="dashboard-payment-title">
             <div class="dashboard-panel-heading"><div><h3 id="dashboard-payment-title">الدفع أو القسيمة</h3><p>طريقة التعاقد المسجلة.</p></div><button class="dashboard-panel-link" id="dashboard-payment-link" type="button">فتح القاعدة ←</button></div>
@@ -699,40 +698,30 @@
               <div class="form-field"><label for="catalog-edit-target">تجهيز قائمة لمَن؟</label><select id="catalog-edit-target" class="field-control"><option value="">إنشاء عرض مستقل جديد</option></select></div>
             </div>
             <form id="catalog-create-form">
-              <div class="catalog-form-fields">
-                <div class="form-field"><label for="catalog-brand-id">هوية العرض</label><select id="catalog-brand-id" name="brandId" class="field-control" required><option value="fkretk">فكرتك | FKRETK</option><option value="ryfaq">رفاق | Ryfaq</option></select></div>
-                <div class="form-field"><label for="catalog-offer-type">نوع العرض</label><select id="catalog-offer-type" name="offerType" class="field-control" required><option value="prospective">عميل محتمل</option><option value="visits">عميل زيارات</option><option value="delivery">عميل توصيل</option></select></div>
-                <div class="form-field"><label for="catalog-offer-name">اسم العرض</label><input id="catalog-offer-name" name="offerName" maxlength="150" placeholder="مثال: مرشحو الحملة"></div>
-                <div class="form-field"><label for="catalog-client-name">اسم العميل (اختياري)</label><input id="catalog-client-name" name="clientName" maxlength="100"></div>
-                <div class="form-field"><label for="catalog-company-name">اسم الشركة</label><input id="catalog-company-name" name="companyName" maxlength="150" required></div>
-                <div class="form-field"><label for="catalog-offer-status">حالة العرض</label><select id="catalog-offer-status" name="offerStatus"><option value="published">منشور</option><option value="draft">مسودة</option></select></div>
-                <div class="form-field"><label for="catalog-expires-at">تاريخ انتهاء الرابط (اختياري)</label><input id="catalog-expires-at" name="expiresAt" type="date" aria-describedby="catalog-expires-help"></div>
-              </div>
-              <p class="form-help" id="catalog-expires-help">يظل الرابط صالحًا حتى نهاية التاريخ المحدد بتوقيت UTC. اتركه فارغًا بلا انتهاء.</p>
-              <button class="button button-secondary" id="catalog-expiry-save" type="button" hidden>حفظ تاريخ انتهاء الرابط</button>
-              <div class="catalog-toggle-grid">
-                <label><input type="checkbox" name="showCity" checked> إظهار المدينة</label>
-                <label><input type="checkbox" name="showCategory" checked> إظهار التصنيف</label>
-                <label><input type="checkbox" name="showDetails"> عرض التفاصيل الكاملة</label>
-              </div>
-              <section class="catalog-work-selection" id="catalog-work-selection" aria-labelledby="catalog-work-heading">
-                <h3 id="catalog-work-heading">أعمال فكرتك الرقمية</h3>
-                <label class="catalog-work-toggle"><input type="checkbox" name="showCompanyWork"> عرض أمثلة من أعمال فكرتك الرقمية</label>
-                <p class="form-help">اختر نماذج من مكتبة أعمال الشركة لتظهر أسفل المؤثرين في صفحة العميل. اختيارات كل عرض مستقلة.</p>
-                <div id="catalog-work-video-options" class="catalog-work-video-options" hidden></div>
-                <div id="catalog-work-video-preview" class="selected-video-preview-list" aria-label="معاينة الفيديوهات المحددة" hidden></div>
-                <button class="button button-secondary" id="catalog-work-save" type="button" hidden>حفظ اختيارات أعمال فكرتك</button>
-                <button class="button button-secondary catalog-work-library-link" id="catalog-work-library-link" type="button">فتح مكتبة أعمال فكرتك</button>
+              <nav class="catalog-wizard-progress" aria-label="خطوات تجهيز عرض العميل">
+                <button type="button" class="catalog-wizard-step active" data-catalog-step="1"><span>1</span><strong>الجهة والنوع</strong></button>
+                <button type="button" class="catalog-wizard-step" data-catalog-step="2"><span>2</span><strong>بيانات العرض</strong></button>
+                <button type="button" class="catalog-wizard-step" data-catalog-step="3"><span>3</span><strong>المعلنون والتفاصيل</strong></button>
+                <button type="button" class="catalog-wizard-step" data-catalog-step="4"><span>4</span><strong>المكتبة والنشر</strong></button>
+                <button type="button" class="catalog-wizard-step" data-catalog-step="5"><span>5</span><strong>الرابط والنشر</strong></button>
+              </nav>
+              <section class="catalog-wizard-panel" data-catalog-panel="1" aria-label="نوع العرض">
+                <div class="catalog-form-fields">
+                  <div class="form-field"><label for="catalog-brand-id">الجهة</label><select id="catalog-brand-id" name="brandId" class="field-control" required><option value="fkretk">فكرتك | FKRETK</option><option value="ryfaq">رفاق | Ryfaq</option></select></div>
+                  <div class="form-field"><label for="catalog-offer-type">نوع العرض</label><select id="catalog-offer-type" name="offerType" class="field-control" required><option value="prospective">عميل محتمل</option><option value="visits">عميل زيارات</option><option value="delivery">عميل توصيل</option></select></div>
+                </div>
+                <div class="catalog-brand-cards" aria-label="اختر الجهة">
+                  <button type="button" class="catalog-choice-card" data-catalog-brand="fkretk"><strong>فكرتك</strong><span>هوية الشركة الأساسية</span></button>
+                  <button type="button" class="catalog-choice-card" data-catalog-brand="ryfaq"><strong>رفاق</strong><span>هوية رفاق — بالشعار النصي حتى توفره بصريًا</span></button>
+                </div>
+                <div class="catalog-brand-cards" aria-label="اختر نوع العرض">
+                  <button type="button" class="catalog-choice-card" data-catalog-type="prospective"><strong>عميل محتمل</strong><span>قائمة بطاقات مع قبول ورفض وتراجع</span></button>
+                  <button type="button" class="catalog-choice-card" data-catalog-type="visits"><strong>عميل زيارات</strong><span>جدول أيام ومواعيد المعلنين</span></button>
+                  <button type="button" class="catalog-choice-card" data-catalog-type="delivery"><strong>عميل توصيل</strong><span>عنوان الهدية والتوصيل لكل معلن</span></button>
+                </div>
               </section>
-              <section class="catalog-type-details" id="catalog-visit-details" aria-labelledby="catalog-visit-details-heading" hidden>
-                <h3 id="catalog-visit-details-heading">مواعيد الزيارات</h3>
-                <div id="catalog-visit-rows"></div>
-              </section>
-              <section class="catalog-type-details" id="catalog-delivery-details" aria-labelledby="catalog-delivery-details-heading" hidden>
-                <h3 id="catalog-delivery-details-heading">بيانات التوصيل والهدية</h3>
-                <div id="catalog-delivery-rows"></div>
-              </section>
-              <div class="catalog-picker">
+              <section class="catalog-wizard-panel" data-catalog-panel="2" aria-label="اختيار المعلنين">
+                <div class="catalog-picker">
                 <input class="field-control" id="catalog-search" type="search" placeholder="ابحث عن معلن بالاسم أو الحساب">
                 <div class="catalog-form-fields">
                   <label class="form-field">المنصة الرئيسية<select id="catalog-platform-filter" class="field-control"><option value="">كل المنصات</option><option>Instagram</option><option>TikTok</option><option>Snapchat</option></select></label>
@@ -755,10 +744,53 @@
                     <button class="button button-secondary" id="catalog-manual-add" type="button">إضافة</button>
                   </div>
                   <div class="catalog-candidates" id="catalog-candidates" tabindex="0"></div>
-                  <button class="button button-primary" id="catalog-create-button" type="submit">إنشاء صفحة العرض</button>
                 </div>
+              </section>
+              <section class="catalog-wizard-panel" data-catalog-panel="3" aria-label="تفاصيل العرض">
+                <div class="catalog-form-fields">
+                  <div class="form-field"><label for="catalog-offer-name">اسم العرض</label><input id="catalog-offer-name" name="offerName" maxlength="150" placeholder="مثال: مرشحو الحملة"></div>
+                  <div class="form-field"><label for="catalog-client-name">اسم العميل (اختياري)</label><input id="catalog-client-name" name="clientName" maxlength="100"></div>
+                  <div class="form-field"><label for="catalog-company-name">اسم الشركة</label><input id="catalog-company-name" name="companyName" maxlength="150" required></div>
+                  <div class="form-field"><label for="catalog-display-mode">ما يراه العميل</label><select id="catalog-display-mode" name="displayMode" class="field-control"><option value="normal">عرض عادي</option><option value="full">تفاصيل كاملة</option></select></div>
+                  <div class="form-field"><label for="catalog-campaign-id">ربط العرض بحملة (اختياري)</label><select id="catalog-campaign-id" name="campaignId" class="field-control"><option value="">بدون حملة</option></select></div>
+                  <label class="form-field">عرض تفاصيل إضافية<input type="checkbox" name="showDetails"></label>
+                </div>
+                <section class="catalog-type-details" id="catalog-visit-details" aria-labelledby="catalog-visit-details-heading" hidden>
+                  <h3 id="catalog-visit-details-heading">مواعيد الزيارات</h3>
+                  <div id="catalog-visit-rows"></div>
+                </section>
+                <section class="catalog-type-details" id="catalog-delivery-details" aria-labelledby="catalog-delivery-details-heading" hidden>
+                  <h3 id="catalog-delivery-details-heading">بيانات التوصيل والهدية</h3>
+                  <div id="catalog-delivery-rows"></div>
+                </section>
+              </section>
+              <section class="catalog-wizard-panel" data-catalog-panel="4" aria-label="اختيار أعمال فكرتك الرقمية">
+                <section class="catalog-work-selection" id="catalog-work-selection" aria-labelledby="catalog-work-heading">
+                  <h3 id="catalog-work-heading">أعمال فكرتك الرقمية</h3>
+                  <label class="catalog-work-toggle"><input type="checkbox" name="showCompanyWork"> عرض أمثلة من أعمال فكرتك الرقمية</label>
+                  <p class="form-help">اختر نماذج من مكتبة أعمال الشركة لتظهر أسفل المؤثرين في صفحة العميل. اختيارات كل عرض مستقلة.</p>
+                  <div id="catalog-work-video-options" class="catalog-work-video-options" hidden></div>
+                  <div id="catalog-work-video-preview" class="selected-video-preview-list" aria-label="معاينة الفيديوهات المحددة" hidden></div>
+                  <button class="button button-secondary" id="catalog-work-save" type="button" hidden>حفظ اختيارات أعمال فكرتك</button>
+                  <button class="button button-secondary catalog-work-library-link" id="catalog-work-library-link" type="button">فتح مكتبة أعمال فكرتك</button>
+                </section>
+              </section>
+              <section class="catalog-wizard-panel" data-catalog-panel="5" aria-label="الرابط والنشر">
+                <div class="catalog-form-fields">
+                  <div class="form-field"><label for="catalog-offer-status">حالة العرض</label><select id="catalog-offer-status" name="offerStatus"><option value="published">منشور</option><option value="draft">مسودة</option></select></div>
+                  <div class="form-field"><label for="catalog-expires-at">تاريخ انتهاء الرابط (اختياري)</label><input id="catalog-expires-at" name="expiresAt" type="date" aria-describedby="catalog-expires-help"></div>
+                </div>
+                <p class="form-help" id="catalog-expires-help">يظل الرابط صالحًا حتى نهاية التاريخ المحدد بتوقيت UTC. اتركه فارغًا بلا انتهاء.</p>
+                <button class="button button-secondary" id="catalog-expiry-save" type="button" hidden>حفظ تاريخ انتهاء الرابط</button>
+                <button class="button button-secondary" id="catalog-duplicate-button" type="button">تكرار العرض</button>
+                <button class="button button-primary" id="catalog-create-button" type="submit">إنشاء صفحة العرض</button>
+                <div id="catalog-created-link" hidden></div>
+              </section>
+              <div class="catalog-wizard-navigation">
+                <button class="button button-secondary" id="catalog-step-previous" type="button" hidden>السابق</button>
+                <button class="button button-primary" id="catalog-step-next" type="button">التالي</button>
+              </div>
             </form>
-            <div id="catalog-created-link" hidden></div>
           </section>
           <section class="catalog-list-panel">
             <h2>عروض العملاء</h2>
@@ -911,7 +943,7 @@
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/assets/i18n.js?v=2.0.0"></script>
+  <script src="/assets/i18n.js?v=2.0.1"></script>
   <script src="/assets/ui.js?v=2.0.7"></script>
   <script src="/assets/icons.js?v=2.0.0"></script>
   <script src="assets/country-locations.js?v=2.0.0"></script>
@@ -1411,6 +1443,20 @@
       'لوحة القيادة': 'Dashboard',
       'الصفحة الرئيسية': 'Home',
       'فكرتك · ملخص النظام': 'Fikratak · System overview',
+      'فكرتك الرقمية': 'Fikratak Digital',
+      'مركز قيادة المؤثرين والحملات': 'Influencer & Campaign Command Center',
+      'نظرة شاملة على قاعدة المواهب، مؤشرات التوثيق، وجاهزية الحسابات لإطلاق حملاتك القادمة.': 'A comprehensive overview of your talent pool, verification metrics, and account readiness for upcoming campaigns.',
+      'تجهيز عرض عميل': 'Prepare client presentation',
+      'إجمالي الحسابات الاجتماعية': 'Total social accounts',
+      'حسابات تحمل شارة التوثيق على المنصة': 'Platform-verified social accounts',
+      'سجلات محفوظة في قاعدة البيانات': 'Records saved in the database',
+      'ملخص بيانات الجمهور': 'Audience summary',
+      '100% من القاعدة': '100% of the database',
+      '100% من الحسابات': '100% of social accounts',
+      '0% من المؤثرين': '0% of influencers',
+      '0% من الحسابات': '0% of social accounts',
+      'من المؤثرين': 'of influencers',
+      'من الحسابات': 'of social accounts',
       'قاعدة أقوى. قرارات أوضح.': 'A stronger database. Clearer decisions.',
       'تابع حجم قاعدة المؤثرين وتغطية الحسابات والتوزيع الجغرافي من مكان واحد. تُحتسب المؤشرات من السجلات المحفوظة في النظام.': 'Track your influencer database, social account coverage, and geographic distribution in one place. Metrics are calculated from records saved in the system.',
       'نظرة واضحة على قاعدة المؤثرين وتوزيع الحسابات المسجلة.': 'A clear overview of the influencer database and registered social accounts.',
@@ -2073,6 +2119,7 @@
       const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
       applyTheme(theme);
       updateImportSelectionStatus();
+      if (state.stats) renderDashboard(new Intl.NumberFormat(nextLanguage === 'en' ? 'en' : 'ar'));
       if (pendingImportPreview) renderImportPreview(pendingImportPreview);
       if (state.user) {
         $('#current-role').textContent = text(ROLE_LABELS[state.user.role] || state.user.role);
@@ -2379,6 +2426,8 @@
       $('#import-followers-only-option').hidden = !canEdit;
       $('#add-button').hidden = !canEdit;
       $('#dashboard-add-button').hidden = !canEdit;
+      $('#dashboard-prep-button').hidden = !['admin', 'editor'].includes(user.role);
+      $('#dashboard-search-button').hidden = !['admin', 'editor'].includes(user.role);
       $('#empty-add-button').hidden = !canEdit;
       $('#users-button').hidden = user.role !== 'admin';
       $('#reissue-influencer-qr').hidden = user.role !== 'admin';
@@ -3043,6 +3092,11 @@
       $('#dashboard-accounts').textContent = numberFormat.format(accountsTotal);
       $('#dashboard-verified').textContent = numberFormat.format(stats.verified);
       $('#dashboard-mawthouq').textContent = numberFormat.format(stats.mawthouq);
+      const percentOf = (value, total) => total > 0 ? Math.round((value / total) * 100) : 0;
+      $('#dashboard-share-total').textContent = `${percentOf(stats.total, stats.total)}% ${text('من المؤثرين')}`;
+      $('#dashboard-share-accounts').textContent = `${percentOf(accountsTotal, accountsTotal)}% ${text('من الحسابات')}`;
+      $('#dashboard-share-mawthouq').textContent = `${percentOf(stats.mawthouq, stats.total)}% ${text('من المؤثرين')}`;
+      $('#dashboard-share-verified').textContent = `${percentOf(stats.verified, accountsTotal)}% ${text('من الحسابات')}`;
       $('#dashboard-cities').textContent = numberFormat.format(stats.cities);
       $('#dashboard-female').textContent = numberFormat.format(stats.female);
       $('#dashboard-male').textContent = numberFormat.format(stats.male);
@@ -5575,6 +5629,16 @@
       if ([...select.options].some((option) => option.value === selectedValue)) select.value = selectedValue;
     }
 
+    function renderCatalogCampaignOptions(selectedId = $('#catalog-campaign-id').value) {
+      const select = $('#catalog-campaign-id');
+      select.replaceChildren(new Option('بدون حملة', ''));
+      for (const campaign of state.campaigns) {
+        const status = campaign.active === false ? ' · متوقفة' : '';
+        select.add(new Option(`${campaign.name || campaign.title || 'حملة'}${status}`, campaign.id));
+      }
+      if ([...select.options].some((option) => option.value === selectedId)) select.value = selectedId;
+    }
+
     async function selectCatalogForEditing(catalogId = '') {
       const catalog = state.clientCatalogs.find((item) => item.id === catalogId);
       state.editingCatalogId = catalog?.id || '';
@@ -5594,10 +5658,12 @@
         form.elements.clientName.value = catalog.clientName || '';
         form.elements.companyName.value = catalog.companyName;
         form.elements.offerStatus.value = catalog.offerStatus || 'draft';
+        renderCatalogCampaignOptions(catalog.campaignId || '');
         form.elements.expiresAt.value = catalog.expiresAt ? catalog.expiresAt.slice(0, 10) : '';
         form.elements.showCity.checked = catalog.showCity;
         form.elements.showCategory.checked = catalog.showCategory;
         form.elements.showDetails.checked = catalog.showDetails;
+        $('#catalog-display-mode').value = catalog.showDetails ? 'full' : 'normal';
         form.elements.showCompanyWork.checked = catalog.showCompanyWork;
         renderCatalogWorkVideoSelection(catalog.workVideoIds || []);
         try {
@@ -5616,6 +5682,7 @@
         form.elements.offerType.value = 'prospective';
         form.elements.offerStatus.value = 'published';
         form.elements.expiresAt.value = '';
+        renderCatalogCampaignOptions('');
         form.elements.showCity.checked = true;
         form.elements.showCategory.checked = true;
         form.elements.showCompanyWork.checked = false;
@@ -5832,27 +5899,25 @@
         item.className = 'catalog-item';
         const info = document.createElement('div');
         info.className = 'catalog-item-info';
+        const typeBadge = document.createElement('span');
+        typeBadge.className = `catalog-type-badge catalog-type-${catalog.offerType || 'prospective'}`;
+        typeBadge.textContent = catalog.offerType === 'visits' ? text('عميل زيارات')
+          : catalog.offerType === 'delivery' ? text('عميل توصيل') : text('عميل محتمل');
         const title = document.createElement('strong');
-        title.textContent = catalog.clientName ? `${catalog.companyName} · ${catalog.clientName}` : catalog.companyName;
+        title.textContent = catalog.offerName || catalog.companyName;
+        const client = document.createElement('span');
+        client.className = 'catalog-item-client';
+        client.textContent = catalog.clientName
+          ? `${catalog.companyName} · ${catalog.clientName}` : catalog.companyName;
         const meta = document.createElement('span');
         meta.className = 'catalog-item-chips';
-        const settings = [];
-        if (catalog.showCity !== false) settings.push(text('مدينة ظاهرة'));
-        if (catalog.showCategory !== false) settings.push(text('تصنيف ظاهر'));
-        else settings.push(text('تصنيف مخفي'));
-        if (catalog.showDetails) settings.push(text('تفاصيل كاملة'));
-        else settings.push(text('تفاصيل مخفية'));
         const chipValues = [
-          catalog.offerName || catalog.companyName,
           `${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(catalog.influencerCount)} ${text('المؤثرون المختارون')}`,
-          ...settings,
           catalog.offerStatus === 'published' ? text('منشور') : text('مسودة'),
           `${text('حالة الرابط')}: ${catalog.linkStatus === 'active' ? text('نشط')
             : catalog.linkStatus === 'paused' ? text('متوقف مؤقتًا')
               : catalog.linkStatus === 'cancelled' ? text('ملغي') : text('لم يصدر')}`,
-          ...(catalog.expiresAt ? [`${text('ينتهي في')}: ${catalog.expiresAt.slice(0, 10)} UTC`] : [text('بلا تاريخ انتهاء')]),
-          `${text('مرات فتح الرابط')}: ${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(catalog.accessCount || 0)}`,
-          ...(catalog.lastAccessedAt ? [`${text('آخر فتح')}: ${new Date(catalog.lastAccessedAt).toLocaleString(state.language === 'en' ? 'en' : 'ar')}`] : [])
+          ...(catalog.expiresAt ? [`${text('ينتهي في')}: ${catalog.expiresAt.slice(0, 10)} UTC`] : [text('بلا تاريخ انتهاء')])
         ];
         chipValues.forEach((value) => {
           const chip = document.createElement('span');
@@ -5860,7 +5925,7 @@
           chip.textContent = value;
           meta.append(chip);
         });
-        info.append(title, meta);
+        info.append(typeBadge, title, client, meta);
         const actions = document.createElement('div');
         actions.className = 'catalog-item-actions';
         const acceptedRecords = Array.isArray(catalog.acceptedInfluencerRecords) ? catalog.acceptedInfluencerRecords : [];
@@ -6024,8 +6089,13 @@
     }
 
     async function loadClientPreparation() {
-      const catalogs = await api('/api/client-catalogs');
+      const [catalogs, campaigns] = await Promise.all([
+        api('/api/client-catalogs'),
+        api('/api/campaigns')
+      ]);
       state.clientCatalogs = catalogs.catalogs;
+      state.campaigns = campaigns.campaigns || [];
+      renderCatalogCampaignOptions();
       if (canManageApp() && $('#client-inquiries')) {
         const inquiries = await api('/api/client-inquiries');
         state.clientInquiries = inquiries.inquiries;
@@ -9350,6 +9420,7 @@
     });
     $('#add-button').addEventListener('click', () => openEditor());
     $('#dashboard-add-button').addEventListener('click', () => openEditor());
+    $('#dashboard-prep-button').addEventListener('click', () => activateSection('client-prep'));
     $('#dashboard-search-button').addEventListener('click', () => activateSection('database'));
     ['#dashboard-platform-link', '#dashboard-classification-link', '#dashboard-location-link', '#dashboard-recent-link', '#dashboard-tier-link', '#dashboard-gender-link', '#dashboard-payment-link'].forEach((selector) => {
       $(selector).addEventListener('click', () => activateSection('database', false));
@@ -9643,7 +9714,10 @@
         void renderClientCandidates();
       });
     });
-    $('#catalog-edit-target').addEventListener('change', (event) => selectCatalogForEditing(event.currentTarget.value));
+    $('#catalog-edit-target').addEventListener('change', (event) => {
+      selectCatalogForEditing(event.currentTarget.value);
+      if (event.currentTarget.value) setCatalogWizardStep(2, false);
+    });
     $('#catalog-template-button').addEventListener('click', downloadCatalogImportTemplate);
     $('#catalog-excel-button').addEventListener('click', () => {
       $('#catalog-excel-file').click();
@@ -9703,6 +9777,20 @@
       else state.clientSelectedIds.delete(checkbox.value);
       void renderClientCandidates();
     });
+    document.querySelectorAll('[data-catalog-brand]').forEach((button) => {
+      button.addEventListener('click', () => {
+        $('#catalog-brand-id').value = button.dataset.catalogBrand;
+        $('#catalog-brand-id').dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelectorAll('[data-catalog-brand]').forEach((item) => item.classList.toggle('selected', item === button));
+      });
+    });
+    document.querySelectorAll('[data-catalog-type]').forEach((button) => {
+      button.addEventListener('click', () => {
+        $('#catalog-offer-type').value = button.dataset.catalogType;
+        $('#catalog-offer-type').dispatchEvent(new Event('change', { bubbles: true }));
+        document.querySelectorAll('[data-catalog-type]').forEach((item) => item.classList.toggle('selected', item === button));
+      });
+    });
     $('#catalog-brand-id').addEventListener('change', (event) => {
       const ryfaq = event.currentTarget.value === 'ryfaq';
       $('#catalog-work-selection').hidden = ryfaq;
@@ -9739,6 +9827,20 @@
       }
       try {
         if (state.editingCatalogId) {
+          await api(`/api/client-catalogs/${encodeURIComponent(state.editingCatalogId)}`, {
+            method: 'PATCH',
+            body: {
+              offerName: form.get('offerName') || form.get('companyName'),
+              clientName: form.get('clientName') || '',
+              companyName: form.get('companyName'),
+              offerStatus: form.get('offerStatus') || 'draft',
+              expiresAt: form.get('expiresAt') || null,
+              showDetails: $('#catalog-display-mode').value === 'full',
+              showCompanyWork: form.get('showCompanyWork') === 'on',
+              workVideoIds: [...formElement.querySelectorAll('input[name="workVideoIds"]:checked')].map((checkbox) => checkbox.value),
+              campaignId: form.get('campaignId') || ''
+            }
+          });
           const removedIds = [...state.clientExistingIds].filter((id) => !state.clientSelectedIds.has(id));
           const result = await api(`/api/client-catalogs/${encodeURIComponent(state.editingCatalogId)}/influencers`, {
             method: 'POST',
@@ -9765,10 +9867,11 @@
             offerName: form.get('offerName') || form.get('companyName'),
             offerStatus: form.get('offerStatus') || 'published',
             expiresAt: form.get('expiresAt') || null,
-            showCity: form.get('showCity') === 'on',
-            showCategory: form.get('showCategory') === 'on',
-            showDetails: form.get('showDetails') === 'on',
+            showCity: true,
+            showCategory: true,
+            showDetails: $('#catalog-display-mode').value === 'full',
             showCompanyWork: form.get('showCompanyWork') === 'on',
+            campaignId: form.get('campaignId') || '',
             workVideoIds: [...formElement.querySelectorAll('input[name="workVideoIds"]:checked')].map((checkbox) => checkbox.value),
             influencerIds: [...state.clientSelectedIds],
             details: offerDetails,
@@ -9807,6 +9910,54 @@
       }
     });
     $('#catalog-offer-type').addEventListener('change', () => { void renderOfferTypeDetails(); });
+    $('#catalog-duplicate-button').addEventListener('click', () => {
+      if (!state.editingCatalogId) {
+        showToast(text('اختر عرضًا موجودًا أولاً.'));
+        return;
+      }
+      const form = $('#catalog-create-form');
+      form.elements.offerName.value = `${form.elements.offerName.value || form.elements.companyName.value} — نسخة`;
+      form.elements.offerStatus.value = 'draft';
+      state.editingCatalogId = '';
+      $('#catalog-edit-target').value = '';
+      $('#catalog-create-button').textContent = 'إنشاء نسخة مسودة';
+      showToast(text('تم تجهيز نسخة مسودة؛ راجع البيانات وانشرها.'));
+      setCatalogWizardStep(1, false);
+    });
+    let activeCatalogStep = 1;
+    function setCatalogWizardStep(nextStep, focus = true) {
+      const step = Math.max(1, Math.min(5, Number(nextStep) || 1));
+      if (step >= 3 && !state.editingCatalogId && !state.clientSelectedIds.size) {
+        showToast(text('اختر مؤثرًا واحدًا على الأقل.'));
+        nextStep = 2;
+      } else if (step >= 4 && !$('#catalog-company-name').value.trim()) {
+        showToast(text('اكتب اسم الشركة قبل متابعة تجهيز العرض.'));
+        nextStep = 3;
+      }
+      activeCatalogStep = Math.max(1, Math.min(5, Number(nextStep) || 1));
+      document.querySelectorAll('[data-catalog-panel]').forEach((panel) => {
+        panel.hidden = Number(panel.dataset.catalogPanel) !== activeCatalogStep;
+      });
+      document.querySelectorAll('[data-catalog-step]').forEach((button) => {
+        const selected = Number(button.dataset.catalogStep) === activeCatalogStep;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-current', selected ? 'step' : 'false');
+      });
+      $('#catalog-step-previous').hidden = activeCatalogStep === 1;
+      $('#catalog-step-next').hidden = activeCatalogStep === 5;
+      if (focus) {
+        const panel = document.querySelector(`[data-catalog-panel="${activeCatalogStep}"]`);
+        const target = panel?.querySelector('input:not([type="hidden"]),select,button:not([hidden])');
+        target?.focus({ preventScroll: true });
+        panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+    document.querySelectorAll('[data-catalog-step]').forEach((button) => {
+      button.addEventListener('click', () => setCatalogWizardStep(button.dataset.catalogStep));
+    });
+    $('#catalog-step-previous').addEventListener('click', () => setCatalogWizardStep(activeCatalogStep - 1));
+    $('#catalog-step-next').addEventListener('click', () => setCatalogWizardStep(activeCatalogStep + 1));
+    setCatalogWizardStep(1, false);
     $('#catalog-create-form').elements.showCompanyWork.addEventListener('change', (event) => {
       const selectedIds = [...$('#catalog-work-video-options').querySelectorAll('input[name="workVideoIds"]:checked')]
         .map((input) => input.value);
@@ -10207,6 +10358,9 @@
       .then((response) => response.ok ? response.json() : null)
       .then((info) => {
         if (!info) return;
+        if (info.demoMode) {
+          $('#auth-tip').textContent = text('الوضع التجريبي: demo-admin / Demo-admin-2026! — هذه قاعدة مؤقتة ولا تضمن لك تسجيل الدخول إلى النسخة الحقيقية.');
+        }
         const footer = $('#app-version-footer');
         if (footer) footer.textContent = `الإصدار ${info.version || '—'} · commit ${info.commit || '—'}`;
       })

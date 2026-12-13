@@ -793,6 +793,14 @@ body[data-theme="dark"]:not([data-brand="ryfaq"]) {
 .fk-badge-success { color: var(--success); background: color-mix(in srgb,var(--success) 13%,transparent); }
 .fk-badge-info { color: var(--primary); background: color-mix(in srgb,var(--primary) 13%,transparent); }
 
+.catalog-brand-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
+.catalog-choice-card { min-height:92px; border:1px solid var(--fk-line); border-radius:16px; padding:16px; color:var(--fk-ink); background:var(--fk-surface); text-align:start; cursor:pointer; }
+.catalog-choice-card strong,.catalog-choice-card span { display:block; }
+.catalog-choice-card strong { font-size:16px; }
+.catalog-choice-card span { margin-top:6px; color:var(--fk-muted); font-size:13px; line-height:1.5; }
+.catalog-choice-card.selected { border-color:var(--fk-primary); box-shadow:0 0 0 3px color-mix(in srgb,var(--fk-primary) 16%,transparent); }
+@media (max-width:760px){ .catalog-brand-cards { grid-template-columns:1fr; } }
+
 body {
   color: var(--fk-ink);
   background-color: var(--fk-paper);
@@ -1367,6 +1375,132 @@ html[data-theme="dark"] {
 .campaign-workspace h3 {
   font-size: clamp(16px, 1.6vw, 20px);
   line-height: 1.55;
+}
+
+:root {
+  --brand-primary: #0F2942;
+  --brand-primary-hover: #1A3B5C;
+  --brand-accent: #D97706;
+  --brand-accent-strong: #F59E0B;
+  --status-approved: #10B981;
+  --status-approved-bg: rgba(16, 185, 129, .12);
+  --status-approved-text: #047857;
+  --status-rejected: #EF4444;
+  --status-rejected-bg: rgba(239, 68, 68, .12);
+  --status-rejected-text: #B91C1C;
+  --status-pending: #64748B;
+  --bg-canvas: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --border-subtle: rgba(15, 23, 42, .08);
+  --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, .05);
+  --fk-paper: #F8FAFC;
+  --fk-surface: #FFFFFF;
+  --fk-surface-2: #F1F5F9;
+  --fk-ink: #0F172A;
+  --fk-muted: #475569;
+  --fk-text-subtle: #475569;
+  --fk-line: var(--border-subtle);
+  --fk-shadow-sm: var(--shadow-card);
+  --fk-shadow-card: var(--shadow-card);
+  --fk-blue-50: #F1F5F9;
+  --fk-blue-100: #E2E8F0;
+  --fk-blue-200: #CBD5E1;
+  --fk-blue-300: #94A3B8;
+  --fk-blue-400: #64748B;
+  --fk-blue-500: #0F2942;
+  --fk-blue-600: #1A3B5C;
+  --fk-blue-700: #153653;
+  --fk-blue-800: #102B44;
+  --fk-blue-900: #0B2034;
+  --fk-orange-500: var(--brand-accent);
+  --fk-orange-600: #B45309;
+  --fk-orange-700: #92400E;
+  --fk-success-600: var(--status-approved-text);
+  --fk-success-700: #065F46;
+  --fk-danger-500: var(--status-rejected);
+  --fk-danger-600: #DC2626;
+  --fk-danger-700: var(--status-rejected-text);
+  --paper: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --white: var(--bg-surface);
+  --ink: var(--fk-ink);
+  --muted: var(--fk-muted);
+  --line: var(--border-subtle);
+  --blue: var(--brand-primary);
+  --blue-dark: var(--brand-primary-hover);
+  --green: var(--status-approved);
+  --green-dark: var(--status-approved-text);
+  --green-pale: var(--status-approved-bg);
+  --coral: var(--brand-accent);
+  --coral-hover: #B45309;
+  --yellow: var(--brand-accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"],
+body[data-theme="dark"] {
+  --bg-canvas: #090D16;
+  --bg-surface: #111827;
+  --border-subtle: rgba(255, 255, 255, .09);
+  --shadow-card: 0 10px 28px rgba(0, 0, 0, .28);
+  --fk-paper: #090D16;
+  --fk-surface: #111827;
+  --fk-surface-2: #1F2937;
+  --fk-ink: #F8FAFC;
+  --fk-muted: #CBD5E1;
+  --fk-text-subtle: #CBD5E1;
+  --fk-line: var(--border-subtle);
+  --fk-shadow-sm: var(--shadow-card);
+  --fk-shadow-card: var(--shadow-card);
+  --fk-blue-50: #1F2937;
+  --fk-blue-100: #25364A;
+  --fk-blue-200: #35516C;
+  --fk-blue-300: #7DB8E6;
+  --fk-blue-400: #9CC9ED;
+  --fk-blue-500: #9CC9ED;
+  --fk-blue-600: #B8D7F2;
+  --fk-blue-700: #D6E8F7;
+  --fk-blue-800: #E6F1FA;
+  --fk-blue-900: #F1F7FC;
+  --fk-orange-500: var(--brand-accent-strong);
+  --fk-orange-600: #FBBF24;
+  --fk-orange-700: #FCD34D;
+  --fk-success-600: #34D399;
+  --fk-success-700: #6EE7B7;
+  --fk-danger-500: #F87171;
+  --fk-danger-600: #FCA5A5;
+  --fk-danger-700: #FDA4AF;
+  --paper: var(--bg-canvas);
+  --surface: var(--bg-surface);
+  --white: var(--bg-surface);
+  --ink: var(--fk-ink);
+  --muted: var(--fk-muted);
+  --line: var(--border-subtle);
+  --blue: #9CC9ED;
+  --blue-dark: #B8D7F2;
+  --green: #34D399;
+  --green-dark: #6EE7B7;
+  --green-pale: rgba(16, 185, 129, .14);
+  --coral: var(--brand-accent-strong);
+  --coral-hover: #FBBF24;
+  --yellow: var(--brand-accent-strong);
+}
+
+html,
+body,
+button,
+input,
+select,
+textarea {
+  font-family: var(--fk-font-stack), Cairo, sans-serif;
+}
+
+.dashboard-metric strong,
+.dashboard-metric-share,
+.summary-count strong,
+.client-hero-stats strong,
+.social-row .social-meta > span {
+  font-variant-numeric: tabular-nums;
 }
 .workspace p,
 .catalog-workspace p,
