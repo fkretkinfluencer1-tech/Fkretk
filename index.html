@@ -2025,7 +2025,7 @@
     };
     const ENGLISH_TO_ARABIC = Object.fromEntries(Object.entries(ENGLISH).map(([arabic, english]) => [english, arabic]));
     const CLIENT_PREP_RETURN_KEY = 'fikratak-client-prep-return-v1';
-    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientVisitSchedules: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
+    const state = { records: [], recordsById: new Map(), filteredRecords: [], databasePage: 1, databasePageSize: 50, databasePageCount: 1, databaseTotal: 0, databaseRequestId: 0, databaseSearchIndex: new WeakMap(), databaseSelectedIds: new Set(), databaseSelectedArchivedIds: new Set(), filterOptions: null, filterOptionsLoading: null, filterOptionsGeneration: 0, stats: null, editingId: null, followerUpdatingId: null, followerHistoryRequestId: 0, collaborationRequestId: 0, activeCollaborationId: '', toastTimer: null, user: null, language: 'ar', setupRequired: false, fileMode: false, legacyRecordsAvailable: false, auditPage: 1, campaigns: [], editingCampaignId: null, campaignTargetIds: new Set(), campaignTargetDetails: new Map(), campaignTargetPage: 1, campaignTargetPageCount: 1, campaignCandidateRecords: [], campaignRequestId: 0, expandedCampaignIds: new Set(), clientCatalogs: [], clientInquiries: [], clientSelectedIds: new Set(), clientExistingIds: new Set(), clientAccountVisibility: new Map(), clientVisitSchedules: new Map(), clientDeliveryDetails: new Map(), unifiedSheetDetails: new Map(), clientCandidatePage: 1, clientCandidatePageCount: 1, clientCandidateRecords: [], clientRequestId: 0, lookupPage: 1, lookupPageCount: 1, lookupRequestId: 0, expandedClientCatalogIds: new Set(), latestClientLink: '', companyWorkVideos: [], coverageVideos: [], coveragePage: 1, coveragePageCount: 1, coverageRequestId: 0, coverageInfluencerOptions: [], coverageCampaignOptions: [], coverageFilters: { influencers: [], campaigns: [] }, coverageEditingId: '' };
     let pendingImportDataFile = null;
     let pendingImportZipFile = null;
     let pendingImportPreview = null;
@@ -5425,12 +5425,14 @@
           row.innerHTML = `<div class="catalog-visit-influencer"><strong>${escapeHTML(record.Name || '@' + String(fieldValue(record, 'Main_Username')).replace(/^@/, ''))}</strong><small data-visit-status></small></div>
             <label>التاريخ<input type="date" class="field-control" data-field="visitDate"></label>
             <label>الوقت<input type="time" class="field-control" data-field="startTime"></label>
+            <label>وقت النهاية (اختياري)<input type="time" class="field-control" data-field="endTime"></label>
             <label>المكان / البراند<input class="field-control" data-field="placeName" maxlength="150"></label>
             <label>الفرع<input class="field-control" data-field="branch" maxlength="150"></label>
             <label>المدينة<input class="field-control" data-field="city" maxlength="100"></label>
             <label class="catalog-visit-extra">تفاصيل إضافية<textarea class="field-control" data-field="details" rows="2" maxlength="2000"></textarea></label>`;
           row.querySelectorAll('[data-field]').forEach((input) => {
-            input.value = schedule[input.dataset.field] || '';
+            input.value = schedule[input.dataset.field]
+              || (input.dataset.field === 'placeName' ? $('#catalog-offer-name').value.trim() || $('#catalog-company-name').value.trim() : '');
             input.addEventListener('input', () => {
               const next = Object.fromEntries([...row.querySelectorAll('[data-field]')]
                 .map((field) => [field.dataset.field, field.value]));
@@ -5455,6 +5457,15 @@
             <label>الشارع والحي<input class="field-control" data-field="street" maxlength="500"></label>
             <label>المدينة<input class="field-control" data-field="city" maxlength="100"></label>
             <label>الهدية<textarea class="field-control" data-field="gift" rows="2" maxlength="2000"></textarea></label>`;
+          const sheetDetails = state.clientDeliveryDetails.get(record.id) || {};
+          row.querySelectorAll('[data-field]').forEach((input) => {
+            input.value = sheetDetails[input.dataset.field] || '';
+            input.addEventListener('input', () => {
+              state.clientDeliveryDetails.set(record.id, Object.fromEntries(
+                [...row.querySelectorAll('[data-field]')].map((field) => [field.dataset.field, field.value])
+              ));
+            });
+          });
           deliveryRows.append(row);
         });
       }
@@ -5465,7 +5476,7 @@
       const time = row.querySelector('[data-field="startTime"]')?.value || '';
       const status = row.querySelector('[data-visit-status]');
       if (!status) return;
-      status.textContent = date && time ? 'مجدول' : 'بانتظار تحديد الموعد';
+      status.textContent = date && time ? 'مجدول' : 'غير مجدول';
       status.classList.toggle('is-scheduled', Boolean(date && time));
     }
 
@@ -5646,6 +5657,8 @@
       state.clientExistingIds.clear();
       state.clientAccountVisibility.clear();
       state.clientVisitSchedules.clear();
+      state.clientDeliveryDetails.clear();
+      state.unifiedSheetDetails.clear();
       state.catalogImportPreview = null;
       $('#catalog-import-preview').replaceChildren();
       $('#catalog-import-preview').classList.add('hidden');
@@ -5707,6 +5720,12 @@
       const host = $('#catalog-import-preview');
       host.replaceChildren();
       host.classList.remove('hidden');
+      state.unifiedSheetDetails.clear();
+      for (const row of preview.rows || []) {
+        if (row.status === 'matched' && row.influencerId && row.details) {
+          state.unifiedSheetDetails.set(row.influencerId, row.details);
+        }
+      }
       const labels = {
         matched: 'مطابق', unmatched: 'غير موجود',
         duplicate: 'مكرر بالملف', invalid: 'يحتاج مراجعة', ambiguous: 'ملتبس',
@@ -5798,7 +5817,10 @@
         binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
       }
       const fileBase64 = btoa(binary);
-      const result = await api('/api/client-catalogs/usernames-preview', {
+      const unified = /\.xlsx$/i.test(file.name);
+      const result = await api(unified
+        ? '/api/client-catalogs/import-preview'
+        : '/api/client-catalogs/usernames-preview', {
         method: 'POST', body: { fileName: file.name, fileBase64, catalogId: state.editingCatalogId || '' }
       });
       state.catalogImportPreview = {
@@ -5826,6 +5848,25 @@
             method: 'POST', body: { previewId: preview.previewId }
           });
           result.influencerIds.forEach((id) => state.clientSelectedIds.add(id));
+          for (const row of preview.rows || []) {
+            if (row.status === 'matched' && row.influencerId && row.details) {
+              state.unifiedSheetDetails.set(row.influencerId, row.details);
+              if (row.details.visitDate && row.details.startTime) {
+                state.clientVisitSchedules.set(row.influencerId, {
+                  visitDate: row.details.visitDate,
+                  startTime: row.details.startTime,
+                  placeName: row.details.placeName || '',
+                  branch: '',
+                  city: row.details.city || '',
+                  details: ''
+                });
+              }
+              if (row.details.contactPhone || row.details.mapUrl || row.details.nationalAddress
+                || row.details.street || row.details.city || row.details.gift) {
+                state.clientDeliveryDetails.set(row.influencerId, row.details);
+              }
+            }
+          }
           $('#catalog-import-preview').replaceChildren();
           $('#catalog-import-preview').classList.add('hidden');
           state.catalogImportPreview = null;
@@ -5839,10 +5880,14 @@
     }
 
     function downloadCatalogImportTemplate() {
+      const offerType = $('#catalog-offer-type').value;
+      const headers = ['Username'];
+      if (offerType === 'visits') headers.push('تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان');
+      if (offerType === 'delivery') headers.push('رقم التواصل', 'اللوكيشن', 'العنوان الوطني', 'الشارع', 'المدينة', 'الهدية');
       const blob = createXlsxBlob(
-        ['Username'],
-        [['example_username'], ['https://www.instagram.com/example_creator/']],
-        [['أدخل يوزرًا أو رابط حساب لكل صف. تتم المطابقة مع البيانات الحالية فقط، ولا يُنشأ مؤثر أو يُعدّل.']]
+        headers,
+        [headers.map((header, index) => index === 0 ? 'example_username' : '')],
+        [['Username إلزامي. الأعمدة الاختيارية تُطبق فقط لنوع العرض الحالي ولا تُنشئ أو تعدل أي معلن.']]
       );
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
@@ -5851,7 +5896,7 @@
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
 
-    function showGeneratedClientLink(path) {
+    function showGeneratedClientLink(path, catalogId = '') {
       state.latestClientLink = new URL(path, location.origin).href;
       const container = $('#catalog-created-link');
       container.replaceChildren();
@@ -5873,6 +5918,15 @@
       copy.dataset.action = 'copy-latest-link';
       copy.textContent = text('نسخ الرابط');
       actions.append(open, copy);
+      if (/^[a-f0-9]{32}$/i.test(catalogId)) {
+        const preview = document.createElement('a');
+        preview.className = 'button button-secondary';
+        preview.href = `/client-preview?catalog=${encodeURIComponent(catalogId)}`;
+        preview.target = '_blank';
+        preview.rel = 'noopener noreferrer';
+        preview.textContent = text('معاينة كما يراه العميل');
+        actions.append(preview);
+      }
       container.append(message, actions);
     }
 
@@ -8619,7 +8673,8 @@
          if (!canManageApp(state.user)) return;
          const result = await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}/link`);
          const absolute = new URL(result.url, location.origin).href;
-         window.open(`https://wa.me/?text=${encodeURIComponent(absolute)}`, '_blank', 'noopener,noreferrer');
+         const party = catalog.brandId === 'ryfaq' ? 'رفاق' : 'فكرتك';
+         window.open(`https://wa.me/?text=${encodeURIComponent(`من طرف ${party}\n${absolute}`)}`, '_blank', 'noopener,noreferrer');
         } else if (button.dataset.action === 'renew-catalog-link') {
           if (!canManageApp(state.user)) return;
          const confirmation = catalog.linkStatus === 'active' || catalog.linkStatus === 'paused'
@@ -8657,7 +8712,7 @@
           if (!canManageApp(state.user)) return;
           const offerStatus = catalog.offerStatus === 'published' ? 'draft' : 'published';
           const result = await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}`, { method: 'PATCH', body: { offerStatus } });
-          if (result.url) showGeneratedClientLink(result.url);
+          if (result.url) showGeneratedClientLink(result.url, result.catalog?.id || '');
           await loadClientPreparation();
           showToast(offerStatus === 'published' ? 'تم نشر العرض.' : 'تم تحويل العرض إلى مسودة.');
         } else if (button.dataset.action === 'delete-catalog') {
@@ -9815,6 +9870,7 @@
           influencerId: row.dataset.influencerId,
           visitDate: row.querySelector('[data-field="visitDate"]').value,
           startTime: row.querySelector('[data-field="startTime"]').value,
+          endTime: row.querySelector('[data-field="endTime"]')?.value || '',
           placeName: row.querySelector('[data-field="placeName"]').value,
           branch: row.querySelector('[data-field="branch"]').value,
           city: row.querySelector('[data-field="city"]').value,

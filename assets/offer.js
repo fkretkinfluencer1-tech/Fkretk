@@ -263,7 +263,9 @@ function updateBrand(result) {
   const logo = document.querySelector('#offer-logo');
   const logoFrame = document.querySelector('#offer-logo-frame');
   const brandName = language === 'en' ? brand.nameEn : brand.nameAr;
-  const source = '/assets/fikratak-digital-logo.png';
+  const source = brand.id === 'ryfaq'
+    ? '/assets/ryfaq-logo.png'
+    : '/assets/fikratak-digital-logo.png';
   const name = brandName || t('brand');
   const pageTitle = brand.id === 'ryfaq' ? t('ryfaqTitle') : t('proposalTitle');
   document.querySelector('#offer-brand-name').textContent = name;
