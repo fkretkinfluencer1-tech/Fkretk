@@ -26,16 +26,38 @@ body {
   gap: 12px;
 }
 
-.checkin-header img {
+.checkin-brand-lockup {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  font-weight: 800;
+}
+
+.checkin-logo-frame {
+  display: grid;
+  width: 62px;
+  height: 54px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 4px;
+  border: 1px solid rgba(15,23,42,.12);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.checkin-logo-frame img {
   width: 52px;
-  height: 52px;
+  height: 44px;
   object-fit: contain;
 }
 
+.checkin-header-tools { display: flex; flex: 0 0 auto; gap: 8px; }
 .checkin-theme-toggle {
-  width: 128px;
+  min-width: 108px;
   height: 44px;
-  flex: 0 0 128px;
+  flex: 0 1 auto;
   white-space: nowrap;
 }
 
@@ -87,6 +109,116 @@ body {
 .checkin-details dt { color: var(--fk-text-subtle); font-size: var(--fk-text-sm); font-weight: 700; }
 .checkin-details dd { margin: 0; color: var(--fk-ink); font-weight: 800; overflow-wrap: anywhere; }
 
+html[data-theme="dark"] body { color: #F8FAFC; background: #090D16; }
+html[data-theme="dark"] .checkin-card {
+  border-color: rgba(255,255,255,.12);
+  color: #F8FAFC;
+  background: #111827;
+}
+html[data-theme="dark"] .checkin-card h1,
+html[data-theme="dark"] .checkin-brand,
+html[data-theme="dark"] .checkin-status,
+html[data-theme="dark"] .checkin-details dd { color: #F8FAFC; }
+html[data-theme="dark"] .checkin-place,
+html[data-theme="dark"] .checkin-name,
+html[data-theme="dark"] .checkin-details dt { color: #CBD5E1; }
+html[data-theme="dark"] .checkin-details div { border-color: rgba(255,255,255,.12); background: #1F2937; }
+html[data-theme="dark"] .checkin-theme-toggle { border-color: rgba(255,255,255,.2); color: #F8FAFC; background: #1F2937; }
+html[data-theme="dark"] .checkin-status[data-state="confirmed"],
+html[data-theme="dark"] .checkin-status[data-state="scan_registered"] { color: #A7F3D0; }
+html[data-theme="dark"] .checkin-status[data-state="cancelled"],
+html[data-theme="dark"] .checkin-status[data-state="wrong_day"],
+html[data-theme="dark"] .checkin-status[data-state="invalid"] { color: #FECACA; }
+
+@media (max-width: 480px) {
+  .checkin-page { width: calc(100% - 20px); }
+  .checkin-brand-lockup { gap: 7px; font-size: 12px; }
+  .checkin-logo-frame { width: 48px; height: 44px; }
+  .checkin-logo-frame img { width: 40px; height: 34px; }
+  .checkin-header-tools { gap: 5px; }
+  .checkin-theme-toggle { width: 92px; min-width: 92px; min-height: 40px; flex: 0 0 92px; padding: 6px 5px; font-size: 11px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
+}
+
+body {
+  color:#EAF2FB;
+  background:
+    radial-gradient(700px 420px at 88% 8%,rgba(247,142,30,.2),transparent 66%),
+    radial-gradient(560px 340px at 12% 90%,rgba(45,130,196,.12),transparent 72%),
+    #F3F7FC;
+}
+html[data-theme="dark"] body {
+  color:#EAF2FB;
+  background:
+    radial-gradient(700px 420px at 88% 8%,rgba(247,142,30,.14),transparent 66%),
+    radial-gradient(560px 340px at 12% 90%,rgba(45,130,196,.12),transparent 72%),
+    #07162A;
+}
+.checkin-page {
+  width:min(920px,calc(100% - 32px)); min-height:100vh; margin-inline:auto; padding:24px 0;
+  display:grid; grid-template-rows:1fr; align-items:center;
+}
+.checkin-card {
+  position:relative; overflow:hidden; width:100%; align-self:center;
+  padding:0 clamp(20px,5vw,58px) clamp(28px,6vw,52px);
+  border:1px solid rgba(255,255,255,.16); border-radius:28px; color:#EAF2FB;
+  background:
+    radial-gradient(ellipse at 92% 10%,rgba(247,142,30,.28),transparent 34%),
+    radial-gradient(ellipse at 8% 95%,rgba(45,130,196,.25),transparent 43%),
+    linear-gradient(125deg,#0A2A4D 0%,#14548F 62%,#2D82C4 100%);
+  box-shadow:0 24px 68px rgba(8,36,68,.22);
+}
+.checkin-header {
+  min-height:76px; margin-bottom:34px; padding:13px 0;
+  border-bottom:1px solid rgba(255,255,255,.22);
+}
+.checkin-brand-lockup { color:#FFFFFF; }
+.checkin-logo-frame {
+  width:auto; height:auto; padding:0; border:0; border-radius:0; background:transparent;
+}
+.checkin-logo-frame img { width:126px; height:44px; }
+.checkin-brand { color:#FFFFFF; }
+.checkin-place,.checkin-name { color:#EAF2FB; }
+.checkin-status { color:#FFFFFF; }
+.checkin-status[data-state="confirmed"],.checkin-status[data-state="scan_registered"] { color:#D0FFE9; }
+.checkin-status[data-state="cancelled"],.checkin-status[data-state="wrong_day"],.checkin-status[data-state="invalid"] { color:#FFE0E0; }
+.checkin-image { width:120px; height:120px; border-color:rgba(255,255,255,.78); }
+.checkin-details div { border-color:rgba(255,255,255,.2); background:rgba(255,255,255,.1); }
+.checkin-details dt { color:#EAF2FB; }
+.checkin-details dd { color:#FFFFFF; }
+.checkin-theme-toggle {
+  min-width:92px; min-height:42px; border:1px solid rgba(255,255,255,.32); border-radius:999px;
+  color:#FFFFFF; background:rgba(255,255,255,.14); backdrop-filter:blur(12px);
+}
+html[data-theme="dark"] .checkin-card {
+  border-color:rgba(255,255,255,.16); color:#EAF2FB; background:
+    radial-gradient(ellipse at 92% 10%,rgba(247,142,30,.28),transparent 34%),
+    radial-gradient(ellipse at 8% 95%,rgba(45,130,196,.25),transparent 43%),
+    linear-gradient(125deg,#0A2A4D 0%,#14548F 62%,#2D82C4 100%);
+}
+html[data-theme="dark"] .checkin-card h1,
+html[data-theme="dark"] .checkin-brand,
+html[data-theme="dark"] .checkin-status,
+html[data-theme="dark"] .checkin-details dd,
+html[data-theme="dark"] .checkin-details dt,
+html[data-theme="dark"] .checkin-place,
+html[data-theme="dark"] .checkin-name { color:#EAF2FB; }
+html[data-theme="dark"] .checkin-details div { border-color:rgba(255,255,255,.2); background:rgba(255,255,255,.1); }
+html[data-theme="dark"] .checkin-theme-toggle { border-color:rgba(255,255,255,.32); color:#FFFFFF; background:rgba(255,255,255,.14); }
+html[data-theme="dark"] .checkin-status[data-state="confirmed"],
+html[data-theme="dark"] .checkin-status[data-state="scan_registered"] { color:#D0FFE9; }
+html[data-theme="dark"] .checkin-status[data-state="cancelled"],
+html[data-theme="dark"] .checkin-status[data-state="wrong_day"],
+html[data-theme="dark"] .checkin-status[data-state="invalid"] { color:#FFE0E0; }
+@media (max-width:480px) {
+  .checkin-page { width:calc(100% - 20px); padding:12px 0; }
+  .checkin-card { padding:0 18px 30px; border-radius:22px; }
+  .checkin-header { min-height:66px; margin-bottom:26px; padding-block:10px; }
+  .checkin-logo-frame { width:auto; height:auto; }
+  .checkin-logo-frame img { width:96px; height:40px; }
+  .checkin-brand-lockup { gap:8px; }
+  .checkin-details div { grid-template-columns:minmax(76px,100px) minmax(0,1fr); gap:8px; }
 }

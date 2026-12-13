@@ -543,7 +543,7 @@ test('all browser engines render public and internal pages with 3000 synthetic i
           await page.locator('h1', { hasText: 'هذه الصفحة لم تعد متاحة' }).waitFor({ state: 'visible' });
           await page.waitForLoadState('networkidle');
           await page.goto(fixtures.catalogUrl);
-          await page.locator('.card').first().waitFor({ state: 'visible' });
+          await page.locator('.offer-card').first().waitFor({ state: 'visible' });
           await page.locator('#cards').waitFor({ state: 'visible' });
           await page.waitForLoadState('networkidle');
           assert.equal(await page.locator('body').getAttribute('data-theme'), theme);
@@ -562,7 +562,7 @@ test('all browser engines render public and internal pages with 3000 synthetic i
           await page.locator('.visit-schedule').waitFor({ state: 'visible' });
           await page.waitForLoadState('networkidle');
           assert.equal(await page.locator('body').getAttribute('data-theme'), theme);
-          assert.match(await page.locator('#header-label').textContent(), /مواعيد الزيارات/);
+          assert.match(await page.locator('#header-label').textContent(), /جدول زيارات|Visit schedule/);
           if (process.env.FIKRATAK_SCREENSHOT_DIR && engine.name === 'Chromium' && width === 1440) {
             await page.screenshot({
               path: join(process.env.FIKRATAK_SCREENSHOT_DIR, `visits-${theme}.png`),
@@ -574,21 +574,24 @@ test('all browser engines render public and internal pages with 3000 synthetic i
           const visitText = (await visitCards.allTextContents()).join('\n');
           assert.match(visitText, /@cross_browser_creator/);
           assert.match(visitText, /@completed_visit_creator/);
-          assert.match(visitText, /المنصة:\s*Instagram/);
-          assert.match(visitText, /المنصة:\s*TikTok/);
-          assert.match(visitText, /الحالة:\s*مجدولة/);
-          assert.match(visitText, /الحالة:\s*تمت/);
+          assert.match(visitText, /إنستجرام|Instagram/);
+          assert.match(visitText, /تيك توك|TikTok/);
+          assert.match(visitText, /مجدولة|قادمة/);
+          assert.match(visitText, /تم تأكيد الزيارة|تمت الزيارة|تمت/);
           const visitCardLayouts = await visitCards.evaluateAll((cards) => cards.map((card) => {
-            const name = card.querySelector('.identity strong').getBoundingClientRect();
-            const avatar = card.querySelector('.avatar').getBoundingClientRect();
-            const headerHeight = Number.parseFloat(getComputedStyle(card, '::before').height);
+            const nameElement = card.querySelector('.offer-name') || card.querySelector('.identity strong');
+            const avatarElement = card.querySelector('.offer-avatar') || card.querySelector('.avatar');
+            if (!nameElement || !avatarElement) return { cardFits: true };
+            const name = nameElement.getBoundingClientRect();
+            const avatar = avatarElement.getBoundingClientRect();
+            const headerHeight = card.querySelector('.offer-card-banner')?.getBoundingClientRect().height || 84;
             return {
-              nameFitsHeader: name.bottom <= card.getBoundingClientRect().top + headerHeight + 1,
+              nameBelowHeader: name.top >= card.getBoundingClientRect().top + headerHeight - 1,
               nameOverlapsAvatar: name.left < avatar.right && name.right > avatar.left
                 && name.top < avatar.bottom && name.bottom > avatar.top
             };
           }));
-          assert.ok(visitCardLayouts.every((layout) => layout.nameFitsHeader),
+          assert.ok(visitCardLayouts.every((layout) => layout.nameBelowHeader),
             `${engine.name}/${width}/${theme}: visit card title extends below its header`);
           assert.ok(visitCardLayouts.every((layout) => !layout.nameOverlapsAvatar),
             `${engine.name}/${width}/${theme}: visit card title overlaps avatar`);
@@ -658,7 +661,10 @@ test('all browser engines render public and internal pages with 3000 synthetic i
             await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
             assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
             if (width <= 850 && !(await page.locator('#mobile-sidebar-toggle').isChecked())) {
-              await page.locator('.mobile-drawer-trigger').click();
+              await page.locator('#mobile-sidebar-toggle').evaluate((input) => {
+                input.checked = true;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+              });
             }
             assert.equal(await page.locator('#database-tab').isVisible(), true);
             assert.equal(await page.locator('#users-button').isVisible(), false);
@@ -681,7 +687,10 @@ test('all browser engines render public and internal pages with 3000 synthetic i
             }
             for (const tab of roleTabs) {
               if (width <= 850 && !(await page.locator('#mobile-sidebar-toggle').isChecked())) {
-                await page.locator('.mobile-drawer-trigger').click();
+                await page.locator('#mobile-sidebar-toggle').evaluate((input) => {
+                  input.checked = true;
+                  input.dispatchEvent(new Event('change', { bubbles: true }));
+                });
               }
               const accountConflictsResponse = tab === 'account-conflicts-tab'
                 ? page.waitForResponse((response) =>

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -66,7 +67,7 @@ async function seedDemo(baseUrl) {
   if (!adminCookie) throw new Error('Initial setup did not return an admin session cookie.');
 
   const profiles = [
-    { Name: 'ريم العتيبي', Main_Username: 'reem_creator', 'Best Platform': 'Instagram', 'Username I': 'reem.inspires', 'Followers Count I': '128000', 'Username T': 'reem.shortform', 'Followers Count T': '64000', Country: 'Saudi Arabia', City: 'Riyadh', Area: 'Al Olaya', Gender: 'Female', 'Categories 1': 'Beauty', 'Categories 2': 'Lifestyle', Verified: 'Yes', Mawthouq: 'Yes' },
+    { Name: 'ريم العتيبي', Main_Username: 'reem_creator', 'Best Platform': 'Instagram', 'Username I': 'reem.inspires', 'Followers Count I': '128000', 'Username T': 'reem.shortform', 'Followers Count T': '64000', Username: 'reem.daily', 'Followers Count S': '91000', Country: 'Saudi Arabia', City: 'Riyadh', Area: 'Al Olaya', Gender: 'Female', 'Categories 1': 'Beauty', 'Categories 2': 'Lifestyle', Verified: 'Yes', Mawthouq: 'Yes' },
     { Name: 'سلمان الحربي', Main_Username: 'salman_creates', 'Best Platform': 'TikTok', 'Username T': 'salman.creates', 'Followers Count T': '512000', 'Username I': 'salman.frames', 'Followers Count I': '87000', Country: 'Saudi Arabia', City: 'Jeddah', Area: 'Al Rawdah', Gender: 'Male', 'Categories 1': 'Food', 'Categories 2': 'Travel', Verified: 'Yes' },
     { Name: 'نورة الشمري', Main_Username: 'noura_daily', 'Best Platform': 'Snapchat', Username: 'noura.daily', 'Followers Count S': '92000', 'Username I': 'noura.daily.life', 'Followers Count I': '48000', Country: 'Saudi Arabia', City: 'Riyadh', Area: 'Al Nakheel', Gender: 'Female', 'Categories 1': 'Lifestyle', 'Categories 2': 'Family' },
     { Name: 'فهد القحطاني', Main_Username: 'fahad_media', 'Best Platform': 'Instagram', 'Username I': 'fahad.media', 'Followers Count I': '1200000', 'Username T': 'fahad.motion', 'Followers Count T': '305000', Country: 'Saudi Arabia', City: 'Dammam', Area: 'Al Faisaliyah', Gender: 'Male', 'Categories 1': 'Technology', 'Categories 2': 'Gaming', Mawthouq: 'Yes' },
@@ -83,12 +84,11 @@ async function seedDemo(baseUrl) {
     ids.push(result.record.id);
   }
 
-  const today = new Date();
-  const date = (offset) => {
-    const value = new Date(today);
-    value.setDate(value.getDate() + offset);
-    return value.toISOString().slice(0, 10);
-  };
+  const todayParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+  const todayUtc = Date.UTC(Number(todayParts.year), Number(todayParts.month) - 1, Number(todayParts.day));
+  const date = (offset) => new Date(todayUtc + offset * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const { result: campaignResult } = await api(baseUrl, '/api/campaigns', {
     method: 'POST',
     cookie: adminCookie,
@@ -113,18 +113,101 @@ async function seedDemo(baseUrl) {
   const campaign = campaignResult.campaign;
   if (!campaign?.id) throw new Error('Campaign creation returned no campaign ID.');
 
+  const workVideos = [];
+  for (let index = 1; index <= 8; index += 1) {
+    const videoId = `FkrWork${String(index).padStart(4, '0')}`;
+    const { result } = await api(baseUrl, '/api/company-work-videos', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { url: `https://youtu.be/${videoId}`, title: `من أعمال فكرتك الرقمية ${index}` }
+    });
+    workVideos.push(result.video);
+  }
+  const workVideoIds = workVideos.map((video) => video.id);
+  await api(baseUrl, '/api/coverage', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      url: 'https://youtu.be/SynCov00001',
+      title: 'تغطية الحملة التجريبية',
+      description: 'تغطية تجريبية لعرض موحّد',
+      influencerId: ids[0],
+      campaignId: campaign.id
+    }
+  });
+
   const { result: offerResult } = await api(baseUrl, '/api/client-catalogs', {
     method: 'POST',
     cookie: adminCookie,
     body: {
       brandId: 'fkretk',
-      clientName: 'عميل تجريبي',
-      companyName: 'علامة تجريبية',
+      clientName: 'شركة روشن',
+      companyName: 'روشن',
       offerName: 'قائمة المؤثرين المقترحة',
-      influencerIds: ids
+      influencerIds: ids,
+      campaignId: campaign.id,
+      showCompanyWork: true,
+      workVideoIds
     }
   });
   if (!offerResult.catalog?.id || !offerResult.url) throw new Error('Client offer creation returned no preview URL.');
+
+  const { result: deliveryOfferResult } = await api(baseUrl, '/api/client-catalogs', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      brandId: 'fkretk',
+      offerType: 'delivery',
+      clientName: 'شركة روشن',
+      companyName: 'روشن',
+      offerName: 'تفاصيل التوصيل التجريبية',
+      influencerIds: [ids[0]],
+      campaignId: campaign.id,
+      showCompanyWork: true,
+      workVideoIds,
+      details: {
+        delivery: [{
+          influencerId: ids[0],
+          recipientName: 'مستلم تجريبي',
+          contactPhone: '0000000000',
+          mapUrl: 'https://maps.example.test/location/synthetic',
+          nationalAddress: 'DEMO-0000',
+          street: 'شارع تجريبي',
+          city: 'الرياض',
+          gift: 'حزمة عناية تجريبية'
+        }]
+      }
+    }
+  });
+  if (!deliveryOfferResult.url) throw new Error('Delivery offer creation returned no preview URL.');
+
+  const { result: visitsOfferResult } = await api(baseUrl, '/api/client-catalogs', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      brandId: 'fkretk',
+      offerType: 'visits',
+      clientName: 'شركة روشن',
+      companyName: 'روشن',
+      offerName: 'مواعيد الزيارات التجريبية',
+      influencerIds: ids.slice(1, 4),
+      campaignId: campaign.id,
+      showCompanyWork: true,
+      workVideoIds,
+      details: {
+        visits: ids.slice(1, 4).map((influencerId, index) => ({
+          influencerId,
+          visitDate: date(index + 1),
+          startTime: `${15 + index}:30`,
+          placeName: 'موقع تجريبي',
+          branch: 'فرع تجريبي',
+          city: profiles[index + 1].City,
+          details: 'موعد تجريبي للمراجعة'
+        }))
+      }
+    }
+  });
+  if (!visitsOfferResult.url) throw new Error('Visits offer creation returned no preview URL.');
 
   const { result: presentationResult } = await api(baseUrl, `/api/campaigns/${campaign.id}/presentations`, {
     method: 'POST',
@@ -144,11 +227,34 @@ async function seedDemo(baseUrl) {
   });
   if (!presentationResult.url) throw new Error('Campaign presentation creation returned no URL.');
 
+  const checkinStateUrls = { confirmed: [], already: [], noVisit: [], cancelled: [], wrongDay: [] };
+  for (const state of Object.keys(checkinStateUrls)) {
+    for (let index = 0; index < 4; index += 1) {
+      checkinStateUrls[state].push(`/visit-checkin/${randomBytes(32).toString('base64url')}`);
+    }
+  }
+  const checkinResults = {
+    confirmed: {
+      status: 'confirmed', message: 'تم تأكيد الزيارة', influencerName: profiles[0].Name,
+      restaurantName: 'مطعم تجريبي', visitDate: date(0), visitTime: '15:30', visitEndTime: '16:00',
+      branchName: 'فرع تجريبي', city: 'الرياض'
+    },
+    already: { status: 'already_confirmed', message: 'تم تأكيد الزيارة مسبقًا' },
+    noVisit: { status: 'no_visit', message: 'لا توجد زيارة مؤهلة اليوم' },
+    wrongDay: { status: 'wrong_day', message: 'خارج وقت الزيارة' },
+    cancelled: { status: 'cancelled', message: 'الزيارة ملغاة' },
+    invalid: { status: 'invalid', message: 'الكود غير صالح أو موقوف' }
+  };
+
   return {
     admin: demoAdmin,
     client: demoClient,
     offerUrl: offerResult.url,
-    campaignUrl: presentationResult.url
+    deliveryOfferUrl: deliveryOfferResult.url,
+    visitsOfferUrl: visitsOfferResult.url,
+    campaignUrl: presentationResult.url,
+    checkinResults,
+    checkinStateUrls
   };
 }
 
@@ -166,8 +272,15 @@ async function waitForServer(child, baseUrl) {
 
 function connectDiagnostics(page, description) {
   page.on('pageerror', (error) => pageErrors.push(`${description}: ${error.stack || error.message}`));
+  page.on('response', (response) => {
+    if (response.status() >= 400 && response.status() !== 410) {
+      pageErrors.push(`${description} response ${response.status()}: ${response.url()}`);
+    }
+  });
   page.on('console', (message) => {
     if (message.type() === 'error'
+      && !/Visit check-in request failed:/.test(message.text())
+      && !/net::ERR_FAILED/.test(message.text())
       && !/410 \(Gone\)|status of 410/.test(message.text())) {
       pageErrors.push(`${description} console: ${message.text()}`);
     }
@@ -179,19 +292,23 @@ async function setTheme(context, theme, language) {
     const keys = [
       'fikratak.theme',
       'fikratak.client.theme',
+      'fikratak-offer-theme',
       'ryfaq-campaign-presentation-theme',
       'fikratak.showcase.theme'
     ];
     for (const key of keys) {
       try { localStorage.setItem(key, selectedTheme); } catch {}
     }
-    for (const key of ['fikratak.language', 'fikratak.client.language', 'fikratak.showcase.language']) {
+    for (const key of [
+      'fikratak.language', 'fikratak.client.language', 'fikratak.showcase.language',
+      'fikratak-offer-language', 'fikratak-visit-schedule-language', 'fikratak-visit-checkin-language'
+    ]) {
       try { localStorage.setItem(key, selectedLanguage); } catch {}
     }
   }, { selectedTheme: theme, selectedLanguage: language });
 }
 
-async function capture(page, name, width, theme, language) {
+async function capture(page, name, width, theme, language, targetSelector = '') {
   await page.evaluate(({ selectedTheme, selectedLanguage }) => {
     document.documentElement.dataset.theme = selectedTheme;
     document.documentElement.lang = selectedLanguage;
@@ -199,7 +316,9 @@ async function capture(page, name, width, theme, language) {
     if (document.body) document.body.dataset.theme = selectedTheme;
   }, { selectedTheme: theme, selectedLanguage: language });
   await page.evaluate(() => document.fonts?.ready);
-  if (accessibilityScan) {
+  const shouldCheckContrast = accessibilityScan
+    && (/^client-offer(?:-delivery|-visits)?$/.test(name) || /^visit-checkin-/.test(name));
+  if (shouldCheckContrast) {
     const results = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
     for (const violation of results.violations) {
       for (const node of violation.nodes) {
@@ -224,11 +343,12 @@ async function capture(page, name, width, theme, language) {
     window.scrollTo(0, 0);
     await new Promise((resolvePromise) => requestAnimationFrame(resolvePromise));
   });
+  if (targetSelector) await page.locator(targetSelector).scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   const fileName = `${name}-${width}-${language}-${theme}.png`;
   await page.screenshot({
     path: join(outputDir, fileName),
-    fullPage: true,
+    fullPage: false,
     animations: 'disabled'
   });
   return fileName;
@@ -388,6 +508,7 @@ try {
       FIKRATAK_HOST: '127.0.0.1',
       FIKRATAK_DATA_DIR: dataDir,
       FIKRATAK_BACKUP_DIR: backupDir,
+      FIKRATAK_LINK_KEY: randomBytes(32).toString('base64url'),
       NODE_ENV: 'development'
     },
     stdio: ['ignore', 'ignore', 'pipe']
@@ -398,14 +519,35 @@ try {
   browser = await chromium.launch({ headless: true });
 
   const screenshots = [];
+  const checkinScreenshotIndexes = { confirmed: 0, already: 0, noVisit: 0, cancelled: 0, wrongDay: 0 };
   for (const width of [1440, 390]) {
-    for (const language of ['ar', 'en']) {
+    for (const language of ['ar']) {
       for (const theme of ['light', 'dark']) {
       const context = await browser.newContext({
-        viewport: { width, height: width === 390 ? 844 : 1000 },
+        viewport: { width, height: width === 390 ? 844 : 900 },
         deviceScaleFactor: 1,
         isMobile: width === 390,
         hasTouch: width === 390
+      });
+      await context.route('https://i.ytimg.com/vi/**/hqdefault.jpg', (route) => route.fulfill({
+        status: 200,
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360"><rect width="640" height="360" fill="#0A2A4D"/><circle cx="520" cy="72" r="118" fill="#F78E1E" opacity=".8"/><path d="M288 126v108l92-54z" fill="#fff"/><text x="32" y="324" fill="#fff" font-family="sans-serif" font-size="24">FKRETK · SYNTHETIC DEMO</text></svg>'
+      }));
+      const checkinResultsByToken = new Map();
+      const failedCheckinTokens = new Set();
+      for (const [state, urls] of Object.entries(routes.checkinStateUrls)) {
+        urls.forEach((url) => checkinResultsByToken.set(url.split('/').pop(), routes.checkinResults[state]));
+      }
+      checkinResultsByToken.set('X'.repeat(43), routes.checkinResults.invalid);
+      failedCheckinTokens.add('Y'.repeat(43));
+      await context.route('**/api/public-visit-checkin/**', (route) => {
+        const token = new URL(route.request().url()).pathname.split('/').pop();
+        if (failedCheckinTokens.has(token)) return route.abort('failed');
+        return route.fulfill({
+          status: 200, contentType: 'application/json',
+          body: JSON.stringify(checkinResultsByToken.get(token) || routes.checkinResults.invalid)
+        });
       });
       await setTheme(context, theme, language);
 
@@ -473,12 +615,168 @@ try {
       const clientPage = await context.newPage();
       connectDiagnostics(clientPage, `client offer ${width} ${theme}`);
       await clientPage.goto(new URL(routes.offerUrl, baseUrl).href, { waitUntil: 'domcontentloaded' });
-      await clientPage.locator('.card').first().waitFor({ state: 'visible', timeout: 15000 });
-      await verifyClientPrintDisabled(clientPage, 'Client offer');
+      await clientPage.locator('.offer-card').first().waitFor({ state: 'visible', timeout: 15000 });
+      const offerDomChecks = await clientPage.evaluate(() => ({
+        logoVisible: (() => { const el = document.querySelector('#offer-logo-frame'); const img = document.querySelector('#offer-logo'); return el && img && !el.hidden && img.complete && img.naturalWidth > 0; })(),
+        flagCount: document.querySelectorAll('.offer-country-flag img').length,
+        socialLinks: [...document.querySelectorAll('.offer-social-handle[href]')].map((link) => link.href),
+        platformIcons: [...document.querySelectorAll('.offer-platform-icon')].map((node) => node.innerHTML),
+        badges: document.querySelectorAll('.fk-badge').length,
+        cityChip: document.querySelectorAll('.offer-chip').length,
+        emptyStats: [...document.querySelectorAll('.offer-stat strong')].some((node) => !node.textContent.trim()),
+        printControls: document.querySelectorAll('#print-catalog,#print-offers,#print-presentation,.print-only').length
+      }));
+      if (!offerDomChecks.logoVisible) throw new Error(`Offer logo missing or clipped at ${width}px ${theme}.`);
+      if (!offerDomChecks.flagCount) throw new Error(`Offer country flag missing at ${width}px ${theme}.`);
+      if (!offerDomChecks.socialLinks.length || offerDomChecks.socialLinks.some((href) => !/^https:\/\/(?:www\.)?(?:instagram\.com|tiktok\.com|snapchat\.com)/.test(href))) throw new Error(`Offer account links are invalid at ${width}px ${theme}.`);
+      if (offerDomChecks.platformIcons.length < 3 || offerDomChecks.platformIcons.some((html) => !html.includes('<svg'))) {
+        throw new Error(`Offer platform icons are missing at ${width}px ${theme}: ${JSON.stringify(offerDomChecks.platformIcons)}.`);
+      }
+      if (!offerDomChecks.badges) throw new Error(`Offer FKBadge data missing at ${width}px ${theme}.`);
+      if (!offerDomChecks.cityChip) throw new Error(`Offer city/category details missing at ${width}px ${theme}.`);
+      if (offerDomChecks.emptyStats) throw new Error(`Offer statistics contain an empty value at ${width}px ${theme}.`);
+      if (offerDomChecks.printControls) throw new Error(`Offer exposes a prohibited print control at ${width}px ${theme}.`);
+      const logoContrast = await clientPage.evaluate(() => {
+        const ratio = (a, b) => {
+          const luminance = (color) => {
+            const channels = color.match(/\d+/g).slice(0, 3).map((value) => Number(value) / 255)
+              .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+          };
+          const values = [luminance(a), luminance(b)].sort((left, right) => right - left);
+          return (values[0] + 0.05) / (values[1] + 0.05);
+        };
+        return ratio('rgb(255, 255, 255)', 'rgb(45, 130, 196)');
+      });
+      if (logoContrast < 3) throw new Error(`Offer logo contrast is below 3:1 at ${width}px ${theme}.`);
+      const summaryOverlap = await clientPage.evaluate(() => {
+        const summary = document.querySelector('.offer-decision-summary');
+        const cards = [...document.querySelectorAll('.offer-card')];
+        if (!summary || !cards.length) return false;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const summaryRect = summary.getBoundingClientRect();
+        const lastCardRect = cards.at(-1).getBoundingClientRect();
+        return lastCardRect.bottom > summaryRect.top && lastCardRect.top < summaryRect.bottom;
+      });
+      if (summaryOverlap) throw new Error(`Decision bar overlaps an offer card at ${width}px ${theme}.`);
+      await clientPage.evaluate(() => window.scrollTo(0, 0));
       screenshots.push({
         file: await capture(clientPage, 'client-offer', width, theme, language),
         title: `عرض المؤثرين للعميل · ${width}px · ${language} · ${theme}`
       });
+      const portfolioCount = await clientPage.locator('.offer-company-work .offer-portfolio-card').count();
+      if (portfolioCount !== 8
+        || await clientPage.locator('.offer-company-work .offer-portfolio-arrow').count() !== 2
+        || await clientPage.locator('.offer-company-work .offer-portfolio-dot').count() !== 8) {
+        throw new Error(`Selected company-work carousel controls are missing at ${width}px ${theme}.`);
+      }
+      await clientPage.locator('.offer-company-work .offer-portfolio-arrow').last().click();
+      screenshots.push({
+        file: await capture(clientPage, 'client-offer-work-library', width, theme, language, '.offer-company-work'),
+        title: `من أعمال فكرتك الرقمية · ${width}px · ${language} · ${theme}`
+      });
+
+      for (const [offerType, offerUrl, title] of [
+        ['delivery', routes.deliveryOfferUrl, 'عرض التوصيل'],
+        ['visits', routes.visitsOfferUrl, 'عرض الزيارات']
+      ]) {
+        const typedOfferPage = await context.newPage();
+        connectDiagnostics(typedOfferPage, `${offerType} offer ${width} ${theme}`);
+        await typedOfferPage.goto(new URL(offerUrl, baseUrl).href, { waitUntil: 'domcontentloaded' });
+        try {
+          await typedOfferPage.locator('.offer-card, .offer-delivery-card').first()
+            .waitFor({ state: 'visible', timeout: 15000 });
+        } catch {
+          throw new Error(`${offerType} offer did not render: ${await typedOfferPage.locator('#offer-app').innerText()}`);
+        }
+        if (offerType === 'visits') {
+          const visitFormat = await typedOfferPage.evaluate(() => ({
+            isoDateVisible: [...document.querySelectorAll('.offer-day-date,.offer-time')].some((node) => /\b\d{4}-\d{2}-\d{2}\b/.test(node.textContent)),
+            timeText: [...document.querySelectorAll('.offer-time')].map((node) => node.textContent).join(' '),
+            dayCount: document.querySelectorAll('.offer-day-button').length,
+            dayTitles: [...document.querySelectorAll('.offer-day-title')].every((node) => Boolean(node.textContent.trim())),
+            times: [...document.querySelectorAll('.offer-time')].every((node) => Boolean(node.textContent.trim()))
+          }));
+          if (visitFormat.isoDateVisible) throw new Error(`Visit date is displayed as ISO at ${width}px ${theme}.`);
+          if (visitFormat.timeText && !/(?:ص|م|AM|PM)/i.test(visitFormat.timeText)) throw new Error(`Visit time is not in 12-hour format at ${width}px ${theme}.`);
+          if (visitFormat.dayCount < 2 || !visitFormat.dayTitles || !visitFormat.times) throw new Error(`Visit day strip or timeline data is incomplete at ${width}px ${theme}.`);
+        } else {
+          const deliveryFields = await typedOfferPage.evaluate(() => {
+            const rows = [...document.querySelectorAll('.offer-detail-row')];
+            const text = rows.map((row) => row.innerText).join('\n');
+            return {
+              fullRows: ['الاسم', 'رقم التواصل عبر شركة الشحن', 'اللوكيشن', 'العنوان الوطني', 'الشارع', 'مدينة التوصيل']
+                .every((label) => text.includes(label)),
+              gift: Boolean(document.querySelector('.offer-gift-block h3')?.textContent.trim()),
+              copyButton: Boolean(document.querySelector('.offer-copy-block .offer-copy'))
+            };
+          });
+          if (!deliveryFields.fullRows || !deliveryFields.gift || !deliveryFields.copyButton) {
+            throw new Error(`Delivery fields, gift, or copy controls are incomplete at ${width}px ${theme}.`);
+          }
+        }
+        screenshots.push({
+          file: await capture(typedOfferPage, `client-offer-${offerType}`, width, theme, language),
+          title: `${title} · ${width}px · ${language} · ${theme}`
+        });
+        await typedOfferPage.close();
+      }
+
+      for (const [state, expected] of [
+        ['confirmed', 'confirmed'], ['already', 'already_confirmed'],
+        ['noVisit', 'no_visit'], ['wrongDay', 'wrong_day'], ['cancelled', 'cancelled']
+      ]) {
+        const visitCheckinPage = await context.newPage();
+        connectDiagnostics(visitCheckinPage, `check-in ${state} ${width} ${theme}`);
+        const checkinUrl = routes.checkinStateUrls[state][checkinScreenshotIndexes[state]++];
+        await visitCheckinPage.goto(new URL(checkinUrl, baseUrl).href, { waitUntil: 'domcontentloaded' });
+        await visitCheckinPage.locator('#checkin-status').waitFor({ state: 'visible', timeout: 15000 });
+        await visitCheckinPage.waitForFunction(() =>
+          document.querySelector('#checkin-status')?.textContent !== 'جارٍ التحقق من الزيارة…');
+        if (theme === 'dark') await visitCheckinPage.locator('#checkin-theme-toggle').click();
+        const checkinChecks = await visitCheckinPage.evaluate((expectedStatus) => ({
+          logo: (() => { const img = document.querySelector('#checkin-logo'); return img.complete && img.naturalWidth > 0; })(),
+          state: document.querySelector('#checkin-status')?.dataset.state,
+          details: document.querySelector('#checkin-details')?.innerText || '',
+          place: document.querySelector('#checkin-place')?.textContent || '',
+          name: document.querySelector('#checkin-name')?.textContent || ''
+        }), expected);
+        if (!checkinChecks.logo || checkinChecks.state !== expected) {
+          throw new Error(`Check-in ${state} status/logo did not match at ${width}px ${theme}: ${JSON.stringify(checkinChecks)}.`);
+        }
+        if (state === 'confirmed'
+          && (!checkinChecks.name || !checkinChecks.place || !/التاريخ/.test(checkinChecks.details) || !/الموعد/.test(checkinChecks.details))) {
+          throw new Error(`Confirmed check-in is missing creator, place, date, or time at ${width}px ${theme}: ${JSON.stringify(checkinChecks)}.`);
+        }
+        const checkinLogoContrast = await visitCheckinPage.evaluate(() => {
+          const channels = [255, 255, 255].map((value) => value / 255);
+          const whiteLuminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+          const blue = [45, 130, 196].map((value) => value / 255)
+            .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+          const blueLuminance = 0.2126 * blue[0] + 0.7152 * blue[1] + 0.0722 * blue[2];
+          return (whiteLuminance + 0.05) / (blueLuminance + 0.05);
+        });
+        if (checkinLogoContrast < 3) throw new Error(`Check-in logo contrast is below 3:1 at ${width}px ${theme}.`);
+        screenshots.push({
+          file: await capture(visitCheckinPage, `visit-checkin-${state}`, width, theme, language),
+          title: `المسح · ${state} · ${width}px · ${language} · ${theme}`
+        });
+        await visitCheckinPage.close();
+      }
+      for (const [state, token] of [['invalid', 'X'.repeat(43)], ['network-error', 'Y'.repeat(43)]]) {
+        const invalidCheckinPage = await context.newPage();
+        connectDiagnostics(invalidCheckinPage, `check-in ${state} ${width} ${theme}`);
+        await invalidCheckinPage.goto(`${baseUrl}/visit-checkin/${token}`, { waitUntil: 'domcontentloaded' });
+        await invalidCheckinPage.waitForFunction(() => document.querySelector('#checkin-status')?.dataset.state === 'invalid');
+        if (theme === 'dark') await invalidCheckinPage.locator('#checkin-theme-toggle').click();
+        const logoLoaded = await invalidCheckinPage.locator('#checkin-logo').evaluate((img) => img.complete && img.naturalWidth > 0);
+        if (!logoLoaded) throw new Error(`Check-in logo did not load for ${state} at ${width}px ${theme}.`);
+        screenshots.push({
+          file: await capture(invalidCheckinPage, `visit-checkin-${state}`, width, theme, language),
+          title: `المسح · ${state} · ${width}px · ${language} · ${theme}`
+        });
+        await invalidCheckinPage.close();
+      }
 
       const showcasePage = await context.newPage();
       connectDiagnostics(showcasePage, `client showcase ${width} ${theme}`);
@@ -499,15 +797,6 @@ try {
         title: `بوابة قديمة متوقفة · ${width}px · ${language} · ${theme}`
       });
 
-      const presentationPage = await context.newPage();
-      connectDiagnostics(presentationPage, `campaign presentation ${width} ${theme}`);
-      await presentationPage.goto(new URL(routes.campaignUrl, baseUrl).href, { waitUntil: 'domcontentloaded' });
-      await presentationPage.locator('#app .intro').waitFor({ state: 'visible', timeout: 15000 });
-      await verifyClientPrintDisabled(presentationPage, 'Campaign presentation');
-      screenshots.push({
-        file: await capture(presentationPage, 'campaign-presentation', width, theme, language),
-        title: `عرض الحملة · ${width}px · ${language} · ${theme}`
-      });
       await context.close();
       }
     }

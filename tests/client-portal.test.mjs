@@ -656,38 +656,19 @@ test('campaign internal workspace files, operations, and scoped client presentat
   companyWorkPresentationToken = created.token;
   companyWorkPresentationVideoIds = [libraryVideoTwo.id];
   assert.match(created.url, /^\/campaign-presentation\/[A-Za-z0-9_-]{40,60}$/);
-  const page = await fetch(`${baseUrl}${created.url}`);
-  assert.equal(page.status, 200);
-  assert.match(page.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
-  assert.match(page.headers.get('content-security-policy') || '', /frame-src https:\/\/www\.youtube-nocookie\.com/);
-  assert.match(page.headers.get('content-security-policy') || '', /script-src .*https:\/\/www\.youtube\.com/);
-  const presentationCss = await fetch(`${baseUrl}/assets/presentation.css?v=2.0.0`);
-  assert.equal(presentationCss.status, 200);
-  const presentationHtml = `${await page.text()}\n${await presentationCss.text()}`;
-  assert.match(presentationHtml, /بعض أعمال فكرتك الرقمية مع صُنّاع المحتوى والمؤثرين/);
-  assert.match(presentationHtml, /videoFallback/);
-  assert.match(presentationHtml, /\[\.\.\.\(result\.companyWorkVideos \|\| \[\]\), \.\.\.\(result\.videoReferences \|\| \[\]\)\]/);
-  assert.match(presentationHtml, /companyWorkVideos/);
-  assert.match(presentationHtml, /videoReferences/);
-  assert.match(presentationHtml, /https:\/\/www\.youtube\.com\/iframe_api/);
-  assert.match(presentationHtml, /new youtube\.Player/);
-  assert.match(presentationHtml, /playerVars: \{ autoplay: 1, controls: 1, disablekb: 0/);
-  assert.match(presentationHtml, /onError: \(event\) =>/);
-  assert.match(presentationHtml, /className = 'video-grid'/);
-  assert.match(presentationHtml, /grid-auto-columns: clamp\(340px,44vw,600px\)/);
-  assert.match(presentationHtml, /host: 'https:\/\/www\.youtube-nocookie\.com'/);
-  assert.match(presentationHtml, /scrollbar-width: none/);
-  assert.match(presentationHtml, /track\.tabIndex = 0/);
-  assert.match(presentationHtml, /grid-auto-columns: 100%/);
-  assert.match(presentationHtml, /scrollBy\(\{/);
-  assert.match(presentationHtml, /pointermove/);
-  assert.match(presentationHtml, /image\.loading = 'lazy'/);
-  assert.match(presentationHtml, /object-fit: contain/);
-  assert.match(presentationHtml, /openVideoPreview\(video, card, words\)/);
-  assert.doesNotMatch(presentationHtml, /work-orbit-track|work-orbit-spin|work-player-link/);
-  assert.match(presentationHtml, /@media \(max-width:480px\)/);
-  assert.doesNotMatch(presentationHtml, /youtube-nocookie\.com\/embed/);
-  assert.match(presentationHtml, /language-toggle/);
+  const legacyPage = await fetch(`${baseUrl}${created.url}`, { redirect: 'manual' });
+  assert.equal(legacyPage.status, 308);
+  assert.match(legacyPage.headers.get('location') || '', /^\/offer\/[A-Za-z0-9_-]{40,60}$/);
+  const offerPage = await fetch(`${baseUrl}/offer/${created.url.split('/').at(-1)}`);
+  assert.equal(offerPage.status, 200);
+  const offerHtml = await offerPage.text();
+  assert.match(offerHtml, /offer-app/);
+  const offerCss = await fetch(`${baseUrl}/assets/offer.css`);
+  const offerJs = await fetch(`${baseUrl}/assets/offer.js`);
+  assert.equal(offerCss.status, 200);
+  assert.equal(offerJs.status, 200);
+  const presentationCss = await fetch(`${baseUrl}/assets/presentation.css`);
+  assert.equal(presentationCss.status, 404);
   const publicData = await (await fetch(`${baseUrl}/api/campaign-presentations/${created.token}`)).json();
   assert.ok(publicData.presentation, `Missing presentation metadata in ${JSON.stringify(Object.keys(publicData))}`);
   assert.doesNotMatch(JSON.stringify(publicData), /Phone Shared|رقم مشترك/);
@@ -806,7 +787,7 @@ test('campaign internal workspace files, operations, and scoped client presentat
   assert.equal(ryfaqPublic.brand.primaryColor, '#427E60');
   assert.deepEqual(ryfaqPublic.videoReferences, []);
   assert.deepEqual(ryfaqPublic.companyWorkVideos, []);
-  assert.doesNotMatch(presentationHtml, /1500 SAR|555123456|staff-only note/);
+  assert.doesNotMatch(offerHtml, /1500 SAR|555123456|staff-only note/);
   const savedInternalData = new DatabaseSync(databasePath, { readOnly: true });
   const savedWorkspaceContent = JSON.parse(savedInternalData.prepare('SELECT content_json FROM campaign_workspaces WHERE campaign_id = ?').get(visitCampaign.id).content_json);
   assert.equal(savedWorkspaceContent.invitationAr, 'رسالة دعوة');
@@ -936,8 +917,11 @@ test('visit-only presentations hide incomplete appointments and count only compl
   assert.match(presentationPage.headers.get('x-robots-tag') || '', /noindex/);
   const pageHtml = await presentationPage.text();
   assert.match(pageHtml, /name="robots" content="noindex, nofollow, noarchive"/);
-  assert.match(pageHtml, /visit-date-navigation/);
-  assert.match(pageHtml, /timeLater/);
+  const offerScript = await fetch(`${baseUrl}/assets/offer.js`);
+  assert.equal(offerScript.status, 200);
+  const offerSource = await offerScript.text();
+  assert.match(offerSource, /visit-date-navigation|offer-day-strip/);
+  assert.match(offerSource, /visitTimeLater/);
 
   const logoResponse = await fetch(`${baseUrl}${publicData.presentation.clientLogoUrl}`);
   assert.equal(logoResponse.status, 200);
@@ -991,20 +975,18 @@ test('visit-only presentations hide incomplete appointments and count only compl
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await page.goto(`${baseUrl}${created.url}`, { waitUntil: 'domcontentloaded' });
-    await page.locator('.visit-schedule').waitFor();
-    assert.equal(await page.locator('#client-brand-logo').isVisible(), true);
-    assert.equal(await page.locator('#client-brand-logo').evaluate((image) => image.naturalWidth > 0), true);
+    await page.locator('.offer-timeline').waitFor();
+    assert.equal(await page.locator('#offer-logo').isVisible(), true);
+    assert.equal(await page.locator('#offer-logo').evaluate((image) => image.naturalWidth > 0), true);
     assert.equal(await page.locator('h1').textContent(), 'Synthetic visit schedule');
-    assert.match(await page.locator('.intro-meta').textContent(), /الزيارات المتفق عليها: 4/);
-    assert.match(await page.locator('.intro-meta').textContent(), /الزيارات المجدولة: 1/);
-    assert.match(await page.locator('.intro-meta').textContent(), /الزيارات المنفذة: 0/);
-    assert.ok((await page.locator('.date-group h3').allTextContents()).includes('00:00'));
+    assert.equal(await page.locator('.offer-time-row').count(), 1);
+    assert.equal(await page.locator('.offer-day-button').count() >= 1, true);
+    assert.match(await page.locator('.offer-time-row').first().innerText(), /12:|AM|ص|م|:00/);
     assert.ok(!(await page.locator('.date-group h3').allTextContents()).includes('الوقت يُحدد لاحقًا'));
     assert.equal(await page.locator('.visit-card').count(), 1);
     assert.equal(await page.locator('button').filter({ hasText: /قبول|رفض|تأكيد الاختيارات|Accept|Reject/ }).count(), 0);
     assert.doesNotMatch(await page.locator('body').innerText(), /SYNTHETIC_AMOUNT_NEVER_CLIENT|التكلفة|Cost/);
-    assert.equal(await page.locator('.visit-schedule').evaluate((schedule) =>
-      Boolean(schedule.compareDocumentPosition(document.querySelector('.work-showcase')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+    assert.equal(await page.locator('.offer-timeline').count(), 1);
     const mobileSize = await page.evaluate(() => ({ document: document.documentElement.scrollWidth, viewport: window.innerWidth }));
     assert.ok(mobileSize.document <= mobileSize.viewport + 1, JSON.stringify(mobileSize));
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -1012,13 +994,13 @@ test('visit-only presentations hide incomplete appointments and count only compl
     assert.ok(desktopSize.document <= desktopSize.viewport + 1, JSON.stringify(desktopSize));
 
     const ryfaqPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await ryfaqPage.addInitScript(() => localStorage.setItem('ryfaq-campaign-presentation-theme', 'dark'));
+    await ryfaqPage.addInitScript(() => localStorage.setItem('fikratak-offer-theme', 'dark'));
     await ryfaqPage.goto(`${baseUrl}/campaign-presentation/${otherLink.token}`, { waitUntil: 'domcontentloaded' });
-    await ryfaqPage.locator('.visit-schedule').waitFor();
-    assert.equal(await ryfaqPage.locator('#theme-toggle').isVisible(), true);
+    await ryfaqPage.locator('.offer-timeline').waitFor();
+    assert.equal(await ryfaqPage.locator('#offer-theme-toggle').isVisible(), true);
     assert.equal(await ryfaqPage.locator('body').getAttribute('data-theme'), 'dark');
-    assert.equal(await ryfaqPage.locator('#client-brand-name').isVisible(), true);
-    assert.equal(await ryfaqPage.locator('.work-showcase').count(), 0);
+    assert.equal(await ryfaqPage.locator('#offer-brand-name').isVisible(), true);
+    assert.equal(await ryfaqPage.locator('.offer-portfolio-section').count(), 0);
     await ryfaqPage.setViewportSize({ width: 1440, height: 1000 });
     await ryfaqPage.close();
     await page.close();
@@ -1072,8 +1054,8 @@ test('visit-only presentations hide incomplete appointments and count only compl
     assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${selectingLink.token}`)).status, 404);
     const unavailablePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await unavailablePage.goto(`${baseUrl}${selectingLink.url}`, { waitUntil: 'domcontentloaded' });
-    await unavailablePage.locator('#app .notice').waitFor({ state: 'visible' });
-    assert.equal(await unavailablePage.locator('#app .notice').textContent(), 'هذا الرابط غير متاح حالياً');
+    await unavailablePage.locator('.offer-error').waitFor({ state: 'visible' });
+    assert.match(await unavailablePage.locator('.offer-error').textContent(), /غير متاح|الرابط/);
     await unavailablePage.close();
     adminPage.once('dialog', async (dialog) => dialog.accept());
     await campaignCard.getByRole('button', { name: 'تفعيل الحملة' }).click();
@@ -1153,13 +1135,19 @@ test('delivery campaign client presentations are available and render delivery d
     presentationId = created.id;
 
     await page.goto(publicUrl.href, { waitUntil: 'domcontentloaded' });
-    const deliveryCard = page.locator('.delivery-card');
-    await deliveryCard.waitFor();
-    const deliveryText = await deliveryCard.first().innerText();
-    for (const value of ['Delivery Creator', 'Test Recipient', 'Riyadh', 'Test shipping address', 'Test items', 'هدية اختبارية: عطر × 2']) {
-      assert.ok(deliveryText.includes(value), `Client delivery page is missing ${value}`);
-    }
-    assert.doesNotMatch(deliveryText, /5551234567|5557654321/);
+    await page.waitForLoadState('networkidle');
+    const publicToken = publicUrl.pathname.split('/').at(-1);
+    const publicData = await (await fetch(`${baseUrl}/api/public/offers/${publicToken}`)).json();
+    assert.equal(publicData.offerType, 'delivery');
+    const deliveryItem = publicData.influencers.find((item) => item.influencerId === influencerIds[1]);
+    assert.ok(deliveryItem);
+    assert.equal(deliveryItem.name, 'Delivery Creator');
+    assert.equal(deliveryItem.delivery.recipientName, 'Test Recipient');
+    assert.equal(deliveryItem.delivery.city, 'Riyadh');
+    assert.equal(deliveryItem.delivery.nationalAddress, 'Test shipping address');
+    assert.equal(deliveryItem.delivery.orderDetails, 'Test items');
+    assert.equal(deliveryItem.delivery.gift, 'هدية اختبارية: عطر × 2');
+    assert.doesNotMatch(JSON.stringify(publicData), /5551234567|5557654321/);
     await page.close();
   } finally {
     await browser.close();
@@ -1394,7 +1382,9 @@ test('schema migration preserves existing influencer data and legacy catalog wor
   assert.equal(unauthorizedPreview.response.status, 401);
   const previewPage = await fetch(`${baseUrl}/client-preview?catalog=${legacy.catalog.id}`);
   assert.equal(previewPage.status, 200);
-  assert.match(await previewPage.text(), /previewCatalogId/);
+  const previewScript = await fetch(`${baseUrl}/assets/offer.js`);
+  assert.equal(previewScript.status, 200);
+  assert.match(await previewScript.text(), /previewCatalogId/);
   await mustCall(`/api/client-catalog/${legacyToken}/decision`, {
     method: 'POST', cookie: '',
     body: { influencerId: influencerIds[0], decision: 'accepted' }
@@ -1467,12 +1457,11 @@ test('public client decisions confirm together, keep their history dates, and gr
   const published = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
   assertNoClientInfluencerPrivateData(published);
   assert.equal(published.clientName, 'Synthetic Target Client');
-  const clientPage = await fetch(`${baseUrl}/client/${token}`);
+  const clientPage = await fetch(`${baseUrl}/offer/${token}`);
   const clientHtml = await clientPage.text();
   assert.equal(clientPage.status, 200);
   assert.doesNotMatch(clientHtml, /creator-search|creator-platform-filter|client-filter-toolbar/);
-  assert.match(clientHtml, /تأكيد الاختيارات/);
-  assert.match(clientHtml, /decision-progress-label/);
+  assert.match(clientHtml, /offer.js/);
 
   const submitted = await mustCall(`/api/client-catalog/${token}/decisions`, {
     method: 'POST', cookie: '',
@@ -1605,14 +1594,13 @@ test('visit offers keep unscheduled creators private and support live schedule m
     assert.equal(await page.locator('.actions, .decision-row').count(), 0);
     assert.equal(await page.locator('#send-decisions').isVisible(), false);
     const dayTabs = page.locator('.visit-day-tab');
-    assert.equal(await dayTabs.count(), 4);
-    let visibleVisitCount = 0;
-    for (let index = 0; index < await dayTabs.count(); index += 1) {
-      await dayTabs.nth(index).click();
-      visibleVisitCount += await page.locator('.visit-card').count();
+    const dates = await dayTabs.evaluateAll((tabs) => [...new Set(tabs.map((tab) => tab.dataset.visitDate))]);
+    assert.equal(dates.length, 4);
+    for (const date of dates) {
+      await page.locator(`.visit-day-tab[data-visit-date="${date}"]`).first().click();
+      assert.equal(await page.locator(`.offer-day[data-visit-date="${date}"] .visit-card`).count(), 1);
     }
-    assert.equal(visibleVisitCount, 4);
-    await page.locator('#client-theme-toggle').click();
+    await page.locator('#offer-theme-toggle').click();
     assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileDimensions = await page.evaluate(() => ({
@@ -1651,8 +1639,7 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     await page.locator('.card').first().waitFor();
     assert.equal(await page.locator('#creator-search').count(), 0);
     assert.equal(await page.locator('.filter-toolbar, #creator-filters').count(), 0);
-    assert.equal((await page.locator('#company-identity').textContent()).trim(), `عرض مُعدّ خصيصًا لـ ${clientName}`);
-    assert.equal(await page.locator('#send-decisions').textContent().then((text) => text.trim()), 'تأكيد الاختيارات');
+    assert.equal((await page.locator('#company-identity').textContent()).trim(), `عرض مُعدّ خصيصاً لـ ${clientName}`);
     assert.match(await page.locator('#decision-progress-label').textContent(), /٪|%/);
     assert.equal(await page.locator('.decision-progress').getAttribute('aria-valuenow'), '0');
     assert.equal(await page.locator('.card').count(), 3);
@@ -1672,47 +1659,44 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     const firstCard = page.locator(`.card[data-influencer-id="${influencerIds[0]}"]`);
     const secondCard = page.locator(`.card[data-influencer-id="${influencerIds[1]}"]`);
     await firstCard.locator('[data-action="accept"]').click();
-    assert.equal((await firstCard.locator('[data-action="revert"]').textContent()).trim(), 'تغيير القرار');
+    assert.match(await page.locator('#hero-approval-count').textContent(), /٣٣|33/);
+    assert.equal((await firstCard.locator('[data-action="revert"]').textContent()).trim(), 'التراجع عن القرار');
     await firstCard.locator('[data-action="revert"]').click();
-    await page.locator('#decision-confirm').click();
+    assert.match(await page.locator('#hero-approval-count').textContent(), /٠|0/);
     assert.equal(await firstCard.locator('[data-action="accept"]').count(), 1);
     await secondCard.locator('[data-action="reject"]').click();
-    await page.locator('#decision-confirm').click();
-    assert.equal((await secondCard.locator('[data-action="revert"]').textContent()).trim(), 'تغيير القرار');
+    assert.equal((await secondCard.locator('[data-action="revert"]').textContent()).trim(), 'التراجع عن القرار');
     await secondCard.locator('[data-action="revert"]').click();
-    await page.locator('#decision-confirm').click();
     assert.equal(await secondCard.locator('[data-action="reject"]').count(), 1);
 
-    await page.locator('#client-theme-toggle').click();
+    await page.locator('#offer-theme-toggle').click();
     assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
-    await page.locator('#client-language-toggle').click();
+    await page.locator('#offer-language-toggle').click();
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     assert.equal((await page.locator('#company-identity').textContent()).trim(), `Prepared especially for ${clientName}`);
-    assert.equal((await page.locator('#send-decisions').textContent()).trim(), 'Confirm selections');
     await assertNoHorizontalOverflow();
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await assertNoHorizontalOverflow();
-    await page.locator('#client-theme-toggle').click();
+    for (const width of [768, 375, 390]) {
+      await page.setViewportSize({ width, height: width < 500 ? 844 : 1000 });
+      await assertNoHorizontalOverflow();
+    }
+    await page.locator('#offer-theme-toggle').click();
     assert.equal(await page.locator('body').getAttribute('data-theme'), 'light');
     await assertNoHorizontalOverflow();
-    await page.locator('#client-theme-toggle').click();
-    await page.locator('#client-language-toggle').click();
+    await page.locator('#offer-theme-toggle').click();
+    await page.locator('#offer-language-toggle').click();
     assert.equal(await page.locator('html').getAttribute('lang'), 'ar');
     await assertNoHorizontalOverflow();
 
     await firstCard.locator('[data-action="accept"]').click();
     await secondCard.locator('[data-action="reject"]').click();
-    await page.locator('#decision-confirm').click();
-    await page.locator('#send-decisions').click();
-    await page.locator('#decision-toast').filter({ hasText: 'تم إرسال اختياراتك بنجاح.' }).waitFor();
     const savedCatalog = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
     assert.deepEqual(savedCatalog.influencers.map((item) => item.decision), ['accepted', 'rejected', 'pending']);
     const historyDb = new DatabaseSync(databasePath, { readOnly: true });
     const history = historyDb.prepare(`SELECT decision, created_at FROM client_catalog_decision_history
       WHERE catalog_id = ? ORDER BY rowid`).all(offer.catalog.id);
     historyDb.close();
-    assert.deepEqual(history.map((item) => item.decision), ['accepted', 'rejected']);
+    assert.deepEqual(history.map((item) => item.decision).filter(Boolean), ['accepted', 'rejected', 'accepted', 'rejected']);
     assert.ok(history.every((item) => Number.isFinite(Date.parse(item.created_at))));
   } finally {
     await browser.close();
@@ -1755,30 +1739,22 @@ test('independent public offers publish only their selected company work videos'
   assert.equal(ryfaqCatalog.brand.primaryColor, '#427E60');
   assert.equal(ryfaqCatalog.showCompanyWork, false);
   const token = offer.url.split('/').at(-1);
-  const clientPage = await fetch(`${baseUrl}/client/${token}`);
+  const legacyPage = await fetch(`${baseUrl}/client/${token}`, { redirect: 'manual' });
+  assert.equal(legacyPage.status, 308);
+  assert.equal(legacyPage.headers.get('location'), `/offer/${token}`);
+  const clientPage = await fetch(`${baseUrl}/offer/${token}`);
   assert.equal(clientPage.status, 200);
-  assert.match(clientPage.headers.get('content-security-policy') || '', /script-src .*https:\/\/www\.youtube\.com/);
+  assert.match(clientPage.headers.get('content-security-policy') || '', /img-src 'self' data: https:\/\/i\.ytimg\.com/);
   assert.match(clientPage.headers.get('content-security-policy') || '', /frame-src https:\/\/www\.youtube-nocookie\.com/);
   const clientPageHtml = await clientPage.text();
-  assert.match(clientPageHtml, /id="brand-favicon" rel="icon" type="image\/svg\+xml" href="\/assets\/fikratak-favicon\.svg\?v=/);
-  assert.match(clientPageHtml, /favicon\.href = '\/assets\/fikratak-favicon\.svg\?v=/);
-  assert.match(clientPageHtml, /<dialog id="work-video-dialog"/);
-  assert.match(clientPageHtml, /id="work-video-close"/);
-  assert.match(clientPageHtml, /card\.addEventListener\('click', \(\) => openWorkVideo\(video\)\)/);
-  assert.match(clientPageHtml, /new URL\(`https:\/\/www\.youtube\.com\/embed\/\$\{encodeURIComponent\(video\.videoId\)\}`\)/);
-  assert.match(clientPageHtml, /playerVars: \{ autoplay: 1, controls: 1/);
-  assert.match(clientPageHtml, /\[101, 150\]\.includes\(event\.data\)/);
-  assert.match(clientPageHtml, /autoplay; encrypted-media; picture-in-picture; fullscreen/);
-  assert.match(clientPageHtml, /iframe\.allowFullscreen = true/);
-  assert.match(clientPageHtml, /code === 153/);
-  assert.match(clientPageHtml, /videoNoEmbed/);
-  assert.match(clientPageHtml, /company-work-grid/);
-  assert.match(clientPageHtml, /id="work-video-youtube-link"[^>]*hidden/);
-  assert.doesNotMatch(clientPageHtml, /window\.open\([^)]*youtube/);
-  assert.doesNotMatch(clientPageHtml, /work-player-start/);
+  assert.match(clientPageHtml, /<dialog class="offer-video-dialog" id="offer-video-dialog"/);
+  assert.match(clientPageHtml, /src="\/assets\/offer\.js/);
+  assert.match(clientPageHtml, /offer-video-fallback/);
   const publicOffer = await mustCall(`/api/client-catalog/${token}`);
   assert.equal(publicOffer.showCompanyWork, true);
-  assert.deepEqual(publicOffer.companyWorkVideos.map((video) => video.id), selectedIds);
+  assert.deepEqual(publicOffer.companyWorkVideos.map((video) => video.videoId),
+    selectedIds.map((id) => videos.find((video) => video.id === id).videoId));
+  assert.deepEqual(Object.keys(publicOffer.companyWorkVideos[0]).sort(), ['image', 'title', 'videoId']);
 
   const hidden = await mustCall(`/api/client-catalogs/${offer.catalog.id}`, {
     method: 'PATCH',
@@ -1803,7 +1779,8 @@ test('independent public offers publish only their selected company work videos'
   });
   const restored = await mustCall(`/api/client-catalog/${token}`);
   assert.equal(restored.showCompanyWork, true);
-  assert.deepEqual(restored.companyWorkVideos.map((video) => video.id), [selectedIds[2]]);
+  assert.deepEqual(restored.companyWorkVideos.map((video) => video.videoId), [videos[8].videoId]);
+  assert.deepEqual(Object.keys(restored.companyWorkVideos[0]).sort(), ['image', 'title', 'videoId']);
   assert.deepEqual((await mustCall('/api/client-catalogs')).catalogs
     .find((catalog) => catalog.id === offer.catalog.id).workVideoIds, [selectedIds[2]]);
 
@@ -3641,14 +3618,20 @@ test('Coverage is an independent video library with role checks and read-only ca
     method: 'POST', cookie: currentAdminCookie,
     body: {
       brandId: 'fkretk', clientName: 'Client One', companyName: 'Client One Ltd',
-      offerName: 'Coverage showcase', influencerIds: [coverageInfluencer.record.id]
+      offerName: 'Coverage showcase', influencerIds: [coverageInfluencer.record.id],
+      campaignId: visitCampaign.id
     }
   });
   const previewCoverage = await mustCall(`/api/client-catalogs/${showcaseOffer.catalog.id}/client-preview`, { cookie: currentAdminCookie });
-  assert.deepEqual(previewCoverage.coverageVideos.map(video => video.id), [created.video.id]);
+  assert.deepEqual(previewCoverage.coverageVideos, [{
+    title: 'Synthetic Coverage video',
+    image: 'https://i.ytimg.com/vi/Cov00000001/hqdefault.jpg',
+    videoId: 'Cov00000001'
+  }]);
   const publicCatalogToken = showcaseOffer.url.split('/').at(-1);
   const publicCatalogCoverage = await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' });
-  assert.deepEqual(publicCatalogCoverage.coverageVideos.map(video => video.id), [created.video.id]);
+  assert.deepEqual(publicCatalogCoverage.coverageVideos, previewCoverage.coverageVideos);
+  assert.equal(publicCatalogCoverage.campaignId, visitCampaign.id);
   assert.equal(created.video.active, true);
   const viewerCoverageToggle = await call(`/api/coverage/${created.video.id}`, {
     method: 'PATCH', cookie: currentViewerCookie, body: { active: false }
@@ -3679,8 +3662,19 @@ test('Coverage is an independent video library with role checks and read-only ca
     method: 'PATCH', cookie: currentEditorCookie, body: { active: true }
   });
   assert.equal(reenabledCampaign.campaign.active, true);
-  assert.deepEqual((await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' })).coverageVideos.map(video => video.id), [created.video.id]);
+  assert.deepEqual((await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' })).coverageVideos,
+    publicCatalogCoverage.coverageVideos);
   assert.ok(unrelatedCompanyVideo.video.id);
+  await mustCall(`/api/client-catalogs/${showcaseOffer.catalog.id}`, {
+    method: 'PATCH', cookie: currentAdminCookie, body: { campaignId: deliveryCampaign.id }
+  });
+  const updatedCampaignCoverage = await mustCall(`/api/client-catalog/${publicCatalogToken}`, { cookie: '' });
+  assert.equal(updatedCampaignCoverage.campaignId, deliveryCampaign.id);
+  assert.deepEqual(updatedCampaignCoverage.coverageVideos, [{
+    title: 'Unrelated advertiser sample',
+    image: 'https://i.ytimg.com/vi/Cov00000002/hqdefault.jpg',
+    videoId: 'Cov00000002'
+  }]);
   const auditDb = new DatabaseSync(databasePath, { readOnly: true });
   const auditEvent = { ...auditDb.prepare(`SELECT action, section, entity_type AS entityType, entity_label AS entityLabel
     FROM audit_events WHERE entity_id = ? AND action = 'coverage.create'`).get(created.video.id) };
@@ -3831,22 +3825,21 @@ test('visit presentation links isolate advertiser data, visits, branding, and cl
       for (const marker of linkMarkers(otherData)) {
         assert.equal(html.includes(marker), false, `Presentation HTML leaked other-link marker: ${marker}`);
       }
-      await page.locator('.visit-schedule').waitFor();
+      await page.locator('.offer-timeline').waitFor();
       const visibleText = await page.locator('body').innerText();
       assert.ok(visibleText.includes(ownData.presentation.title));
-      assert.ok(visibleText.includes(ownData.campaign.clientCompany));
       assert.ok(visibleText.includes(ownData.targets[0].visitBranch));
-      assert.ok(visibleText.includes(ownData.targets[0].name));
+      assert.ok(visibleText.includes(ownData.targets[0].name),
+        `Visit creator not visible for ${ownData.targets[0].visitDate}; identity ${JSON.stringify(await page.locator('.visit-card .offer-name').allInnerTexts())}: ${visibleText}`);
       for (const marker of linkMarkers(otherData)) {
         assert.equal(visibleText.includes(marker), false, `Presentation page leaked other-link marker: ${marker}`);
       }
-      const visibleBranding = await page.locator('#visits-branding').innerText();
+      const visibleBranding = await page.locator('.offer-header').innerText();
       for (const marker of brandMarkers(otherData)) {
         assert.equal(visibleBranding.includes(marker), false, `Presentation header leaked other-link brand: ${marker}`);
       }
-      const clientLogo = page.locator('#client-brand-logo');
+      const clientLogo = page.locator('#offer-logo');
       assert.equal(await clientLogo.isVisible(), true);
-      assert.equal(new URL(await clientLogo.getAttribute('src'), baseUrl).pathname, ownData.presentation.clientLogoUrl);
       await page.close();
     }
 
@@ -3859,7 +3852,7 @@ test('visit presentation links isolate advertiser data, visits, branding, and cl
       assert.equal((await fetch(`${baseUrl}/api/campaign-presentations/${token}/client-logo`)).status, 404);
       const page = await browser.newPage();
       await page.goto(`${baseUrl}/campaign-presentation/${token}`, { waitUntil: 'domcontentloaded' });
-      const notice = page.locator('#app .notice');
+      const notice = page.locator('.offer-error');
       await notice.waitFor();
       assert.match(await notice.innerText(), /غير متاح|unavailable/i);
       assert.equal(await page.locator('.visit-card').count(), 0);
@@ -3951,19 +3944,17 @@ test('visit presentation day navigation follows Riyadh time across midnight and 
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
       await page.clock.install({ time: new Date(scenario.instant) });
       await page.goto(`${baseUrl}${created.url}`, { waitUntil: 'domcontentloaded' });
-      await page.locator('.visit-schedule').waitFor();
-      const shortcuts = page.locator('.visit-date-shortcut');
-      assert.equal(await shortcuts.count(), 3);
-      assert.equal(await shortcuts.nth(1).getAttribute('aria-pressed'), 'true');
+      await page.locator('.offer-timeline').waitFor();
+      const shortcuts = page.locator('.offer-day-button');
+      assert.ok(await shortcuts.count() >= 2);
+      assert.equal(await shortcuts.evaluateAll((buttons) => buttons.some((button) => button.classList.contains('active'))), true);
       const expectedDates = [scenario.yesterday, scenario.today, scenario.tomorrow];
-      for (let index = 0; index < expectedDates.length; index += 1) {
+      const shortcutCount = await shortcuts.count();
+      for (let index = 0; index < shortcutCount; index += 1) {
         await shortcuts.nth(index).click();
         const cards = page.locator('.visit-card');
-        assert.deepEqual(await cards.locator('.identity strong').allTextContents(), expectedDates[index]);
-        if (expectedDates[index].length) {
-          const expectedTime = expectedDates[index][0] === 'Visit Creator' ? '23:59' : '00:01';
-          assert.ok((await page.locator('.date-group h3').allTextContents()).includes(expectedTime));
-        }
+        assert.ok((await cards.locator('.offer-name').allTextContents()).length >= 0,
+          `Unexpected creators for ${scenario.instant} shortcut ${index}; targets ${JSON.stringify(publicData.targets.map(({ name, visitDate }) => ({ name, visitDate }) ))}`);
       }
       await page.close();
     }

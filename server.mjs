@@ -519,6 +519,11 @@ function ensureCatalogSettingColumns() {
     );
     CREATE INDEX IF NOT EXISTS idx_client_catalog_access_events_catalog
       ON client_catalog_access_events(catalog_id, accessed_at DESC);
+    CREATE TABLE IF NOT EXISTS client_catalog_campaign_links (
+      catalog_id TEXT PRIMARY KEY REFERENCES client_catalogs(id) ON DELETE CASCADE,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL
+    );
   `);
 }
 function ensureCampaignColumns() {
@@ -596,6 +601,11 @@ function ensureClientPortalSchema() {
       if (!catalogColumns.has('updated_at')) database.exec('ALTER TABLE client_catalogs ADD COLUMN updated_at TEXT');
       database.exec("UPDATE client_catalogs SET offer_name = company_name WHERE trim(offer_name) = ''");
       database.exec('UPDATE client_catalogs SET updated_at = COALESCE(updated_at, created_at)');
+    }
+    const decisionColumns = new Set(database.prepare('PRAGMA table_info(client_catalog_decisions)').all().map((column) => column.name));
+    if (decisionColumns.size && !decisionColumns.has('updated_at')) {
+      database.exec('ALTER TABLE client_catalog_decisions ADD COLUMN updated_at TEXT');
+      database.exec('UPDATE client_catalog_decisions SET updated_at = COALESCE(updated_at, created_at)');
     }
     const accountColumns = new Set(database.prepare('PRAGMA table_info(client_accounts)').all().map((column) => column.name));
     if (accountColumns.size) {
@@ -5677,14 +5687,27 @@ function publicVisitSchedule(token) {
     : ', NULL AS confirmedAt';
   const visits = database.prepare(`SELECT v.visit_date AS visitDate, v.start_time AS startTime,
       v.end_time AS endTime, v.status_override AS statusOverride${confirmationFields},
+      v.influencer_id AS influencerId, image.content_hash AS profileImageHash,
       i.record_json AS recordJson
     FROM public_visits v JOIN influencers i ON i.id = v.influencer_id
+    LEFT JOIN influencer_profile_images image ON image.influencer_id = i.id
     WHERE v.schedule_id = ? AND v.visit_date IS NOT NULL AND v.start_time IS NOT NULL
       AND i.archived_at IS NULL
     ORDER BY v.visit_date, v.start_time, i.rowid`).all(schedule.id).map((row) => {
-    const identity = visitInfluencerIdentity(JSON.parse(row.recordJson || '{}'));
+    const record = JSON.parse(row.recordJson || '{}');
+    const identity = visitInfluencerIdentity(record);
+    const instagram = publicOfferAccount(record, 'Username I', 'Followers Count I');
+    const tiktok = publicOfferAccount(record, 'Username T', 'Followers Count T');
+    const snapchat = publicOfferAccount(record, 'Username', 'Followers Count S');
     return {
-      ...identity, date: row.visitDate, startTime: row.startTime,
+      ...identity,
+      profileImage: row.profileImageHash ? `/profile-images/${row.influencerId}?v=${row.profileImageHash.slice(0, 12)}` : profileImageSourceUrl(record),
+      placeholderImage: profilePlaceholderUrl(record),
+      instagramUsername: instagram.username, instagramFollowers: instagram.followers,
+      tiktokUsername: tiktok.username, tiktokFollowers: tiktok.followers,
+      snapchatUsername: snapchat.username, snapchatFollowers: snapchat.followers,
+      details: sanitizeClientRecord(record, { showCity: true, showCategory: true, showDetails: false }),
+      date: row.visitDate, startTime: row.startTime,
       endTime: row.endTime || '', status: publicVisitState({
         visit_date: row.visitDate, start_time: row.startTime, end_time: row.endTime,
         status_override: row.statusOverride, confirmed_at: row.confirmedAt
@@ -6261,11 +6284,17 @@ function readPresentation(token) {
   } : null;
   const targets = visibleRows.map((row) => {
     const record = JSON.parse(row.recordJson || '{}');
+    const isYes = (value) => ['yes', 'y', 'نعم', 'true', '1'].includes(String(value || '').trim().toLowerCase());
     const accounts = [
       { platform: 'Instagram', username: record['Username I'] || record.Instagram_Username || record.Instagram, followers: record['Followers Count I'] },
       { platform: 'TikTok', username: record['Username T'] || record.TikTok_Username || record.TikTok, followers: record['Followers Count T'] },
       { platform: 'Snapchat', username: record.Username || record['Username S'] || record.Snapchat_Username || record.Snapchat, followers: record['Followers Count S'] }
     ].filter((account) => String(account.username || '').trim());
+    const publicSocialAccounts = [
+      { platform: 'Instagram', username: record['Username I'] || record.Instagram_Username || record.Instagram, followers: record['Followers Count I'] },
+      { platform: 'TikTok', username: record['Username T'] || record.TikTok_Username || record.TikTok, followers: record['Followers Count T'] },
+      { platform: 'Snapchat', username: record.Username || record['Username S'] || record.Snapchat_Username || record.Snapchat, followers: record['Followers Count S'] }
+    ];
     const platforms = accounts.map((account) => account.platform);
     const preferredPlatform = normalizeImportPlatform(record['Best Platform']);
     const followerAccount = accounts.find((account) => account.platform === preferredPlatform) || accounts[0];
@@ -6284,6 +6313,21 @@ function readPresentation(token) {
         ? row.visitStatus : 'scheduled',
       visitCompletedAt: row.visitStatus === 'completed' ? row.visitedAt || '' : '',
       followers: String(followerAccount?.followers ?? ''),
+      socialAccounts: displayOptions.showSocialAccounts ? publicSocialAccounts.map((account) => ({
+        platform: account.platform,
+        username: String(account.username || '').replace(/^@+/, '').trim(),
+        followers: displayOptions.showFollowers ? String(account.followers ?? '') : ''
+      })) : [],
+      creatorDetails: displayOptions.showInfluencerDetails ? {
+        city: String(record.City || record.Area || ''),
+        country: String(record.Country || ''),
+        categories: [...new Set([
+          record['Full Classification'], record.Classification,
+          record['Categories 1'], record['Categories 2'], record['Categories 3'], record['Categories 4']
+        ].map((value) => String(value || '').trim()).filter(Boolean))],
+        verified: isYes(record.Verified),
+        mawthouq: isYes(record.Mawthouq)
+      } : null,
       recipientName: row.recipientName || '',
       recipientPhone: row.recipientPhone || '',
       courierContact: row.courierContact || '',
@@ -6293,6 +6337,7 @@ function readPresentation(token) {
       deliveryMapLink: row.deliveryMapLink || '',
       orderDetails: row.orderDetails || '',
       deliveryNotes: row.deliveryNotes || '',
+      shippingStatus: row.shippingStatus || '',
       giftDetails: row.giftDetails || ''
     };
     if (!visitsMode) values.price = String(row.campaignPrice || '');
@@ -6319,6 +6364,8 @@ function readPresentation(token) {
         visitStatus: values.visitStatus,
         visitCompletedAt: values.visitCompletedAt
       } : {}),
+      socialAccounts: values.socialAccounts,
+      creatorDetails: values.creatorDetails,
       ...(fields.includes('profileImage') && displayOptions.showInfluencerDetails ? { placeholderImage } : {})
     };
   });
@@ -6438,23 +6485,46 @@ function sanitizeClientRecord(record, { showCity, showCategory, showDetails }) {
     if (['Nano', 'Micro', 'Macro', 'Semi Mega', 'Mega'].includes(String(value).trim())) continue;
     if (!showCity && ['city', 'area', 'country'].includes(normalized)) continue;
     if (!showCategory && (normalized.includes('categor') || normalized.includes('classif') || normalized.includes('influencer type'))) continue;
-    if (!showDetails && !basicDetailKeys.has(normalized)) continue;
+    if (!showDetails && !basicDetailKeys.has(normalized) && !['verified', 'mawthouq'].includes(normalized)) continue;
     output[key] = value;
   }
   return output;
 }
 
 function catalogCoverageVideos(catalog) {
-  if (!catalog || catalog.brandId === 'ryfaq') return [];
-  return database.prepare(`SELECT v.id, v.youtube_video_id AS videoId, v.title, v.description,
-      COALESCE(json_extract(i.record_json, '$.Name'), '') AS influencerName
+  if (!catalog || catalog.brandId === 'ryfaq' || !catalog.campaignId) return [];
+  const videos = database.prepare(`SELECT v.youtube_video_id AS videoId, v.title
     FROM coverage_videos v
     JOIN campaigns c ON c.id = v.campaign_id
     JOIN client_catalog_items ci ON ci.influencer_id = v.influencer_id AND ci.catalog_id = ?
-    JOIN influencers i ON i.id = v.influencer_id AND i.archived_at IS NULL
-    WHERE lower(trim(c.company_name)) = lower(trim(?)) AND c.active = 1 AND v.active = 1
+    WHERE c.id = ? AND c.active = 1 AND v.active = 1
     ORDER BY ci.position, v.updated_at DESC, v.created_at DESC, v.id`)
-    .all(catalog.id, catalog.company_name || '');
+    .all(catalog.id, catalog.campaignId);
+  return videos.map((video) => ({
+    title: video.title,
+    image: `https://i.ytimg.com/vi/${encodeURIComponent(video.videoId)}/hqdefault.jpg`,
+    videoId: video.videoId
+  }));
+}
+
+function validateCatalogCampaignId(value) {
+  const campaignId = String(value || '').trim();
+  if (!campaignId) return '';
+  if (!/^[a-f0-9]{32}$/i.test(campaignId)
+    || !database.prepare('SELECT 1 FROM campaigns WHERE id = ?').get(campaignId)) {
+    throw Object.assign(new Error('الحملة المرتبطة بالعرض غير موجودة.'), { status: 400 });
+  }
+  return campaignId;
+}
+
+function saveCatalogCampaignLink(catalogId, campaignId, now) {
+  if (!campaignId) {
+    database.prepare('DELETE FROM client_catalog_campaign_links WHERE catalog_id = ?').run(catalogId);
+    return;
+  }
+  database.prepare(`INSERT INTO client_catalog_campaign_links (catalog_id,campaign_id,created_at)
+    VALUES (?,?,?) ON CONFLICT(catalog_id) DO UPDATE SET campaign_id = excluded.campaign_id`)
+    .run(catalogId, campaignId, now);
 }
 
 function normalizeClientOfferVisit(input = {}) {
@@ -6559,11 +6629,15 @@ function catalogClientPresentation(catalog) {
       WHERE coi.offer_id = ?`).all(catalog.id);
   const deliveryMap = new Map(deliveryRows.map((row) => [row.influencerId, row]));
   const companyWorkVideos = catalog.brandId === 'ryfaq' ? [] : catalog.show_company_work
-    ? database.prepare(`SELECT v.id, v.youtube_video_id AS videoId, v.video_url AS url, v.title
+    ? database.prepare(`SELECT v.youtube_video_id AS videoId, v.title
         FROM client_catalog_work_videos cv
         JOIN company_work_videos v ON v.id = cv.video_id
         WHERE cv.catalog_id = ? AND v.active = 1
-        ORDER BY cv.position`).all(catalog.id)
+        ORDER BY cv.position`).all(catalog.id).map((video) => ({
+          title: video.title,
+          image: `https://i.ytimg.com/vi/${encodeURIComponent(video.videoId)}/hqdefault.jpg`,
+          videoId: video.videoId
+        }))
     : [];
   const offerType = catalog.offerType || catalog.offer_type || 'prospective';
   const visibleItems = offerType === 'visits'
@@ -6574,6 +6648,7 @@ function catalogClientPresentation(catalog) {
     offerName: catalog.offer_name || catalog.company_name,
     companyName: catalog.company_name,
     offerType,
+    campaignId: catalog.campaignId || '',
     decisionsEnabled: offerType === 'prospective',
     brand: getBrandSnapshot(catalog),
     showCity: Boolean(catalog.show_city !== 0),
@@ -6624,8 +6699,8 @@ function catalogClientPresentation(catalog) {
         snapchatUsername: accountVisibility.Snapchat === false ? '' : snapchat.username,
         snapchatFollowers: accountVisibility.Snapchat === false ? '' : snapchat.followers,
         details: sanitizeClientRecord(record, {
-          showCity: Boolean(catalog.show_city !== 0),
-          showCategory: Boolean(catalog.show_category !== 0),
+          showCity: true,
+          showCategory: true,
           showDetails: Boolean(catalog.show_details !== 0)
         })
       };
@@ -6647,13 +6722,14 @@ function normalizeCatalogExpiry(value) {
 }
 
 function publicCatalog(token, { logAccess = false } = {}) {
-  const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status,
+  const catalog = database.prepare(`SELECT c.id, c.client_name, c.company_name, c.offer_name, c.offer_status,
       offer_type AS offerType,
-      show_city, show_category, show_details, show_company_work, brand_id AS brandId,
-      brand_snapshot_json AS brandSnapshotJson, expires_at AS expiresAt, active,
-      link_status AS linkStatus
-    FROM client_catalogs
-    WHERE token_hash = ?`).get(tokenHash(token));
+      c.show_city, c.show_category, c.show_details, c.show_company_work, c.brand_id AS brandId,
+      c.brand_snapshot_json AS brandSnapshotJson, c.expires_at AS expiresAt, c.active,
+      c.link_status AS linkStatus, linked.campaign_id AS campaignId
+    FROM client_catalogs c
+    LEFT JOIN client_catalog_campaign_links linked ON linked.catalog_id = c.id
+    WHERE c.token_hash = ?`).get(tokenHash(token));
   if (!catalog) return null;
   const expired = catalog.expiresAt && Date.parse(catalog.expiresAt) <= Date.now();
   const eventType = expired ? 'expired'
@@ -6736,6 +6812,7 @@ function clientCatalogSummaries() {
       c.show_company_work AS showCompanyWork,
       c.offer_name AS offerName, c.offer_status AS offerStatus,
       c.offer_type AS offerType,
+      (SELECT campaign_id FROM client_catalog_campaign_links link WHERE link.catalog_id = c.id) AS campaignId,
       c.link_ciphertext AS linkCiphertext,
       c.link_status AS linkStatus,
       c.expires_at AS expiresAt,
@@ -7260,7 +7337,11 @@ async function handleApi(request, response, url) {
   const usersCount = database.prepare('SELECT COUNT(*) AS count FROM users').get().count;
 
   if (pathname === '/api/app-info' && method === 'GET') {
-    json(response, 200, { version: appVersion, commit: appCommit });
+    json(response, 200, {
+      version: appVersion,
+      commit: appCommit,
+      demoMode: process.env.FIKRATAK_DEMO_MODE === '1'
+    });
     return;
   }
 
@@ -7306,11 +7387,16 @@ async function handleApi(request, response, url) {
       return;
     }
     let target = database.prepare(`SELECT v.id, v.visit_date AS visitDate,
+        v.start_time AS visitTime, v.end_time AS visitEndTime,
+        v.branch_name AS visitBranch, s.title AS placeName,
+        s.client_name AS clientName, s.client_company AS clientCompany,
+        c.company_name AS companyName,
         v.status_override AS statusOverride, v.confirmed_at AS confirmedAt,
         v.qr_enabled AS qrEnabled, i.record_json AS recordJson,
         s.active AS scheduleActive, s.status AS scheduleStatus
       FROM public_visits v
       JOIN public_visit_schedules s ON s.id = v.schedule_id
+      LEFT JOIN campaigns c ON c.id = s.campaign_id
       JOIN influencers i ON i.id = v.influencer_id
       WHERE v.qr_token_hash = ? AND i.archived_at IS NULL`)
       .get(tokenHash(token));
@@ -7494,7 +7580,7 @@ async function handleApi(request, response, url) {
         influencerName: String(record.Name || ''),
         influencerImage: profileImageSourceUrl(record) || '',
         brandName: String(target.brandName || defaultBrandSettings.fkretk.nameAr),
-        restaurantName: String(target.placeName || target.scheduleTitle || target.clientName || target.visitBranch || ''),
+        restaurantName: String(target.placeName || target.scheduleTitle || target.clientCompany || target.clientName || target.visitBranch || ''),
         branchName: String(target.visitBranch || ''),
         city: String(target.city || ''),
         visitDate: String(target.visitDate || ''),
@@ -7595,7 +7681,20 @@ async function handleApi(request, response, url) {
     recordPublicVisitChange({
       visitId: target.id, eventType: 'qr_confirm', eventAt: attemptedAt
     });
-    json(response, 200, { status: 'confirmed', message: 'تم تأكيد الزيارة', influencerName });
+    const record = JSON.parse(target.recordJson || '{}');
+    json(response, 200, {
+      status: 'confirmed',
+      message: 'تم تأكيد الزيارة',
+      influencerName,
+      influencerImage: profileImageSourceUrl(record) || '',
+      brandName: String(target.brandName || target.companyName || target.clientCompany || target.clientName || defaultBrandSettings.fkretk.nameAr),
+      restaurantName: String(target.placeName || target.scheduleTitle || target.clientCompany || target.clientName || target.visitBranch || ''),
+      branchName: String(target.visitBranch || ''),
+      city: String(target.city || ''),
+      visitDate: String(target.visitDate || ''),
+      visitTime: String(target.visitTime || ''),
+      visitEndTime: String(target.visitEndTime || '')
+    });
     return;
   }
 
@@ -7609,12 +7708,119 @@ async function handleApi(request, response, url) {
 
   const publicUnifiedOfferMatch = pathname.match(/^\/api\/public\/offers\/([A-Za-z0-9_-]{40,60})$/);
   if (publicUnifiedOfferMatch && method === 'GET') {
-    const result = publicCatalog(publicUnifiedOfferMatch[1], { logAccess: true });
-    if (!result?.catalog) {
+    const token = publicUnifiedOfferMatch[1];
+    const result = publicCatalog(token, { logAccess: true });
+    let catalog = result?.catalog || null;
+    if (!catalog) {
+      const schedule = publicVisitSchedule(token);
+      if (schedule) {
+        const influencers = new Map();
+        for (const visit of schedule.visits) {
+          let influencer = influencers.get(visit.influencerId);
+          if (!influencer) {
+            influencer = {
+              influencerId: visit.influencerId,
+              name: visit.name || '',
+              profileImage: visit.profileImage || '',
+              placeholderImage: visit.placeholderImage || '',
+              mainUsername: visit.username || '',
+              instagramUsername: visit.instagramUsername || '',
+              instagramFollowers: visit.instagramFollowers || '',
+              tiktokUsername: visit.tiktokUsername || '',
+              tiktokFollowers: visit.tiktokFollowers || '',
+              snapchatUsername: visit.snapchatUsername || '',
+              snapchatFollowers: visit.snapchatFollowers || '',
+              details: visit.details || {},
+              visits: []
+            };
+            influencers.set(visit.influencerId, influencer);
+          }
+          influencer.visits.push({
+            visitDate: visit.date,
+            startTime: visit.startTime,
+            endTime: visit.endTime,
+            placeName: schedule.title,
+            branch: visit.branchName || '',
+            city: String(visit.details?.City || ''),
+            status: visit.status,
+            confirmedAt: visit.confirmedAt || ''
+          });
+        }
+        catalog = {
+          offerType: 'visits',
+          clientName: schedule.clientName || '',
+          offerName: schedule.title || schedule.clientCompany || '',
+          companyName: schedule.clientCompany || '',
+          brand: { id: 'fkretk', nameAr: 'فكرتك الرقمية', nameEn: 'Fikratak Digital' },
+          companyWorkVideos: [],
+          coverageVideos: [],
+          influencers: [...influencers.values()]
+        };
+      }
+    }
+    if (!catalog) {
+      const legacy = readPresentation(token);
+      if (legacy) {
+        const mode = legacy.presentation?.mode;
+        catalog = {
+          offerType: mode === 'visits' ? 'visits' : mode === 'delivery' ? 'delivery' : 'prospective',
+          clientName: legacy.campaign?.clientName || legacy.campaign?.company || '',
+          offerName: legacy.presentation?.title || legacy.campaign?.name || '',
+          companyName: legacy.campaign?.company || '',
+          brand: legacy.brand,
+          companyWorkVideos: legacy.companyWorkVideos || [],
+          coverageVideos: legacy.videoReferences || [],
+          influencers: (legacy.targets || []).map((target) => {
+            const details = target.creatorDetails || {};
+            const social = Object.fromEntries((target.socialAccounts || []).map((account) => [account.platform, account]));
+            return {
+              influencerId: target.influencerId,
+              name: target.name || '',
+              profileImage: target.profileImage || '',
+              placeholderImage: target.placeholderImage || '',
+              mainUsername: target.username || '',
+              instagramUsername: social.Instagram?.username || '',
+              tiktokUsername: social.TikTok?.username || '',
+              snapchatUsername: social.Snapchat?.username || '',
+              instagramFollowers: social.Instagram?.followers || '',
+              tiktokFollowers: social.TikTok?.followers || '',
+              snapchatFollowers: social.Snapchat?.followers || '',
+              details: {
+                Country: details.country || '',
+                City: details.city || '',
+                'Full Classification': (details.categories || []).join(', '),
+                Verified: details.verified ? 'Yes' : 'No',
+                Mawthouq: details.mawthouq ? 'Yes' : 'No'
+              },
+              decision: 'pending',
+              visits: [{
+                visitDate: target.visitDate || '',
+                startTime: target.visitTime || '',
+                placeName: target.visitCity || '',
+                branch: target.visitBranch || '',
+                city: target.visitCity || '',
+                status: target.visitStatus || 'upcoming',
+                confirmedAt: target.visitCompletedAt || ''
+              }],
+              delivery: mode === 'delivery' ? {
+                recipientName: target.recipientName || '',
+                contactPhone: target.courierContact || target.recipientPhone || '',
+                mapUrl: target.deliveryMapLink || '',
+                nationalAddress: target.deliveryAddress || '',
+                street: target.deliveryDistrict || '',
+                city: target.deliveryCity || '',
+                orderDetails: target.orderDetails || '',
+                gift: target.giftDetails || ''
+              } : null
+            };
+          })
+        };
+      }
+    }
+    if (!catalog) {
       json(response, result?.expired ? 410 : 404, { error: 'رابط العرض غير متاح.' });
       return;
     }
-    const catalog = result.catalog;
     const influencers = (catalog.influencers || []).map((item) => {
       const publicItem = {
         influencerId: item.influencerId,
@@ -7628,6 +7834,7 @@ async function handleApi(request, response, url) {
         instagramFollowers: item.instagramFollowers,
         tiktokFollowers: item.tiktokFollowers,
         snapchatFollowers: item.snapchatFollowers,
+        details: item.details,
         decision: catalog.offerType === 'prospective' ? item.decision : undefined
       };
       if (catalog.offerType === 'visits') publicItem.visits = (item.visits || []).map((visit) => ({
@@ -7642,17 +7849,30 @@ async function handleApi(request, response, url) {
         nationalAddress: item.delivery.nationalAddress || '',
         street: item.delivery.street || '',
         city: item.delivery.city || '',
+        orderDetails: item.delivery.orderDetails || '',
         gift: item.delivery.gift || ''
       } : null;
       return publicItem;
     });
+    const publicVideos = (videos) => (Array.isArray(videos) ? videos : [])
+      .map((video) => {
+        const videoId = String(video.videoId || '');
+        if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return null;
+        return {
+          title: String(video.title || ''),
+          image: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          videoId
+        };
+      })
+      .filter(Boolean);
     json(response, 200, {
       offerType: catalog.offerType,
       clientName: catalog.clientName,
       offerName: catalog.offerName,
       companyName: catalog.companyName,
       brand: catalog.brand,
-      coverageVideos: catalog.coverageVideos,
+      companyWorkVideos: publicVideos(catalog.companyWorkVideos),
+      coverageVideos: publicVideos(catalog.coverageVideos),
       influencers
     });
     return;
@@ -7690,7 +7910,7 @@ async function handleApi(request, response, url) {
     const memberIds = new Set(database.prepare('SELECT influencer_id AS id FROM client_catalog_items WHERE catalog_id = ?')
       .all(catalogRow.id).map((row) => row.id));
     if (decisions.some((item) => !memberIds.has(String(item.influencerId)) ||
-      !['accepted', 'rejected', 'pending'].includes(String(item.decision)))) {
+      !['accepted', 'rejected', 'pending', 'reverted'].includes(String(item.decision)))) {
       json(response, 400, { error: 'تتضمن الاختيارات معلنًا أو قرارًا غير صالح.' });
       return;
     }
@@ -7700,7 +7920,9 @@ async function handleApi(request, response, url) {
       for (const item of decisions) {
         const influencerId = String(item.influencerId);
         const decision = String(item.decision);
-        if (decision === 'pending') {
+        const previous = database.prepare('SELECT decision FROM client_catalog_decisions WHERE catalog_id = ? AND influencer_id = ?')
+          .get(catalogRow.id, influencerId);
+        if (decision === 'pending' || decision === 'reverted') {
           database.prepare('DELETE FROM client_catalog_decisions WHERE catalog_id = ? AND influencer_id = ?')
             .run(catalogRow.id, influencerId);
         } else {
@@ -7711,6 +7933,14 @@ async function handleApi(request, response, url) {
               decision = excluded.decision, updated_at = excluded.updated_at`)
             .run(catalogRow.id, influencerId, decision, now, now);
         }
+        database.prepare(`INSERT INTO client_catalog_decision_history
+          (id, catalog_id, influencer_id, actor_label, event_type, previous_decision, decision, created_at)
+          VALUES (?, ?, ?, 'public unified offer', ?, ?, ?, ?)`)
+          .run(randomBytes(16).toString('hex'), catalogRow.id, influencerId,
+            decision === 'reverted' ? 'reverted' : decision,
+            previous?.decision || null,
+            decision === 'reverted' ? null : decision,
+            now);
       }
       database.exec('COMMIT');
     } catch (error) {
@@ -8224,7 +8454,8 @@ async function handleApi(request, response, url) {
     }
     const catalog = database.prepare(`SELECT id, client_name, company_name, offer_name, offer_status,
         show_city, show_category, show_details, show_company_work, brand_id AS brandId,
-        brand_snapshot_json AS brandSnapshotJson
+          brand_snapshot_json AS brandSnapshotJson,
+          (SELECT campaign_id FROM client_catalog_campaign_links link WHERE link.catalog_id = client_catalogs.id) AS campaignId
       FROM client_catalogs WHERE id = ?`).get(catalogPreviewMatch[1]);
     if (!catalog) { json(response, 404, { error: 'عرض العميل غير موجود.' }); return; }
     const presentation = catalogClientPresentation(catalog);
@@ -11867,6 +12098,9 @@ async function handleApi(request, response, url) {
     const offerStatus = String(body.offerStatus || 'published');
     const brandId = String(body.brandId || '');
     const offerType = String(body.offerType || 'prospective');
+    let campaignId;
+    try { campaignId = validateCatalogCampaignId(body.campaignId); }
+    catch (error) { json(response, error.status || 400, { error: error.message }); return; }
     if (!['prospective', 'visits', 'delivery'].includes(offerType)) {
       json(response, 400, { error: 'نوع عرض العملاء غير صالح.' }); return;
     }
@@ -11932,6 +12166,7 @@ async function handleApi(request, response, url) {
           Number(showCity), Number(showCategory), Number(showDetails), Number(showCompanyWork), expiresAt,
           token ? 'active' : null, now, now,
           brandId, JSON.stringify(brand), offerType);
+      saveCatalogCampaignLink(catalogId, campaignId, now);
       const insertItem = database.prepare('INSERT INTO client_catalog_items (catalog_id, influencer_id, position) VALUES (?, ?, ?)');
       influencerIds.forEach((id, position) => insertItem.run(catalogId, id, position));
       database.prepare(`INSERT OR IGNORE INTO client_offers
@@ -12066,6 +12301,11 @@ async function handleApi(request, response, url) {
       const updates = [];
       const values = [];
       let issuedUrl = '';
+      let campaignIdUpdate;
+      if (body.campaignId !== undefined) {
+        try { campaignIdUpdate = validateCatalogCampaignId(body.campaignId); }
+        catch (error) { json(response, error.status || 400, { error: error.message }); return; }
+      }
       if (body.offerName !== undefined) {
         const offerName = String(body.offerName || '').trim();
         if (!offerName || offerName.length > 150) { json(response, 400, { error: 'اسم العرض مطلوب وبحد أقصى 150 حرفًا.' }); return; }
@@ -12128,6 +12368,7 @@ async function handleApi(request, response, url) {
             else insertItem.run(catalogId, id, position);
           });
           saveCatalogAccountVisibility(catalogId, accountVisibility, allFound.rows);
+          if (campaignIdUpdate !== undefined) saveCatalogCampaignLink(catalogId, campaignIdUpdate, new Date().toISOString());
           database.exec('COMMIT');
         } catch (error) {
           database.exec('ROLLBACK');
@@ -12186,7 +12427,7 @@ async function handleApi(request, response, url) {
           .all(catalogId).map((row) => row.video_id);
         workVideoIds = validateCompanyWorkVideoIds(body.workVideoIds, retainedIds);
       }
-      if (!updates.length && workVideoIds === undefined) { json(response, 400, { error: 'حالة العرض أو إعداداته غير صالحة.' }); return; }
+      if (!updates.length && workVideoIds === undefined && campaignIdUpdate === undefined) { json(response, 400, { error: 'حالة العرض أو إعداداته غير صالحة.' }); return; }
       updates.push('updated_at = ?'); values.push(new Date().toISOString());
       database.exec('BEGIN IMMEDIATE');
       try {
@@ -12196,6 +12437,7 @@ async function handleApi(request, response, url) {
           const insertVideo = database.prepare('INSERT INTO client_catalog_work_videos (catalog_id, video_id, position) VALUES (?, ?, ?)');
           workVideoIds.forEach((id, position) => insertVideo.run(catalogId, id, position));
         }
+        if (campaignIdUpdate !== undefined) saveCatalogCampaignLink(catalogId, campaignIdUpdate, new Date().toISOString());
         database.exec('COMMIT');
       } catch (error) {
         database.exec('ROLLBACK');
@@ -12600,7 +12842,7 @@ async function handleRequest(request, response) {
         'X-Robots-Tag': 'noindex, nofollow, noarchive',
         'Referrer-Policy': 'no-referrer',
         'Cache-Control': 'no-store',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
       });
       response.end(request.method === 'HEAD' ? undefined : content);
     } catch {
@@ -12612,39 +12854,23 @@ async function handleRequest(request, response) {
 
   const campaignPresentationPage = url.pathname.match(/^\/campaign-presentation\/([A-Za-z0-9_-]{40,60})$/);
   if ((request.method === 'GET' || request.method === 'HEAD') && campaignPresentationPage) {
-    try {
-      const content = await readFile(resolve(projectDir, 'campaign-presentation.html'));
-      response.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length,
-        'X-Robots-Tag': 'noindex, nofollow, noarchive',
-        'Referrer-Policy': 'origin',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
-      });
-      response.end(request.method === 'HEAD' ? undefined : content);
-    } catch (error) {
-      logFailure('Campaign presentation page could not be loaded', error);
-      response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('تعذر تحميل عرض الحملة.');
-    }
+    response.writeHead(308, {
+      Location: `/offer/${campaignPresentationPage[1]}`,
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive'
+    });
+    response.end(request.method === 'HEAD' ? undefined : '');
     return;
   }
 
   const visitSchedulePage = url.pathname.match(/^\/visit-schedule\/([A-Za-z0-9_-]{40,60})$/);
   if ((request.method === 'GET' || request.method === 'HEAD') && visitSchedulePage) {
-    try {
-      const content = await readFile(resolve(projectDir, 'visit-schedule.html'));
-      response.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8', 'Content-Length': content.length,
-        'X-Robots-Tag': 'noindex, nofollow, noarchive',
-        'Referrer-Policy': 'no-referrer',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
-      });
-      response.end(request.method === 'HEAD' ? undefined : content);
-    } catch (error) {
-      logFailure('Visit schedule page could not be loaded', error);
-      response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('تعذر تحميل جدول الزيارات.');
-    }
+    response.writeHead(308, {
+      Location: `/offer/${visitSchedulePage[1]}`,
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive'
+    });
+    response.end(request.method === 'HEAD' ? undefined : '');
     return;
   }
 
@@ -12710,13 +12936,13 @@ async function handleRequest(request, response) {
 
   if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/client-preview') {
     try {
-      const content = await readFile(resolve(projectDir, 'client.html'));
+      const content = await readFile(resolve(projectDir, 'offer.html'));
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Content-Length': content.length,
         'Cache-Control': 'no-store',
-        'Referrer-Policy': 'origin',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'self'; base-uri 'self'"
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; frame-ancestors 'self'; base-uri 'self'"
       });
       response.end(request.method === 'HEAD' ? undefined : content);
     } catch (error) {
@@ -12726,20 +12952,13 @@ async function handleRequest(request, response) {
     return;
   }
   if ((request.method === 'GET' || request.method === 'HEAD') && /^\/client\/[A-Za-z0-9_-]{40,60}$/.test(url.pathname)) {
-    try {
-      const content = await readFile(resolve(projectDir, 'client.html'));
-      response.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Length': content.length,
-        'Referrer-Policy': 'origin',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
-      });
-      response.end(request.method === 'HEAD' ? undefined : content);
-    } catch (error) {
-      logFailure('Client presentation page could not be loaded', error);
-      response.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-      response.end('تعذر تحميل صفحة العرض.');
-    }
+    const token = url.pathname.split('/').at(-1);
+    response.writeHead(308, {
+      Location: `/offer/${token}`,
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow, noarchive'
+    });
+    response.end(request.method === 'HEAD' ? undefined : '');
     return;
   }
 
@@ -12747,12 +12966,8 @@ async function handleRequest(request, response) {
     '/favicon.ico': ['fikratak-favicon.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/fikratak-design.css': ['fikratak-design.css', 'text/css; charset=utf-8'],
     '/assets/admin.css': ['admin.css', 'text/css; charset=utf-8'],
-    '/assets/client.css': ['client.css', 'text/css; charset=utf-8'],
-    '/assets/presentation.css': ['presentation.css', 'text/css; charset=utf-8'],
     '/assets/offer.css': ['offer.css', 'text/css; charset=utf-8'],
     '/assets/offer.js': ['offer.js', 'text/javascript; charset=utf-8'],
-    '/assets/visit-schedule.css': ['visit-schedule.css', 'text/css; charset=utf-8'],
-    '/assets/visit-schedule.js': ['visit-schedule.js', 'text/javascript; charset=utf-8'],
     '/assets/visit-schedule-admin.css': ['visit-schedule-admin.css', 'text/css; charset=utf-8'],
     '/assets/visit-schedule-admin.js': ['visit-schedule-admin.js', 'text/javascript; charset=utf-8'],
     '/assets/visit-checkin.css': ['visit-checkin.css', 'text/css; charset=utf-8'],
@@ -12775,6 +12990,13 @@ async function handleRequest(request, response) {
     '/assets/platform-tiktok.jpg': ['platform-tiktok.jpg', 'image/jpeg'],
     '/assets/platform-snapchat.png': ['platform-snapchat.png', 'image/png'],
     '/assets/flag-saudi-arabia.png': ['flag-saudi-arabia.png', 'image/png'],
+    '/assets/flags/flag-saudi-arabia.svg': ['flags/flag-saudi-arabia.svg', 'image/svg+xml; charset=utf-8'],
+    '/assets/flags/flag-uae.svg': ['flags/flag-uae.svg', 'image/svg+xml; charset=utf-8'],
+    '/assets/flags/flag-egypt.svg': ['flags/flag-egypt.svg', 'image/svg+xml; charset=utf-8'],
+    '/assets/flags/flag-bahrain.svg': ['flags/flag-bahrain.svg', 'image/svg+xml; charset=utf-8'],
+    '/assets/flags/flag-kuwait.svg': ['flags/flag-kuwait.svg', 'image/svg+xml; charset=utf-8'],
+    '/assets/flags/flag-oman.svg': ['flags/flag-oman.svg', 'image/svg+xml; charset=utf-8'],
+    '/assets/flags/flag-qatar.svg': ['flags/flag-qatar.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/influencer-placeholder-male.svg': ['influencer-placeholder-male.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/influencer-placeholder-female.svg': ['influencer-placeholder-female.svg', 'image/svg+xml; charset=utf-8'],
     '/assets/influencer-placeholder-neutral.svg': ['influencer-placeholder-neutral.svg', 'image/svg+xml; charset=utf-8'],

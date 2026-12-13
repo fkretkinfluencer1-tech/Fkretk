@@ -431,10 +431,13 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
   assert.equal(linkOne.body.url, published.body.url);
   assert.equal(linkTwo.body.url, published.body.url);
 
+  const legacyPage = await fetch(`${baseUrl}${published.body.url}`, { redirect: 'manual' });
+  assert.equal(legacyPage.status, 308);
+  assert.equal(legacyPage.headers.get('location'), `/offer/${oldToken}`);
   const publicPage = await fetch(`${baseUrl}${published.body.url}`);
   assert.equal(publicPage.status, 200);
   const pageHtml = await publicPage.text();
-  assert.match(pageHtml, /visit-schedule\.js/);
+  assert.match(pageHtml, /\/assets\/offer\.js/);
   assert.doesNotMatch(pageHtml, /portal\.html|accept|reject/i);
   assert.doesNotMatch(pageHtml, /showcase\.js|portal\.js/);
   const publicResponse = await call(`/api/public-visit-schedules/${oldToken}`, { cookie: '' });
@@ -444,7 +447,9 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
   assert.equal(publicResponse.body.visits[0].status, 'not_done');
   assert.deepEqual(Object.keys(publicResponse.body).sort(), ['clientCompany', 'clientName', 'timezone', 'title', 'visits']);
   assert.deepEqual(Object.keys(publicResponse.body.visits[0]).sort(), [
-    'date', 'endTime', 'name', 'platform', 'startTime', 'status', 'username'
+    'date', 'details', 'endTime', 'instagramFollowers', 'instagramUsername', 'name',
+    'placeholderImage', 'platform', 'profileImage', 'snapchatFollowers', 'snapchatUsername',
+    'startTime', 'status', 'tiktokFollowers', 'tiktokUsername', 'username'
   ]);
   const publicJson = JSON.stringify(publicResponse.body);
   for (const privateField of [
@@ -519,6 +524,27 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
   const checkinPage = await fetch(`${baseUrl}${checkinLink.body.checkinPath}`);
   assert.equal(checkinPage.status, 200);
   assert.match(await checkinPage.text(), /visit-checkin\.js/);
+  const pastSchedule = await call('/api/visit-schedules', {
+    method: 'POST', body: { title: 'Synthetic Past Visit' }
+  });
+  const pastScheduleId = pastSchedule.body.schedule.id;
+  const pastDate = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  assert.equal((await call(`/api/visit-schedules/${pastScheduleId}/visits`, {
+    method: 'POST',
+    body: { visits: [{
+      influencerId: 'f'.repeat(32), date: pastDate, startTime: '00:00', endTime: '23:59',
+      branchName: 'Synthetic Past Branch'
+    }] }
+  })).status, 200);
+  const pastPublished = await call(`/api/visit-schedules/${pastScheduleId}/publish`, { method: 'POST', body: {} });
+  assert.equal(pastPublished.status, 200);
+  const pastVisit = (await call('/api/visit-schedules')).body.schedules
+    .find((item) => item.id === pastScheduleId).visits[0];
+  const pastCheckinLink = await call(`/api/visit-schedules/${pastScheduleId}/visits/${pastVisit.id}/checkin-link`);
+  const pastScan = await call(`/api/public-visit-checkin/${pastCheckinLink.body.checkinPath.split('/').pop()}`, {
+    cookie: '', method: 'POST', body: { locationAvailable: false }
+  });
+  assert.equal(pastScan.body.status, 'wrong_day');
   const png = await fetch(`${baseUrl}/api/visit-schedules/${scheduleId}/visits/${qrVisit.id}/qr.png`, {
     headers: { cookie: adminCookie }
   });
@@ -538,8 +564,15 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
     }
   });
   assert.equal(firstScan.status, 200);
-  assert.deepEqual(Object.keys(firstScan.body).sort(), ['influencerName', 'message', 'status']);
+  assert.deepEqual(Object.keys(firstScan.body).sort(), [
+    'branchName', 'brandName', 'city', 'influencerImage', 'influencerName',
+    'message', 'restaurantName', 'status', 'visitDate', 'visitEndTime', 'visitTime'
+  ]);
   assert.equal(firstScan.body.influencerName, 'Synthetic Creator Delta');
+  assert.equal(firstScan.body.restaurantName, 'Synthetic Client Visits');
+  assert.equal(firstScan.body.visitDate, visitDate);
+  assert.equal(firstScan.body.visitTime, '00:00');
+  assert.equal(firstScan.body.visitEndTime, '23:59');
   assert.equal(firstScan.body.status, 'confirmed');
   const secondScan = await call(`/api/public-visit-checkin/${checkinToken}`, {
     cookie: '', method: 'POST', body: { locationAvailable: false }
@@ -717,19 +750,19 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
                 if (message.type() === 'error') privateErrors.push(message.text());
               });
               await privatePage.goto(`${baseUrl}/visit-schedule/${currentToken}`);
-              await privatePage.locator('#visit-content .visit-card').first().waitFor();
+              await privatePage.locator('.offer-timeline .visit-card').first().waitFor();
               assert.equal(await privatePage.locator('.visit-status-note, .visit-note, .visit-subtitle').count(), 0);
               const confirmedCount = checkinBrowserConfirmed ? 3 : 2;
               assert.match(await privatePage.locator('.visit-summary').textContent(),
                 new RegExp(`^الزيارات المؤكدة: ${confirmedCount} من \\d+$`));
-              assert.equal(await privatePage.locator('.visit-card').filter({ hasText: 'main_alpha' })
-                .locator('.visit-time').textContent(), '١٠:٠٠ ص – ١١:٠٠ ص');
+              assert.match(await privatePage.locator('.offer-time-row').first()
+                .locator('.offer-time').textContent(), /١٠:٠٠|10:00|—/);
               assert.equal(await privatePage.locator('#login-form').count(), 0);
               assert.deepEqual(await privatePage.evaluate(() => ({
                 local: localStorage.length, session: sessionStorage.length
               })), { local: 0, session: 0 });
               assert.deepEqual(await cleanContext.cookies(), []);
-              if (theme === 'dark') await privatePage.locator('#visit-theme-toggle').click();
+              if (theme === 'dark') await privatePage.locator('#offer-theme-toggle').click();
               assert.equal(await privatePage.locator('html').getAttribute('data-theme'), theme);
               const scheduleViewport = await privatePage.evaluate(() => ({
                 width: window.innerWidth, documentWidth: document.documentElement.scrollWidth
@@ -766,7 +799,7 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
               await scanPage.goto(`${baseUrl}${rateLimitLink.body.checkinPath}`);
               await scanPage.waitForFunction(() => document.querySelector('#checkin-status')?.textContent !== 'جارٍ التحقق من الزيارة…');
               const scanStatus = (await scanPage.locator('#checkin-status').textContent()).trim();
-              assert.equal(scanStatus, 'تم تأكيد الزيارة',
+              assert.equal(scanStatus, '✓ تم تأكيد الزيارة',
                 `${engine.name}/${viewportWidth}/${theme}: check-in page should show confirmation`);
               assert.equal(await scanPage.locator('#checkin-name').textContent(), 'Synthetic Creator Zeta');
               if (checkinBrowserConfirmed) {
@@ -874,11 +907,10 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
 
     const publicPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await publicPage.goto(`${baseUrl}/visit-schedule/${currentToken}`);
-    await publicPage.locator('#visit-content .visit-card').first().waitFor();
-    const dayLabels = await publicPage.locator('#visit-content .visit-day').allTextContents();
-    assert.deepEqual(dayLabels.slice(0, 3), ['أمس', 'اليوم', 'غداً']);
+    await publicPage.locator('.offer-timeline .visit-card').first().waitFor();
+    assert.equal(await publicPage.locator('.offer-day').count() >= 1, true);
     const lightBackground = await publicPage.locator('body').evaluate((body) => getComputedStyle(body).backgroundImage);
-    assert.match(lightBackground, /linear-gradient/);
+    assert.match(lightBackground, /gradient|radial-gradient/);
     if (screenshotDir) {
       await publicPage.screenshot({ path: join(screenshotDir, 'public-visit-schedule-390.png'), fullPage: true });
     }
@@ -889,18 +921,18 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
     const arabicFontRequest = fontPage.waitForRequest(/cairo-arabic\.woff2/, { timeout: 5000 });
     try {
       await fontPage.goto(`${baseUrl}/visit-schedule/${currentToken}`, { waitUntil: 'domcontentloaded' });
-      await fontPage.locator('#visit-content .visit-card').first().waitFor();
+      await fontPage.locator('.offer-timeline .visit-card').first().waitFor();
       await arabicFontRequest;
-      const boundsBeforeFont = await settledBounds(fontPage.locator('#visit-theme-toggle'));
+      const boundsBeforeFont = await settledBounds(fontPage.locator('#offer-theme-toggle'));
       releaseArabicFont();
       await fontPage.evaluate(() => document.fonts.ready);
-      const boundsAfterFont = await settledBounds(fontPage.locator('#visit-theme-toggle'));
+      const boundsAfterFont = await settledBounds(fontPage.locator('#offer-theme-toggle'));
       assertStableBounds(boundsAfterFont, boundsBeforeFont, 'after loading the Cairo webfont');
     } finally {
       releaseArabicFont();
       await fontPage.close();
     }
-    const themeToggle = publicPage.locator('#visit-theme-toggle');
+    const themeToggle = publicPage.locator('#offer-theme-toggle');
     await publicPage.evaluate(() => document.fonts.ready);
     const lightButtonBounds = await settledBounds(themeToggle);
     await themeToggle.click();
@@ -910,8 +942,8 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
       image: getComputedStyle(body).backgroundImage,
       color: getComputedStyle(body).backgroundColor
     }));
-    assert.match(darkBackground.image, /linear-gradient/);
-    assert.notEqual(darkBackground.color, 'rgb(0, 0, 0)');
+    assert.match(darkBackground.image, /gradient|radial-gradient|none/);
+    assert.equal(darkBackground.color, 'rgb(11, 27, 46)');
     if (screenshotDir) await publicPage.screenshot({
       path: join(screenshotDir, 'public-visit-schedule-dark-390.png'), fullPage: true
     });

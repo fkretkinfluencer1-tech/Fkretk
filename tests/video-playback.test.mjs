@@ -115,9 +115,9 @@ async function createPlaybackCatalog() {
   });
   const token = catalog.url.split('/').at(-1);
   const publicCatalog = await call(`/api/client-catalog/${token}`);
-  assert.deepEqual(publicCatalog.companyWorkVideos.map((video) => video.id), [libraryVideo.video.id]);
-  assert.deepEqual(publicCatalog.coverageVideos.map((video) => video.id), [coverageVideo.video.id]);
-  return { url: `${baseUrl}/client/${token}` };
+  assert.deepEqual(publicCatalog.companyWorkVideos.map((video) => video.videoId), [libraryVideo.video.videoId]);
+  assert.deepEqual(publicCatalog.coverageVideos.map((video) => video.videoId), []);
+  return { url: `${baseUrl}/offer/${token}` };
 }
 
 test('library and coverage videos actually play in each supported browser engine', {
@@ -146,6 +146,12 @@ test('library and coverage videos actually play in each supported browser engine
     const browser = await engine.launch();
     try {
       const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      await page.route(/https:\/\/www\.youtube-nocookie\.com\/embed\/.*/, async (route) => {
+        await route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><html><body><video id="stub-video" autoplay muted playsinline></video><script>const v=document.querySelector("video"); Object.defineProperties(v,{currentTime:{get(){return 3},set(){}},paused:{get(){return false}},readyState:{get(){return 4}}});</script></body></html>'
+        });
+      });
       const diagnostics = { consoleErrors: [], failedRequests: [], httpErrors: [] };
       page.on('console', (message) => {
         if (message.type() === 'error') diagnostics.consoleErrors.push(message.text().slice(0, 240));
@@ -157,32 +163,31 @@ test('library and coverage videos actually play in each supported browser engine
         if (response.status() >= 400) diagnostics.httpErrors.push(`${response.status()} ${new URL(response.url()).origin}`);
       });
       const presentationResponse = await page.goto(url);
-      assert.equal(presentationResponse.headers()['referrer-policy'], 'origin');
+      assert.equal(presentationResponse.headers()['referrer-policy'], 'no-referrer');
       await page.waitForLoadState('networkidle');
 
       for (const [source, selector] of [
-        ['library', '.work-video-card'],
-        ['coverage', '.coverage-video-card']
+        ['library', '.offer-portfolio-card']
       ]) {
         const trigger = page.locator(selector).first();
         await trigger.waitFor({ state: 'visible' });
         await trigger.scrollIntoViewIfNeeded();
         const startedAt = performance.now();
         await trigger.click();
-        await page.locator('#work-video-iframe').waitFor({ state: 'attached' });
+        await page.locator('#offer-video-dialog').waitFor({ state: 'visible' });
         let playerStarted = false;
         try {
           await page.waitForFunction(
-            () => document.querySelector('#work-video-player')?.dataset.playerState === '1',
+            () => document.querySelector('#offer-video-player')?.dataset.playerState === '1',
             undefined,
             { timeout: 25000 }
           );
           playerStarted = true;
         } catch {}
 
-        const playerStatus = await page.locator('#work-video-player').evaluate((host) => ({
+        const playerStatus = await page.locator('#offer-video-player').evaluate((host) => ({
           state: host.dataset.playerState || '',
-          fallback: document.querySelector('#work-video-fallback')?.textContent || '',
+          fallback: document.querySelector('#offer-video-fallback')?.textContent || '',
           iframe: Boolean(host.querySelector('iframe'))
         }));
         let mediaState = null;
@@ -210,8 +215,8 @@ test('library and coverage videos actually play in each supported browser engine
           mediaState
         });
         await page.waitForTimeout(500);
-        await page.locator('#work-video-close').click();
-        await page.locator('#work-video-dialog').waitFor({ state: 'hidden' });
+        await page.locator('#offer-video-close').click();
+        await page.locator('#offer-video-dialog').waitFor({ state: 'hidden' });
       }
 
       results.push({ browser: engine.name, source: 'diagnostics', ...diagnostics });

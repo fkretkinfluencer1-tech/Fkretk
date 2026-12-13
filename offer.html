@@ -3,26 +3,45 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="referrer" content="no-referrer">
-  <title>عرض فكرتك</title>
-  <link rel="stylesheet" href="/assets/fikratak-design.css?v=0.2.8">
-  <link rel="stylesheet" href="/assets/offer.css?v=0.2.8">
-  <script src="/assets/offer.js?v=0.2.8" defer></script>
+  <title>قائمة المؤثرين المقترحة — فكرتك الرقمية</title>
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=0.3.2">
+  <link rel="stylesheet" href="/assets/offer.css?v=0.3.2">
+  <link id="brand-favicon" rel="icon" type="image/svg+xml" href="/assets/fikratak-favicon.svg">
+  <script src="/assets/i18n.js?v=0.3.2" defer></script>
+  <script src="/assets/icons.js?v=0.3.2" defer></script>
+  <script src="/assets/follower-tiers.js?v=0.3.2" defer></script>
+  <script src="/assets/country-locations.js?v=0.3.2" defer></script>
+  <script src="/assets/offer.js?v=0.3.2" defer></script>
 </head>
 <body>
   <header class="offer-header">
     <div class="offer-brand">
-      <img src="/assets/fikratak-digital-logo.png" alt="فكرتك الرقمية">
-      <span id="offer-client-label">عرض فكرتك</span>
+      <span class="offer-logo-frame" id="offer-logo-frame"><img id="offer-logo" src="/assets/fikratak-digital-logo.png" alt="فكرتك الرقمية"></span>
+      <div class="offer-brand-copy"><strong id="offer-brand-name">فكرتك الرقمية</strong><span id="offer-client-label" ><span id="header-label">قائمة المؤثرين المقترحة</span> — فكرتك الرقمية</span></div>
     </div>
-    <button id="offer-theme-toggle" class="offer-theme-toggle" type="button" aria-label="تغيير الوضع">الوضع الداكن</button>
+    <div class="offer-header-tools">
+      <button id="offer-language-toggle" class="offer-theme-toggle" type="button" aria-label="Switch language to English">English</button>
+      <button id="offer-theme-toggle" class="offer-theme-toggle" type="button" aria-label="الوضع الداكن" aria-pressed="false">الوضع الداكن</button>
+    </div>
   </header>
   <main id="offer-app" class="offer-app" aria-live="polite">
+    <div id="cards" hidden></div>
+    <div id="visit-content" hidden></div>
     <section class="offer-loading" role="status">
       <div class="offer-skeleton"></div><div class="offer-skeleton"></div><div class="offer-skeleton"></div>
     </section>
   </main>
-  <footer class="offer-footer">فكرتك الرقمية · إدارة العروض والإنتاج</footer>
+  <footer class="offer-footer" id="offer-footer">فكرتك الرقمية</footer>
+  <div class="offer-toast" id="offer-toast" role="status" aria-live="polite" hidden></div>
+  <dialog class="offer-video-dialog" id="offer-video-dialog" aria-labelledby="offer-video-title">
+    <div class="offer-video-dialog-head">
+      <h2 id="offer-video-title">من أعمال فكرتك الرقمية</h2>
+      <button class="offer-video-close" id="offer-video-close" type="button" aria-label="إغلاق مشغل الفيديو">×</button>
+    </div>
+    <div class="offer-video-player" id="offer-video-player"></div>
+    <a class="offer-video-fallback" id="offer-video-fallback" href="#" target="_blank" rel="noopener noreferrer">مشاهدة على YouTube</a>
+  </dialog>
 </body>
 </html>

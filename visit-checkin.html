@@ -6,25 +6,32 @@
   <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta name="referrer" content="no-referrer">
-  <title>تأكيد الزيارة</title>
+  <title>تأكيد الزيارة | فكرتك الرقمية</title>
   <link rel="icon" href="/favicon.ico?v=2.0.1">
-  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.6">
-  <link rel="stylesheet" href="/assets/visit-checkin.css?v=1.0.0">
-  <script src="/assets/visit-checkin.js?v=1.0.0" defer></script>
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.10">
+  <link rel="stylesheet" href="/assets/visit-checkin.css?v=1.0.2">
+  <script src="/assets/i18n.js?v=0.2.10" defer></script>
+  <script src="/assets/visit-checkin.js?v=1.0.1" defer></script>
 </head>
 <body>
   <main class="checkin-page">
-    <header class="checkin-header">
-      <img src="/assets/fikratak-digital-logo.png" alt="فكرتك الرقمية">
-      <button class="fk-button fk-button-secondary checkin-theme-toggle" id="checkin-theme-toggle" type="button" aria-label="تغيير الوضع" aria-pressed="false">الوضع الداكن</button>
-    </header>
-    <section class="checkin-card fk-surface" aria-live="polite">
-      <h1 class="checkin-brand" id="checkin-brand" hidden></h1>
-      <p class="checkin-place" id="checkin-place" hidden></p>
-      <dl id="checkin-details" class="checkin-details" hidden></dl>
+    <section class="checkin-card" aria-live="polite">
+      <header class="checkin-header">
+        <div class="checkin-brand-lockup">
+          <span class="checkin-logo-frame"><img id="checkin-logo" src="/assets/fikratak-digital-logo.png" alt="فكرتك الرقمية"></span>
+          <span id="checkin-brand-label">فكرتك الرقمية</span>
+        </div>
+        <div class="checkin-header-tools">
+          <button class="fk-button fk-button-secondary checkin-theme-toggle" id="checkin-language-toggle" type="button" aria-label="Switch language to English">English</button>
+          <button class="fk-button fk-button-secondary checkin-theme-toggle" id="checkin-theme-toggle" type="button" aria-label="الوضع الداكن" aria-pressed="false">الوضع الداكن</button>
+        </div>
+      </header>
       <p class="checkin-status" id="checkin-status" role="status">جارٍ التحقق من الزيارة…</p>
       <img id="checkin-image" class="checkin-image" alt="" hidden>
       <p class="checkin-name" id="checkin-name" hidden></p>
+      <h1 class="checkin-brand" id="checkin-brand" hidden></h1>
+      <p class="checkin-place" id="checkin-place" hidden></p>
+      <dl id="checkin-details" class="checkin-details" hidden></dl>
     </section>
   </main>
 </body>
