@@ -157,6 +157,17 @@ test('collaboration migration backs up, backfills snapshots, and is idempotent',
   assert.equal(result.influencerCount, 1);
   assert.equal(result.targetCount, 3);
   assert.equal((await stat(result.backupPath)).isFile(), true);
+  const migrationBackup = openSQLiteDatabase(result.backupPath, { readOnly: true });
+  try {
+    assert.equal(migrationBackup.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+    assert.equal(migrationBackup.prepare('SELECT COUNT(*) AS count FROM campaign_targets').get().count, 3);
+    assert.equal(migrationBackup.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, 1);
+    assert.equal(migrationBackup.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'influencer_collaborations'"
+    ).get(), undefined);
+  } finally {
+    migrationBackup.close();
+  }
   assert.equal(database.prepare('SELECT record_json FROM influencers WHERE id = ?').get('creator').record_json, originalRecord);
   const rows = database.prepare(`SELECT campaign_id AS campaignId, added_at AS addedAt,
       added_at_is_approximate AS approximate, legacy_migrated AS migrated,

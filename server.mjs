@@ -21,6 +21,7 @@ import { createQrPng, createQrSvg } from './data-access/qr-code.mjs';
 import { createZipArchive } from './data-access/zip-archive.mjs';
 import { createInfluencerPhotoTemplate, createXlsxWorkbook, validateXlsxWorkbook } from './data-access/xlsx-workbook.mjs';
 import { isVisitDateTodayInRiyadh, publicVisitState } from './data-access/visit-schedule-state.mjs';
+import { createAsyncLock, withAsyncLock } from './data-access/async-lock.mjs';
 import { runInNewContext } from 'node:vm';
 import { inflateRawSync } from 'node:zlib';
 import { requestAddress as getRequestAddress } from './security/request-address.mjs';
@@ -251,7 +252,7 @@ const database = openSQLiteDatabase(databasePath);
 const executeDatabaseSql = database.exec.bind(database);
 let apiTransaction = null;
 let apiSavepointCounter = 0;
-let apiRequestQueue = Promise.resolve();
+const acquireApiRequestLock = createAsyncLock();
 database.exec = (statement) => {
   const command = String(statement).trim().toUpperCase();
   if (!apiTransaction) return executeDatabaseSql(statement);
@@ -275,13 +276,6 @@ database.exec = (statement) => {
   }
   return executeDatabaseSql(statement);
 };
-async function acquireApiRequestLock() {
-  let release;
-  const previous = apiRequestQueue;
-  apiRequestQueue = new Promise((resolve) => { release = resolve; });
-  await previous;
-  return release;
-}
 const locationContext = {};
 runInNewContext(await readFile(resolve(projectDir, 'assets/country-locations.js'), 'utf8'), locationContext);
 const locationData = locationContext.FikratakLocationData;
@@ -319,22 +313,55 @@ const mainPlatformPriority = Object.freeze([
   { platform: 'Instagram', username: 'Username I', followers: 'Followers Count I' },
   { platform: 'Snapchat', username: 'Username', followers: 'Followers Count S' }
 ]);
-function deriveMainAccountFields(record, fallback = null) {
-  let selected = null;
-  for (const account of mainPlatformPriority) {
+function deriveMainAccountFields(record, fallback = null, { includeChange = false } = {}) {
+  const isExisting = Boolean(fallback);
+  const oldUsername = String(isExisting ? fallback.Main_Username || '' : record.Main_Username || '').trim();
+  const suppliedUsername = String(record.Main_Username || '').trim();
+  const candidates = mainPlatformPriority.flatMap((account) => {
+    const username = String(record[account.username] || '').trim();
     const followers = parseImportedFollowerCount(record[account.followers]);
-    if (followers !== null && (!selected || followers > selected.followers)) {
-      selected = { ...account, followers };
-    }
-  }
-  if (selected) {
+    return username && followers !== null ? [{ ...account, username, followers }] : [];
+  });
+  const highestCount = candidates.length ? Math.max(...candidates.map((account) => account.followers)) : null;
+  const highest = candidates.filter((account) => account.followers === highestCount);
+  const tie = highest.length > 1;
+  let reason = '';
+
+  if (highest.length) {
+    const selected = highest[0];
     record['Best Platform'] = selected.platform;
-    record.Main_Username = String(record[selected.username] ?? '').trim();
-  } else if (fallback) {
+    if (isExisting && tie) {
+      record.Main_Username = oldUsername;
+      reason = 'tie-kept-current';
+    } else {
+      record.Main_Username = selected.username;
+      reason = tie ? 'new-tie-platform-priority' : 'highest-follower-count';
+    }
+  } else if (isExisting) {
     record['Best Platform'] = String(fallback['Best Platform'] || '');
-    record.Main_Username = String(fallback.Main_Username || '').trim();
+    record.Main_Username = oldUsername;
+    reason = 'no-follower-counts-kept-current';
+  } else {
+    const fallbackAccount = Object.values(followerPlatformFields)
+      .find((account) => String(record[account.username] || '').trim());
+    const normalizedSupplied = normalizedImportUsername(suppliedUsername);
+    const suppliedAccount = Object.values(followerPlatformFields).find((account) =>
+      normalizedSupplied && normalizedImportUsername(record[account.username]) === normalizedSupplied);
+    record.Main_Username = normalizedSupplied || fallbackAccount?.username && String(record[fallbackAccount.username]).trim() || '';
+    const platformAccount = suppliedAccount || fallbackAccount;
+    if (platformAccount) record['Best Platform'] = Object.keys(followerPlatformFields)
+      .find((platform) => followerPlatformFields[platform] === platformAccount) || '';
+    reason = normalizedSupplied ? 'new-sheet-username-fallback'
+      : fallbackAccount ? 'new-first-platform-fallback' : 'new-no-username';
   }
-  return record;
+
+  const change = {
+    oldUsername,
+    newUsername: String(record.Main_Username || '').trim(),
+    reason,
+    changed: oldUsername !== String(record.Main_Username || '').trim()
+  };
+  return includeChange ? { record, change } : record;
 }
 function parseManualFollowerCount(value) {
   const normalized = String(value ?? '').trim()
@@ -554,7 +581,6 @@ function ensureCampaignColumns() {
   `);
 }
 function ensureClientPortalSchema() {
-  database.exec('BEGIN IMMEDIATE');
   try {
     const targetColumns = new Set(database.prepare('PRAGMA table_info(campaign_targets)').all().map((column) => column.name));
     for (const [name, definition] of [
@@ -972,9 +998,7 @@ function ensureClientPortalSchema() {
     if (!briefColumns.has('archived')) database.exec('ALTER TABLE campaign_briefs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
     database.exec(`UPDATE client_catalogs SET portal_linked = 1
       WHERE id IN (SELECT catalog_id FROM client_account_catalogs)`);
-    database.exec('COMMIT');
   } catch (error) {
-    database.exec('ROLLBACK');
     throw error;
   }
 }
@@ -1013,7 +1037,6 @@ function ensureCoverageSchema() {
   `);
 }
 function ensureAuditAndBrandSchema() {
-  database.exec('BEGIN IMMEDIATE');
   try {
     database.exec(`
       CREATE TABLE IF NOT EXISTS company_brand_settings (
@@ -1082,9 +1105,7 @@ function ensureAuditAndBrandSchema() {
       database.prepare(`UPDATE ${table} SET brand_snapshot_json = ? WHERE brand_snapshot_json = '{}' OR brand_snapshot_json = ''`)
         .run(JSON.stringify(defaultBrandSettings.fkretk));
     }
-    database.exec('COMMIT');
   } catch (error) {
-    database.exec('ROLLBACK');
     throw error;
   }
 }
@@ -1691,6 +1712,15 @@ async function createBackup(manual = false) {
   }
 }
 
+async function createImportBackup(response) {
+  const auditContext = auditResponseContexts.get(response);
+  if (!auditContext?.startTransaction) {
+    throw new Error('تعذر بدء معاملة الاستيراد بعد النسخة الاحتياطية.');
+  }
+  await createBackup(true);
+  auditContext.startTransaction();
+}
+
 async function getBackupSummary() {
   try {
     const files = await listBackupFiles();
@@ -1863,7 +1893,7 @@ function readInfluencerExportSnapshot() {
     sourceHash.update(row.id).update('\0').update(row.record_json).update('\n');
     return {
       id: row.id,
-      record: deriveMainAccountFields(deriveInfluencerFields(JSON.parse(row.record_json || '{}')))
+      record: deriveInfluencerFields(JSON.parse(row.record_json || '{}'))
     };
   });
   return { records, sourceHash: sourceHash.digest('hex') };
@@ -1952,16 +1982,18 @@ async function createInfluencerExcelBackup(manual = false, auditContext = null) 
 }
 
 async function runDailyBackup() {
-  try {
-    await createBackup();
-  } catch (error) {
-    logFailure('Daily database backup failed', error);
-  }
-  try {
-    await createInfluencerExcelBackup();
-  } catch (error) {
-    logFailure('Daily influencer Excel backup failed', error);
-  }
+  await withAsyncLock(acquireApiRequestLock, async () => {
+    try {
+      await createBackup();
+    } catch (error) {
+      logFailure('Daily database backup failed', error);
+    }
+    try {
+      await createInfluencerExcelBackup();
+    } catch (error) {
+      logFailure('Daily influencer Excel backup failed', error);
+    }
+  });
 }
 
 function auditSafeValue(value, key = '', depth = 0) {
@@ -2100,8 +2132,22 @@ function recordAuditContext(context) {
     newValues = auditSafeValue({ attempted: body, error: responseValue.error || '', httpStatus: status });
   }
   if (status < 400 && action === 'influencers.import') {
+    const mainUsernameChanges = Object.fromEntries(
+      (Array.isArray(responseValue.mainUsernameChanges) ? responseValue.mainUsernameChanges : [])
+        .slice(0, 100).map((change, index) => [String(index + 1), change])
+    );
     newValues = auditSafeValue({ created: responseValue.created, updated: responseValue.updated,
-      unchanged: responseValue.unchanged, failed: responseValue.failed, rows: body.rows?.length ?? body.recordCount });
+      unchanged: responseValue.unchanged, failed: responseValue.failed, rows: body.rows?.length ?? body.recordCount,
+      updatedInfluencers: responseValue.updatedInfluencers,
+      batchId: responseValue.batchId || '', mainUsernameChanged: responseValue.mainUsernameChanged || 0,
+      mainUsernameChanges });
+  }
+  if (status < 400 && responseValue.mainUsernameChange?.changed) {
+    newValues = auditSafeValue({
+      ...(newValues && typeof newValues === 'object' ? newValues : {}),
+      mainUsernameChange: responseValue.mainUsernameChange,
+      batchId: responseValue.batchId || ''
+    });
   }
   if (status < 400 && action === 'influencer.collaboration.change') {
     newValues = auditSafeValue({ changedFields: Object.keys(body).filter((key) => ['participationType', 'internalNote'].includes(key)) });
@@ -3204,7 +3250,8 @@ function planLegacyAccountAliasNormalization(rows) {
 function hasImportIdentity(record) {
   return Boolean(normalizePhone(record || {})
     || influencerImportAccountFields.some((field) =>
-      influencerImportAccountValues(record, field).length));
+      influencerImportAccountValues(record, field).length)
+    || normalizedImportUsername(record?.Main_Username));
 }
 
 function normalizedImportRecord(input) {
@@ -3290,8 +3337,9 @@ database.exec(`
 const influencerImportIdHeaders = new Set(['id', 'influencerid', 'recordid', 'معرفالمؤثر', 'المعرف', 'معرف', 'معرفالسجل']);
 const influencerImportReviewReasons = new Set([
   'account-match-needs-review', 'identity-conflict', 'ambiguous-existing-account', 'ambiguous-phone-match',
-  'phone-account-mismatch', 'phone-number-changed-needs-review', 'archived-match-needs-restore',
-  'duplicate-account-in-file', 'duplicate-phone-in-file'
+  'ambiguous-main-username', 'phone-match-needs-review', 'phone-account-mismatch',
+  'phone-number-changed-needs-review', 'archived-match-needs-restore',
+  'duplicate-account-in-file', 'duplicate-main-username-in-file', 'duplicate-phone-in-file'
 ]);
 
 function findDuplicateImportRows(rows) {
@@ -3313,6 +3361,12 @@ function findDuplicateImportRows(rows) {
         username: String(record[field.username]).trim().replace(/^@+/, '')
       });
     }
+    const mainUsername = normalizedImportUsername(record.Main_Username);
+    if (mainUsername) keys.push({
+      key: `main\u0000${mainUsername}`,
+      kind: 'main-username',
+      username: String(record.Main_Username).trim().replace(/^@+/, '')
+    });
     for (const item of keys) {
       const group = identityRows.get(item.key) || { rows: new Set(), item };
       group.rows.add(index);
@@ -3323,8 +3377,9 @@ function findDuplicateImportRows(rows) {
   for (const group of identityRows.values()) {
     if (group.rows.size < 2) continue;
     for (const index of group.rows) {
-      const issue = duplicates.get(index) || { accounts: [], phone: false };
-      issue.accounts.push({ platform: group.item.platform, username: group.item.username });
+      const issue = duplicates.get(index) || { accounts: [], mainUsernames: [], phone: false };
+      if (group.item.kind === 'main-username') issue.mainUsernames.push(group.item.username);
+      else issue.accounts.push({ platform: group.item.platform, username: group.item.username });
       duplicates.set(index, issue);
     }
   }
@@ -3353,7 +3408,7 @@ function importPreviewFingerprint(rows, body, user) {
   })).digest('hex');
 }
 
-function saveInfluencerImportPreview(user, rows, body) {
+function saveInfluencerImportPreview(user, rows, body, batchId = randomBytes(16).toString('hex')) {
   const now = Date.now();
   for (const [id, preview] of influencerImportPreviews) {
     if (preview.expiresAt <= now) influencerImportPreviews.delete(id);
@@ -3365,9 +3420,10 @@ function saveInfluencerImportPreview(user, rows, body) {
   influencerImportPreviews.set(previewId, {
     userId: user.id,
     fingerprint: importPreviewFingerprint(rows, body, user),
+    batchId,
     expiresAt: now + 10 * 60 * 1000
   });
-  return previewId;
+  return { previewId, batchId };
 }
 
 function requireInfluencerImportPreview(user, rows, body) {
@@ -3379,7 +3435,7 @@ function requireInfluencerImportPreview(user, rows, body) {
   if (preview.fingerprint !== importPreviewFingerprint(rows, body, user)) {
     throw Object.assign(new Error('تغير محتوى الملف أو خيارات الاستيراد بعد المعاينة؛ أعد المعاينة قبل التنفيذ.'), { status: 409 });
   }
-  return previewId;
+  return { previewId, batchId: preview.batchId };
 }
 
 function getAccountConflictReport() {
@@ -4148,6 +4204,46 @@ function followerImportUpdateDate(row) {
     ['updatedate', 'followerupdatedate'].includes(normalizeImportHeader(key)));
   return parseImportDate(entry?.[1]);
 }
+function previewFollowerImportMainUsernameChanges(rows, batchId) {
+  const savedRecords = new Map(database.prepare('SELECT id, record_json FROM influencers').all()
+    .map((row) => [row.id.toLowerCase(), JSON.parse(row.record_json || '{}')]));
+  const plans = new Map();
+  for (const [index, input] of rows.entries()) {
+    const id = importImageId(input);
+    const before = id ? savedRecords.get(id) : null;
+    if (!before) continue;
+    let plan = plans.get(id);
+    if (!plan) {
+      plan = { id, before, record: { ...before }, rows: [] };
+      plans.set(id, plan);
+    }
+    let changed = false;
+    for (const field of influencerImportAccountFields) {
+      const rawCount = input?.[field.followers];
+      if (rawCount === undefined || String(rawCount ?? '').trim() === '') continue;
+      const count = parseImportedFollowerCount(rawCount);
+      const rawHandle = input[field.username]
+        ?? field.aliases.map((alias) => input?.[alias]).find((value) => String(value || '').trim());
+      if (count === null || normalizedImportUsername(rawHandle)
+        !== normalizedImportUsername(plan.record[field.username])) continue;
+      plan.record[field.followers] = String(count);
+      changed = true;
+    }
+    if (changed) plan.rows.push(importIssueRow(input, index));
+  }
+  return [...plans.values()].flatMap((plan) => {
+    if (!plan.rows.length) return [];
+    const derivation = deriveMainAccountFields(plan.record, plan.before, { includeChange: true });
+    return derivation.change.changed ? [{
+      influencerId: plan.id,
+      row: plan.rows[0],
+      rows: plan.rows,
+      ...derivation.change,
+      batchId,
+      matchMethod: 'record-id'
+    }] : [];
+  });
+}
 function parseImportTime(value) {
   const input = String(value ?? '').trim();
   if (/^\d+(?:\.\d+)?$/.test(input) && Number(input) >= 0 && Number(input) < 1) {
@@ -4725,6 +4821,7 @@ function stableRecordJson(record) {
 
 function hasSuppliedImportChanges(existing, canonicalInput, incoming) {
   for (const [key, value] of Object.entries(canonicalInput)) {
+    if (key === 'Main_Username') continue;
     if (Array.isArray(value) ? value.length === 0 : String(value ?? '').trim() === '') continue;
     const normalizedValue = incoming[key] === undefined ? value : incoming[key];
     if (stableRecordJson(existing[key]) !== stableRecordJson(normalizedValue)) return true;
@@ -4732,8 +4829,108 @@ function hasSuppliedImportChanges(existing, canonicalInput, incoming) {
   return false;
 }
 
+const phoneImportMatchPolicy = Object.freeze({ minimumScore: 0.7, minimumComparableFields: 2 });
+
+function comparePhoneImportCandidate(incoming, savedRecord) {
+  const comparisons = [];
+  const addComparison = (field, score, strong = false) => comparisons.push({ field, score, strong });
+  const normalizedText = (value) => normalizedPhotoIdentityText(value);
+  const compareTextField = (field, strongPair = false) => {
+    const left = normalizedText(incoming[field]);
+    const right = normalizedText(savedRecord[field]);
+    if (!left || !right) return false;
+    const equal = left === right;
+    addComparison(field, equal ? 1 : 0, equal && strongPair);
+    return equal;
+  };
+  const exactName = compareTextField('Name');
+  const exactCountry = compareTextField('Country');
+  const exactCity = compareTextField('City');
+  compareTextField('Area');
+  const exactGender = compareTextField('Gender');
+  let exactInterests = false;
+  const incomingInterests = [...new Set(splitInterestValues(incoming.Interests).map(normalizeInterestKey).filter(Boolean))].sort();
+  const savedInterests = [...new Set(splitInterestValues(savedRecord.Interests).map(normalizeInterestKey).filter(Boolean))].sort();
+  if (incomingInterests.length && savedInterests.length) {
+    const left = new Set(incomingInterests);
+    const right = new Set(savedInterests);
+    const overlap = [...left].filter((value) => right.has(value)).length;
+    const score = overlap / new Set([...left, ...right]).size;
+    exactInterests = score === 1;
+    addComparison('Interests', score, exactInterests);
+  }
+
+  let unchangedSocialUsername = false;
+  for (const field of influencerImportAccountFields) {
+    const incomingUsername = normalizedImportUsername(incoming[field.username]);
+    const savedUsername = normalizedImportUsername(savedRecord[field.username]
+      || field.aliases.map((alias) => savedRecord[alias]).find((value) => String(value || '').trim()));
+    if (!incomingUsername || !savedUsername) continue;
+    if (incomingUsername === savedUsername) {
+      unchangedSocialUsername = true;
+      addComparison(field.username, 1, true);
+    }
+  }
+
+  for (const field of influencerImportAccountFields) {
+    const incomingCount = parseImportedFollowerCount(incoming[field.followers]);
+    const savedCount = parseImportedFollowerCount(savedRecord[field.followers]);
+    if (incomingCount === null || savedCount === null) continue;
+    const score = Math.max(0, 1 - Math.abs(incomingCount - savedCount) / Math.max(incomingCount, savedCount, 1));
+    addComparison(field.followers, score);
+  }
+
+  const strongMatch = unchangedSocialUsername || (exactName && (exactCountry || exactCity || exactInterests));
+  const score = comparisons.length
+    ? comparisons.reduce((total, item) => total + item.score, 0) / comparisons.length
+    : 0;
+  return {
+    score,
+    comparableFields: comparisons.length,
+    strongMatch,
+    accepted: comparisons.length >= phoneImportMatchPolicy.minimumComparableFields
+      && score >= phoneImportMatchPolicy.minimumScore && strongMatch,
+    reasons: comparisons.filter((item) => item.score === 1).map((item) => item.field)
+  };
+}
+
+function resolveImportedIdentity(record, phoneKey, {
+  accountOwners, mainUsernameOwners, recordsById, recordsByPhone, duplicatePhoneInFile = false
+}) {
+  const socialOwnerIds = new Set();
+  for (const field of influencerImportAccountFields) {
+    const username = normalizedImportUsername(record[field.username]
+      || field.aliases.map((alias) => record[alias]).find((value) => String(value || '').trim()));
+    if (!username) continue;
+    for (const ownerId of accountOwners.get(`${field.platform}\0${username}`) || []) socialOwnerIds.add(ownerId);
+  }
+  const mainUsername = normalizedImportUsername(record.Main_Username);
+  const mainOwnerIds = new Set(mainUsername ? mainUsernameOwners.get(mainUsername) || [] : []);
+  if (mainOwnerIds.size > 1) return { reason: 'ambiguous-main-username' };
+  const ownerIds = new Set([...socialOwnerIds, ...mainOwnerIds]);
+  if (ownerIds.size > 1) return { reason: 'identity-conflict' };
+  if (ownerIds.size === 1) {
+    const id = [...ownerIds][0];
+    return {
+      existing: recordsById.get(String(id).toLowerCase()) || null,
+      method: socialOwnerIds.size ? 'account' : 'main-username'
+    };
+  }
+
+  if (!phoneKey) return { existing: null, method: '' };
+  const phoneCandidates = [...(recordsByPhone.get(phoneKey) || [])];
+  if (!phoneCandidates.length) return { existing: null, method: '' };
+  if (duplicatePhoneInFile || phoneCandidates.length > 1) return { reason: 'ambiguous-phone-match' };
+  const candidate = phoneCandidates[0];
+  const comparison = comparePhoneImportCandidate(record, candidate.record);
+  if (!comparison.accepted) {
+    return { reason: 'phone-match-needs-review', candidateId: candidate.id, comparison };
+  }
+  return { existing: candidate, method: 'phone', comparison };
+}
+
 function previewInfluencerImport(rows, {
-  allowSensitiveChanges = false, restoreArchivedMatches = false, includeNameWarnings = false
+  allowSensitiveChanges = false, restoreArchivedMatches = false, includeNameWarnings = false, batchId = ''
 } = {}) {
   const savedRecords = database.prepare('SELECT id, record_json, phone_key, archived_at FROM influencers').all().map((row) => ({
     id: row.id, record: JSON.parse(row.record_json || '{}'), phoneKey: row.phone_key, archivedAt: row.archived_at
@@ -4741,6 +4938,7 @@ function previewInfluencerImport(rows, {
   const byId = new Map(savedRecords.map((record) => [record.id.toLowerCase(), record]));
   const recordsByPhone = new Map();
   const accountOwners = new Map();
+  const mainUsernameOwners = new Map();
   const accountsFor = (record) => influencerImportAccountFields.flatMap((field) =>
     influencerImportAccountValues(record, field).flatMap((value) => {
       const handle = normalizedImportUsername(value);
@@ -4759,13 +4957,20 @@ function previewInfluencerImport(rows, {
       owners.add(saved.id);
       accountOwners.set(key, owners);
     }
+    const mainUsername = normalizedImportUsername(saved.record.Main_Username);
+    if (mainUsername) {
+      const owners = mainUsernameOwners.get(mainUsername) || new Set();
+      owners.add(saved.id);
+      mainUsernameOwners.set(mainUsername, owners);
+    }
   }
   const duplicateRows = findDuplicateImportRows(rows);
   const duplicatePhones = findDuplicateImportPhoneRows(rows);
   const result = {
     total: rows.length, valid: 0, conflicts: 0, duplicates: 0, creates: 0, updates: 0,
-    unchanged: 0, skipped: 0, matchedByPhone: 0, matchedByAccount: 0,
-    needsReview: 0, sharedPhoneRows: [], issues: [], warnings: [], accountMatches: []
+    unchanged: 0, skipped: 0, matchedByPhone: 0, matchedByAccount: 0, matchedByMainUsername: 0,
+    mainUsernameChanged: 0, mainUsernameChanges: [], needsReview: 0,
+    sharedPhoneRows: [], issues: [], warnings: [], accountMatches: []
   };
   const registerAccountOwners = (record, id, remove = false) => {
     for (const [key] of accountsFor(record)) {
@@ -4782,6 +4987,15 @@ function previewInfluencerImport(rows, {
     owners?.delete(ownerId);
     if (!owners?.size) recordsByPhone.delete(phoneKey);
   };
+  const registerMainUsername = (record, id, remove = false) => {
+    const username = normalizedImportUsername(record.Main_Username);
+    if (!username) return;
+    const owners = mainUsernameOwners.get(username) || new Set();
+    if (remove) owners.delete(id);
+    else owners.add(id);
+    if (owners.size) mainUsernameOwners.set(username, owners);
+    else mainUsernameOwners.delete(username);
+  };
   for (const [index, input] of rows.entries()) {
     const row = importIssueRow(input, index);
     const reject = (reason, details = {}) => {
@@ -4792,7 +5006,9 @@ function previewInfluencerImport(rows, {
     };
     const duplicate = duplicateRows.get(index);
     if (duplicate) {
-      reject('duplicate-account-in-file', { accounts: duplicate.accounts });
+      reject(duplicate.mainUsernames.length ? 'duplicate-main-username-in-file' : 'duplicate-account-in-file', {
+        accounts: duplicate.accounts, mainUsernames: duplicate.mainUsernames
+      });
       continue;
     }
     if (!input || typeof input !== 'object' || Array.isArray(input)) { reject('invalid-row'); continue; }
@@ -4816,15 +5032,20 @@ function previewInfluencerImport(rows, {
       const incoming = normalizedImportRecord(canonicalInput);
       const phoneKey = normalizePhone(incoming);
       const rowAccounts = accountsFor(incoming);
-      if (!rowAccounts.length && !phoneKey) { reject('missing-stable-identity'); continue; }
-      const owners = new Set();
-      for (const [key] of rowAccounts) {
-        for (const owner of accountOwners.get(key) || []) owners.add(owner);
+      const identity = resolveImportedIdentity(incoming, phoneKey, {
+        accountOwners, mainUsernameOwners, recordsById: byId, recordsByPhone,
+        duplicatePhoneInFile: duplicatePhones.has(index)
+      });
+      if (identity.reason) {
+        reject(identity.reason, identity.comparison ? {
+          matchScore: identity.comparison.score,
+          matchReasons: identity.comparison.reasons,
+          comparableFields: identity.comparison.comparableFields
+        } : {});
+        continue;
       }
-      if (owners.size > 1) { reject('identity-conflict', { accounts: rowAccounts.map(([, platform]) => platform) }); continue; }
-
-      const existingId = owners.values().next().value || '';
-      const existing = existingId ? byId.get(existingId.toLowerCase()) : null;
+      const existing = identity.existing || null;
+      if (!existing && !rowAccounts.length && !phoneKey) { reject('missing-stable-identity'); continue; }
       const incomingName = normalizedPhotoIdentityText(incoming.Name);
       const existingName = normalizedPhotoIdentityText(existing?.record.Name);
       if (includeNameWarnings && incomingName && existingName && incomingName !== existingName) {
@@ -4847,17 +5068,39 @@ function previewInfluencerImport(rows, {
 
       if (!existing) {
         if (sharedPhoneMark) incoming['Phone Shared'] = sharedPhoneMark;
+        const derivation = deriveMainAccountFields(incoming, null, { includeChange: true });
+        if (derivation.change.changed) {
+          result.mainUsernameChanged += 1;
+          result.mainUsernameChanges.push({
+            row, influencerId: '', ...derivation.change, batchId, matchMethod: 'new'
+          });
+        }
+        const suppliedMainUsername = normalizedImportUsername(canonicalInput.Main_Username);
+        const computedMainUsername = normalizedImportUsername(incoming.Main_Username);
+        if (suppliedMainUsername && suppliedMainUsername !== computedMainUsername) {
+          result.warnings.push({
+            row, reason: 'main-username-mismatch',
+            suppliedMainUsername: String(canonicalInput.Main_Username || '').trim(),
+            computedMainUsername: String(incoming.Main_Username || '').trim()
+          });
+        }
         result.valid += 1;
         result.creates += 1;
         const created = { id: `preview-${index}`, record: incoming, phoneKey };
         byId.set(created.id, created);
         addPhoneOwner(phoneKey, created);
         registerAccountOwners(incoming, created.id);
+        registerMainUsername(incoming, created.id);
         continue;
       }
 
       const merged = { ...existing.record };
-      for (const [key, value] of Object.entries(canonicalInput)) {
+      const mergeInput = { ...canonicalInput };
+      delete mergeInput.Main_Username;
+      if (identity.method === 'phone' && phoneKey === (existing.phoneKey || normalizePhone(existing.record))) {
+        for (const key of ['Country Code', 'Number', 'Full_Mobile_Number']) delete mergeInput[key];
+      }
+      for (const [key, value] of Object.entries(mergeInput)) {
         if (['Name', 'Gender'].includes(key) && String(value ?? '').trim()
           && String(incoming[key] ?? '') !== String(existing.record[key] ?? '') && !allowSensitiveChanges) continue;
         const normalizedValue = incoming[key] === undefined ? value : incoming[key];
@@ -4867,11 +5110,29 @@ function previewInfluencerImport(rows, {
       }
       if (sharedPhoneMark) merged['Phone Shared'] = sharedPhoneMark;
       const updatedRecord = normalizedImportRecord(merged);
+      const derivation = deriveMainAccountFields(updatedRecord, existing.record, { includeChange: true });
+      if (derivation.change.changed) {
+        result.mainUsernameChanged += 1;
+        result.mainUsernameChanges.push({
+          row, influencerId: existing.id, ...derivation.change, batchId, matchMethod: identity.method
+        });
+      }
+      const suppliedMainUsername = normalizedImportUsername(canonicalInput.Main_Username);
+      const computedMainUsername = normalizedImportUsername(updatedRecord.Main_Username);
+      if (suppliedMainUsername && suppliedMainUsername !== computedMainUsername) {
+        result.warnings.push({
+          row, reason: 'main-username-mismatch',
+          suppliedMainUsername: String(canonicalInput.Main_Username || '').trim(),
+          computedMainUsername: String(updatedRecord.Main_Username || '').trim()
+        });
+      }
       const nextPhoneKey = phoneKey || existingPhoneKey;
       result.valid += 1;
-      result.matchedByAccount += 1;
+      if (identity.method === 'phone') result.matchedByPhone += 1;
+      else if (identity.method === 'main-username') result.matchedByMainUsername += 1;
+      else result.matchedByAccount += 1;
       if (!existing.archivedAt
-        && !hasSuppliedImportChanges(existing.record, canonicalInput, incoming)
+        && !hasSuppliedImportChanges(existing.record, mergeInput, incoming)
         && stableRecordJson(merged) === stableRecordJson(existing.record)
         && nextPhoneKey === existing.phoneKey) {
         result.unchanged += 1;
@@ -4880,11 +5141,13 @@ function previewInfluencerImport(rows, {
       }
       result.updates += 1;
       registerAccountOwners(existing.record, existing.id, true);
+      registerMainUsername(existing.record, existing.id, true);
       removePhoneOwner(existingPhoneKey, existing.id);
       existing.record = updatedRecord;
       existing.phoneKey = nextPhoneKey;
       addPhoneOwner(nextPhoneKey, existing);
       registerAccountOwners(updatedRecord, existing.id);
+      registerMainUsername(updatedRecord, existing.id);
     } catch (error) {
       const reason = ['invalid-username', 'invalid-phone', 'invalid-follower-count'].includes(error.message)
         ? error.message : 'invalid-row';
@@ -5093,7 +5356,7 @@ migrateDerivedInfluencerFields();
 
 function getInfluencers() {
   return database.prepare('SELECT id, record_json FROM influencers WHERE archived_at IS NULL ORDER BY rowid DESC').all().map((row) => ({
-    ...deriveMainAccountFields(JSON.parse(row.record_json)),
+    ...JSON.parse(row.record_json || '{}'),
     id: row.id
   }));
 }
@@ -5274,10 +5537,11 @@ function getInfluencerPage(params, scope = 'database', { defaultPageSize = 50, m
   const rows = database.prepare(`
     SELECT i.id, i.record_json FROM influencers i ${where.sql}
     ORDER BY ${sort} LIMIT ? OFFSET ?
-  `).all(...where.values, pageSize, (page - 1) * pageSize).map((row) => ({
-    ...deriveMainAccountFields(JSON.parse(row.record_json)),
-    id: row.id
-  }));
+  `).all(...where.values, pageSize, (page - 1) * pageSize).map((row) => {
+    const record = normalizeRecord(JSON.parse(row.record_json || '{}'));
+    const derived = deriveMainAccountFields(record, record, { includeChange: true }).record;
+    return { ...derived, id: row.id };
+  });
   return { rows, total: count, page, pageSize, pageCount };
 }
 
@@ -5481,10 +5745,11 @@ function getInfluencersByIds(ids) {
     if (!batch.length) continue;
     rows.push(...database.prepare(`SELECT id, record_json FROM influencers WHERE id IN (${batch.map(() => '?').join(',')})`).all(...batch));
   }
-  const records = rows.map((row) => ({
-    ...deriveMainAccountFields(JSON.parse(row.record_json)),
-    id: row.id
-  }));
+  const records = rows.map((row) => {
+    const record = normalizeRecord(JSON.parse(row.record_json || '{}'));
+    const derived = deriveMainAccountFields(record, record, { includeChange: true }).record;
+    return { ...derived, id: row.id };
+  });
   const foundIds = new Set(records.map((record) => record.id));
   return { rows: records, missingIds: allIds.filter((id) => !foundIds.has(id)) };
 }
@@ -7237,9 +7502,12 @@ function recordCampaignVisitStatusChange({
       newStatus, source, actor?.id || null, actor?.username || '', reason, createdAt);
 }
 
-function saveInfluencer(id, record) {
+function saveInfluencer(id, record, { deriveMainUsername = true, includeMainUsernameChange = false } = {}) {
   const existing = database.prepare('SELECT record_json FROM influencers WHERE id = ?').get(id);
   const fallback = existing ? JSON.parse(existing.record_json || '{}') : null;
+  const derivation = deriveMainUsername
+    ? deriveMainAccountFields(record, fallback, { includeChange: true })
+    : { record, change: null };
   if (!existing) {
     const accountConflict = findChangedSocialAccountConflict(record);
     if (accountConflict) {
@@ -7248,7 +7516,6 @@ function saveInfluencer(id, record) {
       ), { status: 409 });
     }
   }
-  deriveMainAccountFields(record, fallback);
   const phoneKey = normalizePhone(record);
   if (!existing && influencerQrSchemaReady) {
     const credentials = newPublicVisitCheckinCredentials();
@@ -7272,7 +7539,10 @@ function saveInfluencer(id, record) {
       ON CONFLICT(id) DO UPDATE SET record_json = excluded.record_json, phone_key = excluded.phone_key
     `).run(id, JSON.stringify(record), phoneKey);
   }
-  return { ...record, id };
+  const savedRecord = { ...record, id };
+  return includeMainUsernameChange
+    ? { record: savedRecord, mainUsernameChange: derivation.change?.changed ? derivation.change : null }
+    : savedRecord;
 }
 
 function platformAccountKey(record, field) {
@@ -8222,7 +8492,7 @@ async function handleApi(request, response, url) {
       const delta = previousCount === null ? null : followersCount - previousCount;
       record[platformFields.followers] = String(followersCount);
       deriveInfluencerFields(record);
-      saveInfluencer(influencerId, record);
+      const saved = saveInfluencer(influencerId, record, { includeMainUsernameChange: true });
       database.prepare(`INSERT INTO influencer_follower_history
         (id, influencer_id, platform, followers_count, previous_count, source, actor_username, recorded_at)
         VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)`)
@@ -8242,7 +8512,8 @@ async function handleApi(request, response, url) {
         delta,
         growthPercent: previousCount > 0 ? (delta / previousCount) * 100 : null,
         recordedAt,
-        record: { ...record, id: influencerId },
+        record: saved.record,
+        ...(saved.mainUsernameChange ? { mainUsernameChange: saved.mainUsernameChange } : {}),
         history
       });
     } catch (error) {
@@ -8879,7 +9150,7 @@ async function handleApi(request, response, url) {
     database.exec('BEGIN IMMEDIATE');
     try {
       record['Influencer Status'] = nextStatus;
-      saveInfluencer(id, record);
+      saveInfluencer(id, record, { deriveMainUsername: false });
       database.prepare(`INSERT INTO influencer_status_history
         (id, influencer_id, previous_status, status, reason, actor_user_id, actor_username, changed_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -9170,7 +9441,7 @@ async function handleApi(request, response, url) {
     const rows = database.prepare(`SELECT i.id, i.record_json FROM influencers i ${where.sql}
       ORDER BY ${influencerSortOrder(url.searchParams.get('sort') || 'recent')}
     `).all(...where.values).map((row) => ({
-      ...deriveMainAccountFields(JSON.parse(row.record_json)),
+      ...JSON.parse(row.record_json || '{}'),
       id: row.id
     }));
     json(response, 200, { rows });
@@ -10919,8 +11190,11 @@ async function handleApi(request, response, url) {
       record['Phone Shared'] = 'رقم مشترك';
     }
     const id = randomBytes(16).toString('hex');
-    const saved = saveInfluencer(id, record);
-    json(response, 201, { record: saved });
+    const saved = saveInfluencer(id, record, { includeMainUsernameChange: true });
+    json(response, 201, {
+      record: saved.record,
+      ...(saved.mainUsernameChange ? { mainUsernameChange: saved.mainUsernameChange } : {})
+    });
     return;
   }
 
@@ -11202,6 +11476,35 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  if (pathname === '/api/import/main-username-diagnostics.csv' && method === 'GET') {
+    if (!requireRole(user, ['admin'])) { json(response, 403, { error: 'هذا التقرير متاح للمدير فقط.' }); return; }
+    const records = database.prepare('SELECT id, record_json FROM influencers ORDER BY id').all();
+    const quoteCsv = (value) => {
+      let text = String(value ?? '');
+      if (/^[\s]*[=+\-@]/.test(text)) text = `'${text}`;
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const lines = [
+      ['Influencer ID', 'Name', 'Current Main_Username', 'Expected Main_Username', 'Reason']
+        .map(quoteCsv).join(',')
+    ];
+    for (const row of records) {
+      const record = JSON.parse(row.record_json || '{}');
+      const { record: expected, change } = deriveMainAccountFields(record, record, { includeChange: true });
+      if (!change.changed) continue;
+      lines.push([
+        row.id, record.Name, record.Main_Username, expected.Main_Username, change.reason
+      ].map(quoteCsv).join(','));
+    }
+    response.writeHead(200, {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="main-username-diagnostics.csv"',
+      'Cache-Control': 'no-store'
+    });
+    response.end(`\uFEFF${lines.join('\r\n')}\r\n`);
+    return;
+  }
+
   if (pathname === '/api/import/preview' && method === 'POST') {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'صلاحيتك لا تسمح بمعاينة الاستيراد.' }); return; }
     if (isProduction && !productionImportEnabled) { json(response, 503, { error: 'الاستيراد متوقف مؤقتاً للصيانة.' }); return; }
@@ -11239,6 +11542,7 @@ async function handleApi(request, response, url) {
       } });
       return;
     }
+    const importBatchId = randomBytes(16).toString('hex');
     if (body.followersOnly === true) {
       const preview = {
         total: rows.length,
@@ -11254,7 +11558,11 @@ async function handleApi(request, response, url) {
         followersOnly: true,
         alignmentWarnings
       };
-      preview.previewId = saveInfluencerImportPreview(user, rows, body);
+      preview.mainUsernameChanges = previewFollowerImportMainUsernameChanges(normalized.rows, importBatchId);
+      preview.mainUsernameChanged = preview.mainUsernameChanges.length;
+      const savedPreview = saveInfluencerImportPreview(user, rows, body, importBatchId);
+      preview.previewId = savedPreview.previewId;
+      preview.batchId = savedPreview.batchId;
       json(response, 200, { preview });
       return;
     }
@@ -11263,10 +11571,12 @@ async function handleApi(request, response, url) {
     preview.integrity = hasIdentity ? previewInfluencerImport(normalized.rows, {
       allowSensitiveChanges: body.allowSensitiveChanges === true && canManageData(user),
       restoreArchivedMatches: body.restoreArchivedMatches === true,
-      includeNameWarnings: true
+      includeNameWarnings: true,
+      batchId: importBatchId
     }) : {
       total: rows.length, valid: 0, conflicts: rows.length, duplicates: 0, creates: 0,
       updates: 0, unchanged: 0, skipped: rows.length, matchedByPhone: 0, matchedByAccount: 0,
+      matchedByMainUsername: 0, mainUsernameChanged: 0, mainUsernameChanges: [],
       needsReview: 0, issues: rows.map((row, index) => ({
         row: importIssueRow(row, index), reason: 'missing-stable-identity'
       }))
@@ -11284,7 +11594,9 @@ async function handleApi(request, response, url) {
       && preview.integrity.creates === rows.length && rows.length > 0;
     preview.restoreArchivedMatches = preview.integrity.issues.filter((issue) =>
       issue.reason === 'archived-match-needs-restore').length;
-    preview.previewId = saveInfluencerImportPreview(user, rows, body);
+    const savedPreview = saveInfluencerImportPreview(user, rows, body, importBatchId);
+    preview.previewId = savedPreview.previewId;
+    preview.batchId = savedPreview.batchId;
     json(response, 200, { preview });
     return;
   }
@@ -11312,7 +11624,9 @@ async function handleApi(request, response, url) {
       });
       return;
     }
-    const previewId = requireInfluencerImportPreview(user, sourceRows, body);
+    const importPreviewSession = requireInfluencerImportPreview(user, sourceRows, body);
+    const previewId = importPreviewSession.previewId;
+    const batchId = importPreviewSession.batchId;
     rows = normalized.rows;
     const rowTargetIds = Array(rows.length).fill('');
     if (body.followersOnly === true) {
@@ -11321,6 +11635,13 @@ async function handleApi(request, response, url) {
       let ambiguous = 0;
       let invalid = 0;
       const issues = [];
+      const rowResults = Array(rows.length).fill(null);
+      const beforeRecords = new Map();
+      const rowNumbersByTarget = new Map();
+      const undoData = [];
+      const mainUsernameChanges = [];
+      const importStartedAt = new Date().toISOString();
+      const { fileName, fileSha256 } = importFileMetadata(body, sourceRows);
       const records = database.prepare('SELECT id, record_json, phone_key FROM influencers').all().map((row) => ({
         id: row.id,
         phoneKey: row.phone_key,
@@ -11339,8 +11660,15 @@ async function handleApi(request, response, url) {
           accountIndex.set(key, matches);
         }
       }
-      const recordsByPhone = new Map(records.filter((row) => row.phoneKey).map((row) => [row.phoneKey, row]));
+      const recordsByPhone = new Map();
+      for (const row of records) {
+        if (!row.phoneKey) continue;
+        const owners = recordsByPhone.get(row.phoneKey) || new Set();
+        owners.add(row);
+        recordsByPhone.set(row.phoneKey, owners);
+      }
       const touchedAccounts = new Set();
+      await createImportBackup(response);
       database.exec('BEGIN IMMEDIATE');
       try {
         const updateRecord = database.prepare('UPDATE influencers SET record_json = ? WHERE id = ?');
@@ -11349,7 +11677,9 @@ async function handleApi(request, response, url) {
           VALUES (?, ?, ?, ?, ?, 'import', ?, ?)`);
         for (const [index, input] of rows.entries()) {
           if (!input || typeof input !== 'object' || Array.isArray(input)) {
-            invalid += 1; issues.push({ row: importIssueRow(input, index), reason: 'invalid-row' }); continue;
+            invalid += 1; issues.push({ row: importIssueRow(input, index), reason: 'invalid-row' });
+            rowResults[index] = { row: importIssueRow(input, index), result: 'skipped', reason: 'invalid-row' };
+            continue;
           }
           const updateDate = followerImportUpdateDate(input);
           if (!updateDate) {
@@ -11359,6 +11689,7 @@ async function handleApi(request, response, url) {
               reason: Object.keys(input).some((key) => ['updatedate', 'followerupdatedate'].includes(normalizeImportHeader(key)))
                 ? 'invalid-update-date' : 'missing-update-date'
             });
+            rowResults[index] = { row: importIssueRow(input, index), result: 'skipped', reason: issues.at(-1).reason };
             continue;
           }
           const suppliedPhone = normalizePhone(input);
@@ -11391,9 +11722,11 @@ async function handleApi(request, response, url) {
             }
           }
           if (suppliedPhone) {
-            const match = recordsByPhone.get(suppliedPhone);
-            if (!match) identityInvalid = true;
-            else identityCandidates.push(match);
+            const matches = [...(recordsByPhone.get(suppliedPhone) || [])];
+            const recordId = suppliedIds.length === 1 ? suppliedIds[0].toLowerCase() : '';
+            const selectedPhoneMatch = matches.find((match) => match.id.toLowerCase() === recordId);
+            if (matches.length === 1) identityCandidates.push(matches[0]);
+            else if (!selectedPhoneMatch && matches.length) identityAmbiguous = true;
           }
           for (const field of accountFields) {
             const rawHandle = input[field.username] ?? field.aliases.map((alias) => input[alias]).find((value) => String(value || '').trim());
@@ -11405,14 +11738,18 @@ async function handleApi(request, response, url) {
           }
           const uniqueCandidates = [...new Map(identityCandidates.map((candidate) => [candidate.id, candidate])).values()];
           if (identityAmbiguous || uniqueCandidates.length > 1) {
-            ambiguous += 1; issues.push({ row: importIssueRow(input, index), reason: 'identifiers-disagree' }); continue;
+            ambiguous += 1; issues.push({ row: importIssueRow(input, index), reason: 'identifiers-disagree' });
+            rowResults[index] = { row: importIssueRow(input, index), result: 'needs-review', reason: 'identifiers-disagree' };
+            continue;
           }
           if (identityInvalid || !uniqueCandidates.length) {
             (identityInvalid && identityCandidates.length ? ambiguous++ : unmatched++);
+            const reason = identityReason || (identityInvalid && identityCandidates.length ? 'ambiguous-or-mismatched-identity' : 'no-match');
             issues.push({
               row: importIssueRow(input, index),
-              reason: identityReason || (identityInvalid && identityCandidates.length ? 'ambiguous-or-mismatched-identity' : 'no-match')
+              reason
             });
+            rowResults[index] = { row: importIssueRow(input, index), result: 'needs-review', reason };
             continue;
           }
           const target = uniqueCandidates[0];
@@ -11434,9 +11771,17 @@ async function handleApi(request, response, url) {
             changes.push({ field, count, touchKey });
           }
           if (rowInvalid || !changes.length) {
-            invalid += 1; issues.push({ row: importIssueRow(input, index), reason: rowInvalid ? 'invalid-or-unmatched-account-value' : 'no-follower-count' });
+            const reason = rowInvalid ? 'invalid-or-unmatched-account-value' : 'no-follower-count';
+            invalid += 1; issues.push({ row: importIssueRow(input, index), reason });
+            rowResults[index] = { row: importIssueRow(input, index), result: 'skipped', reason };
             continue;
           }
+          if (!beforeRecords.has(target.id)) beforeRecords.set(target.id, {
+            record: JSON.stringify(target.record), phoneKey: target.phoneKey
+          });
+          const targetRows = rowNumbersByTarget.get(target.id) || [];
+          targetRows.push(importIssueRow(input, index));
+          rowNumbersByTarget.set(target.id, targetRows);
           const nextRecord = { ...target.record };
           const recordedAt = `${updateDate}T00:00:00.000Z`;
           for (const change of changes) {
@@ -11448,16 +11793,60 @@ async function handleApi(request, response, url) {
             updatedAccounts += 1;
           }
           deriveInfluencerFields(nextRecord);
-          updateRecord.run(JSON.stringify(nextRecord), target.id);
           target.record = nextRecord;
+          rowResults[index] = { row: importIssueRow(input, index), result: 'updated', influencerId: target.id };
         }
+        for (const [id, before] of beforeRecords) {
+          const target = recordsById.get(id.toLowerCase());
+          const beforeRecord = JSON.parse(before.record);
+          const derivation = deriveMainAccountFields(target.record, beforeRecord, { includeChange: true });
+          const recordJson = JSON.stringify(target.record);
+          updateRecord.run(recordJson, id);
+          const mainUsernameChange = derivation.change.changed ? {
+            ...derivation.change, batchId, matchMethod: 'record-id'
+          } : null;
+          if (mainUsernameChange) {
+            mainUsernameChanges.push({
+              influencerId: id,
+              row: rowNumbersByTarget.get(id)?.[0] || 0,
+              rows: rowNumbersByTarget.get(id) || [],
+              ...mainUsernameChange
+            });
+            const firstRow = (rowNumbersByTarget.get(id) || [])[0];
+            const firstIndex = rowResults.findIndex((item) => item?.row === firstRow);
+            if (firstIndex >= 0) rowResults[firstIndex].mainUsernameChange = mainUsernameChange;
+          }
+          undoData.push({
+            id,
+            row: (rowNumbersByTarget.get(id) || [])[0] || 0,
+            action: 'updated',
+            beforeRecord: before.record,
+            beforePhoneKey: before.phoneKey,
+            afterRecord: recordJson,
+            afterPhoneKey: target.phoneKey,
+            ...(mainUsernameChange ? { mainUsernameChange } : {})
+          });
+        }
+        const completedAt = new Date().toISOString();
+        database.prepare(`INSERT INTO import_batches
+          (id, file_name, file_sha256, actor_user_id, actor_username, started_at, completed_at,
+           created_count, updated_count, unchanged_count, skipped_count, needs_review_count,
+           row_results_json, undo_data_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)`)
+          .run(batchId, fileName, fileSha256, user.id, user.username, importStartedAt, completedAt,
+            beforeRecords.size, unmatched + ambiguous + invalid, ambiguous,
+            JSON.stringify(rowResults.filter(Boolean)), JSON.stringify(undoData));
         database.exec('COMMIT');
       } catch (error) {
         database.exec('ROLLBACK');
         throw error;
       }
       influencerImportPreviews.delete(previewId);
-      json(response, 200, { followersOnly: true, updatedAccounts, unmatched, ambiguous, invalid, issues });
+      json(response, 200, {
+        followersOnly: true, updatedAccounts, updatedInfluencers: beforeRecords.size,
+        unmatched, ambiguous, invalid, issues, batchId,
+        mainUsernameChanged: mainUsernameChanges.length, mainUsernameChanges
+      });
       return;
     }
     if (!normalized.rows.some(hasImportIdentity)) {
@@ -11468,7 +11857,8 @@ async function handleApi(request, response, url) {
     }
     const integrityPreview = previewInfluencerImport(normalized.rows, {
       allowSensitiveChanges: body.allowSensitiveChanges === true && canManageData(user),
-      restoreArchivedMatches: body.restoreArchivedMatches === true
+      restoreArchivedMatches: body.restoreArchivedMatches === true,
+      batchId
     });
     const existingRows = Number(database.prepare('SELECT COUNT(*) AS count FROM influencers').get().count);
     if (existingRows > 0 && integrityPreview.creates === rows.length && rows.length > 0
@@ -11479,6 +11869,7 @@ async function handleApi(request, response, url) {
       });
       return;
     }
+    await createImportBackup(response);
     const duplicateRows = findDuplicateImportRows(rows);
     const duplicatePhones = findDuplicateImportPhoneRows(rows);
     let created = 0;
@@ -11487,12 +11878,14 @@ async function handleApi(request, response, url) {
     let failed = 0;
     let matchedByPhone = 0;
     let matchedByAccount = 0;
+    let matchedByMainUsername = 0;
+    let mainUsernameChanged = 0;
+    const mainUsernameChanges = [];
     const issues = [];
     const rowResults = Array(rows.length).fill(null);
     const undoData = [];
     const importStartedAt = new Date().toISOString();
     const { fileName, fileSha256 } = importFileMetadata(body, sourceRows);
-    const batchId = randomBytes(16).toString('hex');
     const insert = database.prepare('INSERT INTO influencers (id, record_json, phone_key) VALUES (?, ?, ?)');
     const update = database.prepare('UPDATE influencers SET record_json = ?, phone_key = ? WHERE id = ?');
     const allowSensitiveChanges = body.allowSensitiveChanges === true && canManageData(user);
@@ -11530,6 +11923,7 @@ async function handleApi(request, response, url) {
         if (!owners?.size) existingByPhone.delete(phoneKey);
       };
       const accountIndex = new Map();
+      const mainUsernameIndex = new Map();
       const accountKeys = (record) => influencerImportAccountFields.flatMap((field) => {
         return influencerImportAccountValues(record, field).flatMap((value) => {
           const handle = normalizedImportUsername(value);
@@ -11549,6 +11943,16 @@ async function handleApi(request, response, url) {
         }
       };
       for (const item of records) registerAccountKeys(item.record, item.id);
+      const registerMainUsername = (record, influencerId, remove = false) => {
+        const username = normalizedImportUsername(record.Main_Username);
+        if (!username) return;
+        const owners = mainUsernameIndex.get(username) || new Set();
+        if (remove) owners.delete(influencerId);
+        else owners.add(influencerId);
+        if (owners.size) mainUsernameIndex.set(username, owners);
+        else mainUsernameIndex.delete(username);
+      };
+      for (const item of records) registerMainUsername(item.record, item.id);
       const assertAccountOwnership = (record, id) => {
         for (const [key] of accountKeys(record)) {
           const owners = accountIndex.get(key);
@@ -11566,7 +11970,8 @@ async function handleApi(request, response, url) {
         try {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid-row');
           const duplicate = duplicateRows.get(index);
-          if (duplicate) throw new Error('duplicate-account-in-file');
+          if (duplicate) throw new Error(duplicate.mainUsernames.length
+            ? 'duplicate-main-username-in-file' : 'duplicate-account-in-file');
           const canonicalInput = { ...input };
           const idEntries = Object.entries(canonicalInput).filter(([key]) => influencerImportIdHeaders.has(normalizeImportHeader(key)));
           for (const [key] of idEntries) delete canonicalInput[key];
@@ -11586,18 +11991,17 @@ async function handleApi(request, response, url) {
           const incoming = normalizedImportRecord(canonicalInput);
           const identities = accountKeys(incoming);
           const phoneKey = normalizePhone(incoming);
-          if (!identities.length && !phoneKey) throw new Error('missing-stable-identity');
-          const accountOwners = new Set();
-          for (const [key] of identities) {
-            const matches = accountIndex.get(key) || new Set();
-            for (const id of matches) accountOwners.add(id);
-          }
-          if (accountOwners.size > 1) throw new Error('identity-conflict');
-          let existing = accountOwners.size
-            ? recordsById.get([...accountOwners][0].toLowerCase()) || null
-            : null;
-          if (accountOwners.size && !existing) throw new Error('identity-conflict');
-          if (existing && accountOwners.size) {
+          const identity = resolveImportedIdentity(incoming, phoneKey, {
+            accountOwners: accountIndex,
+            mainUsernameOwners: mainUsernameIndex,
+            recordsById,
+            recordsByPhone: existingByPhone,
+            duplicatePhoneInFile: duplicatePhones.has(index)
+          });
+          if (identity.reason) throw new Error(identity.reason);
+          const existing = identity.existing || null;
+          if (!existing && !identities.length && !phoneKey) throw new Error('missing-stable-identity');
+          if (existing && identity.method === 'account') {
             const existingKeys = new Set(accountKeys(existing.record).map(([key]) => key));
             if (!incoming.Name && identities.some(([key]) => !existingKeys.has(key))) {
               throw new Error('account-match-needs-review');
@@ -11614,8 +12018,28 @@ async function handleApi(request, response, url) {
             && (duplicatePhones.has(index)
               || [...(existingByPhone.get(phoneKey) || [])].some((owner) => owner.id !== existing?.id)));
           if (sharedPhone) incoming['Phone Shared'] = 'رقم مشترك';
-          if (existing) matchedByAccount += 1;
+          if (existing && identity.method === 'phone') matchedByPhone += 1;
+          else if (existing && identity.method === 'main-username') matchedByMainUsername += 1;
+          else if (existing) matchedByAccount += 1;
           if (!existing) {
+            const derivation = deriveMainAccountFields(incoming, null, { includeChange: true });
+            let mainUsernameChange = null;
+            if (derivation.change.changed) {
+              mainUsernameChanged += 1;
+              mainUsernameChange = { ...derivation.change, batchId, matchMethod: 'new' };
+              mainUsernameChanges.push({
+                row: importIssueRow(input, index), influencerId: '', ...mainUsernameChange
+              });
+            }
+            const suppliedMainUsername = normalizedImportUsername(canonicalInput.Main_Username);
+            const computedMainUsername = normalizedImportUsername(incoming.Main_Username);
+            if (suppliedMainUsername && suppliedMainUsername !== computedMainUsername) {
+              warnings.push({
+                row: importIssueRow(input, index), reason: 'main-username-mismatch',
+                suppliedMainUsername: String(canonicalInput.Main_Username || '').trim(),
+                computedMainUsername: String(incoming.Main_Username || '').trim()
+              });
+            }
             const id = randomBytes(16).toString('hex');
             const recordJson = JSON.stringify(incoming);
             assertAccountOwnership(incoming, id);
@@ -11624,19 +12048,32 @@ async function handleApi(request, response, url) {
             const createdRecord = { id, record: incoming, phoneKey };
             recordsById.set(id.toLowerCase(), createdRecord);
             addPhoneOwner(phoneKey, createdRecord);
+            registerMainUsername(incoming, id);
             expectedAccountDelta += accountKeys(incoming).length;
             rowTargetIds[index] = id;
             created += 1;
-            rowResults[index] = { row: importIssueRow(input, index), result: 'created', sharedPhone };
-            undoData.push({ id, row: importIssueRow(input, index), action: 'created', afterRecord: recordJson, afterPhoneKey: phoneKey });
+            rowResults[index] = {
+              row: importIssueRow(input, index), result: 'created', sharedPhone,
+              ...(mainUsernameChange ? { mainUsernameChange } : {})
+            };
+            undoData.push({
+              id, row: importIssueRow(input, index), action: 'created',
+              afterRecord: recordJson, afterPhoneKey: phoneKey,
+              ...(mainUsernameChange ? { mainUsernameChange } : {})
+            });
             database.exec('RELEASE import_row');
             continue;
           }
 
           const previous = existing.record;
           const merged = { ...previous };
+          const mergeInput = { ...canonicalInput };
+          delete mergeInput.Main_Username;
+          if (identity.method === 'phone' && phoneKey === existingPhoneKey) {
+            for (const key of ['Country Code', 'Number', 'Full_Mobile_Number']) delete mergeInput[key];
+          }
           const heldSensitiveFields = [];
-          for (const [key, value] of Object.entries(canonicalInput)) {
+          for (const [key, value] of Object.entries(mergeInput)) {
             const normalizedValue = incoming[key] === undefined ? value : incoming[key];
             if (['Name', 'Gender'].includes(key) && String(normalizedValue ?? '').trim()
               && String(normalizedValue) !== String(previous[key] ?? '') && !allowSensitiveChanges) {
@@ -11652,6 +12089,26 @@ async function handleApi(request, response, url) {
             row: importIssueRow(input, index), reason: 'sensitive-change-review', fields: heldSensitiveFields
           });
           const updatedRecord = normalizedImportRecord(merged);
+          const derivation = deriveMainAccountFields(updatedRecord, previous, { includeChange: true });
+          let mainUsernameChange = null;
+          if (derivation.change.changed) {
+            mainUsernameChanged += 1;
+            mainUsernameChange = {
+              ...derivation.change, batchId, matchMethod: identity.method
+            };
+            mainUsernameChanges.push({
+              row: importIssueRow(input, index), influencerId: existing.id, ...mainUsernameChange
+            });
+          }
+          const suppliedMainUsername = normalizedImportUsername(canonicalInput.Main_Username);
+          const computedMainUsername = normalizedImportUsername(updatedRecord.Main_Username);
+          if (suppliedMainUsername && suppliedMainUsername !== computedMainUsername) {
+            warnings.push({
+              row: importIssueRow(input, index), reason: 'main-username-mismatch',
+              suppliedMainUsername: String(canonicalInput.Main_Username || '').trim(),
+              computedMainUsername: String(updatedRecord.Main_Username || '').trim()
+            });
+          }
           if (existing.archivedAt) {
             updatedRecord['Influencer Status'] = existing.archivePreviousStatus === 'Inactive' ? 'Inactive' : 'Active';
             updatedRecord['Workflow Status'] = existing.archivePreviousWorkflow || 'new';
@@ -11661,7 +12118,7 @@ async function handleApi(request, response, url) {
           expectedAccountDelta += accountKeys(updatedRecord).length - accountKeys(previous).length;
           const recordJson = JSON.stringify(updatedRecord);
           if (!existing.archivedAt
-            && !hasSuppliedImportChanges(previous, canonicalInput, incoming)
+            && !hasSuppliedImportChanges(previous, mergeInput, incoming)
             && stableRecordJson(merged) === stableRecordJson(previous)
             && nextPhoneKey === existing.phoneKey) {
             rowTargetIds[index] = existing.id;
@@ -11680,9 +12137,11 @@ async function handleApi(request, response, url) {
             }
           }
           registerAccountKeys(previous, existing.id, true);
+          registerMainUsername(previous, existing.id, true);
           update.run(recordJson, nextPhoneKey, existing.id);
           validatePersistedRecord(existing.id, updatedRecord, nextPhoneKey);
           registerAccountKeys(updatedRecord, existing.id);
+          registerMainUsername(updatedRecord, existing.id);
           const previousPhoneKey = existingPhoneKey;
           const beforePhoneKey = existing.phoneKey;
           const beforeArchivedAt = existing.archivedAt;
@@ -11695,11 +12154,15 @@ async function handleApi(request, response, url) {
           addPhoneOwner(nextPhoneKey, existing);
           rowTargetIds[index] = existing.id;
           updated += 1;
-          rowResults[index] = { row: importIssueRow(input, index), result: 'updated', sharedPhone };
+          rowResults[index] = {
+            row: importIssueRow(input, index), result: 'updated', sharedPhone,
+            ...(mainUsernameChange ? { mainUsernameChange } : {})
+          };
           undoData.push({
             id: existing.id, row: importIssueRow(input, index), action: 'updated', beforeRecord: JSON.stringify(previous),
             beforePhoneKey, afterRecord: JSON.stringify(updatedRecord), afterPhoneKey: nextPhoneKey,
-            beforeArchivedAt, beforeArchivedBy, beforeArchivePreviousStatus, beforeArchivePreviousWorkflow
+            beforeArchivedAt, beforeArchivedBy, beforeArchivePreviousStatus, beforeArchivePreviousWorkflow,
+            ...(mainUsernameChange ? { mainUsernameChange } : {})
           });
           if (beforeArchivedAt) {
             database.prepare(`UPDATE influencers SET archived_at = NULL, archived_by = NULL WHERE id = ?`).run(existing.id);
@@ -11747,6 +12210,7 @@ async function handleApi(request, response, url) {
     json(response, 200, {
       created, updated, unchanged, failed, issues, warnings, images,
       batchId, matchedByPhone,
+      matchedByMainUsername, mainUsernameChanged, mainUsernameChanges,
       matchedByAccount: matchedByAccount + issues.filter((item) =>
         ['account-match-needs-review', 'phone-account-mismatch'].includes(item.reason)).length,
       needsReview: issues.filter((item) => influencerImportReviewReasons.has(item.reason)).length,
@@ -11769,9 +12233,10 @@ async function handleApi(request, response, url) {
     const undoEntries = JSON.parse(batch.undo_data_json || '[]');
     const tables = database.prepare(`SELECT name FROM sqlite_master
       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all().map((row) => row.name);
-    const linkedToInfluencer = (id) => {
+    const linkedToInfluencer = (id, ignoreFollowerHistory = false) => {
       for (const table of tables) {
         if (table === 'influencers' || table === 'influencer_accounts' || table === 'import_batches') continue;
+        if (ignoreFollowerHistory && table === 'influencer_follower_history') continue;
         const foreignKeys = database.prepare(`PRAGMA foreign_key_list("${table.replace(/"/g, '""')}")`).all();
         for (const foreignKey of foreignKeys) {
           if (foreignKey.table !== 'influencers') continue;
@@ -11783,6 +12248,7 @@ async function handleApi(request, response, url) {
     };
     let undone = 0;
     const skipped = [];
+    const mainUsernameChanges = [];
     database.exec('BEGIN IMMEDIATE');
     try {
       for (const entry of [...undoEntries].reverse()) {
@@ -11791,7 +12257,7 @@ async function handleApi(request, response, url) {
           archive_previous_status, archive_previous_workflow FROM influencers WHERE id = ?`).get(entry.id);
         const expectedPhone = entry.afterPhoneKey ?? null;
         if (!current || current.record_json !== entry.afterRecord || current.phone_key !== expectedPhone
-          || linkedToInfluencer(entry.id)) {
+          || linkedToInfluencer(entry.id, entry.action === 'updated')) {
           skipped.push({ row: entry.row, reason: !current ? 'record-missing'
             : current.record_json !== entry.afterRecord || current.phone_key !== expectedPhone ? 'changed-after-import'
               : 'has-linked-data' });
@@ -11806,8 +12272,30 @@ async function handleApi(request, response, url) {
               archive_previous_status = ?, archive_previous_workflow = ? WHERE id = ?`)
               .run(entry.beforeRecord, entry.beforePhoneKey, entry.beforeArchivedAt, entry.beforeArchivedBy,
                 entry.beforeArchivePreviousStatus || 'Active', entry.beforeArchivePreviousWorkflow || 'new', entry.id);
+            const beforeRecord = JSON.parse(entry.beforeRecord || '{}');
+            const afterRecord = JSON.parse(entry.afterRecord || '{}');
+            const addUndoHistory = database.prepare(`INSERT INTO influencer_follower_history
+              (id, influencer_id, platform, followers_count, previous_count, source, actor_username, recorded_at)
+              VALUES (?, ?, ?, ?, ?, 'import-undo', ?, ?)`);
+            const now = new Date().toISOString();
+            for (const field of influencerImportAccountFields) {
+              const restoredCount = parseFollowerValue(beforeRecord[field.followers]);
+              const replacedCount = parseFollowerValue(afterRecord[field.followers]);
+              if (restoredCount === null || restoredCount === replacedCount) continue;
+              addUndoHistory.run(randomBytes(16).toString('hex'), entry.id, field.platform,
+                restoredCount, replacedCount, user.username, now);
+            }
           }
           undone += 1;
+          if (entry.mainUsernameChange) {
+            mainUsernameChanges.push({
+              influencerId: entry.id,
+              oldUsername: entry.mainUsernameChange.newUsername,
+              newUsername: entry.mainUsernameChange.oldUsername,
+              reason: `undo:${entry.mainUsernameChange.reason}`,
+              batchId: batch.id
+            });
+          }
           database.exec('RELEASE undo_import_row');
         } catch (error) {
           database.exec('ROLLBACK TO undo_import_row');
@@ -11827,7 +12315,12 @@ async function handleApi(request, response, url) {
       database.exec('ROLLBACK');
       throw error;
     }
-    json(response, 200, { undone, skipped: skipped.length, issues: skipped });
+    json(response, 200, {
+      undone, skipped: skipped.length, issues: skipped,
+      batchId: batch.id,
+      mainUsernameChanged: mainUsernameChanges.length,
+      mainUsernameChanges
+    });
     return;
   }
 
@@ -12571,7 +13064,11 @@ async function handleApi(request, response, url) {
         });
         return;
       }
-      json(response, 200, { record: saveInfluencer(id, record) });
+      const saved = saveInfluencer(id, record, { includeMainUsernameChange: true });
+      json(response, 200, {
+        record: saved.record,
+        ...(saved.mainUsernameChange ? { mainUsernameChange: saved.mainUsernameChange } : {})
+      });
       return;
     }
     if (method === 'DELETE') {
@@ -12587,7 +13084,7 @@ async function handleApi(request, response, url) {
         const now = new Date().toISOString();
         record['Influencer Status'] = 'Inactive';
         record['Workflow Status'] = 'Archived';
-        saveInfluencer(id, record);
+        saveInfluencer(id, record, { deriveMainUsername: false });
         database.prepare(`UPDATE influencers SET archived_at = ?, archived_by = ?,
           archive_previous_status = ?, archive_previous_workflow = ? WHERE id = ?`)
           .run(now, user.username, previousStatus, previousWorkflow, id);
@@ -12622,7 +13119,7 @@ async function handleApi(request, response, url) {
       const restoredStatus = existing.archive_previous_status === 'Inactive' ? 'Inactive' : 'Active';
       record['Influencer Status'] = restoredStatus;
       record['Workflow Status'] = existing.archive_previous_workflow || 'new';
-      saveInfluencer(id, record);
+      saveInfluencer(id, record, { deriveMainUsername: false });
       database.prepare(`UPDATE influencers SET archived_at = NULL, archived_by = NULL WHERE id = ?`).run(id);
       const now = new Date().toISOString();
       if (previousStatus !== restoredStatus) {
@@ -12795,15 +13292,20 @@ async function handleRequest(request, response) {
     };
     const transactionRequired = request.method !== 'GET' && request.method !== 'HEAD'
       && url.pathname !== '/api/backups/create';
+    const deferImportTransaction = transactionRequired && request.method === 'POST'
+      && url.pathname === '/api/import';
     let transactionStarted = false;
     let auditAttempted = false;
+    const startTransaction = () => {
+      if (transactionStarted) return;
+      executeDatabaseSql('BEGIN IMMEDIATE');
+      apiTransaction = { savepoints: [] };
+      transactionStarted = true;
+    };
+    auditContext.startTransaction = startTransaction;
     auditResponseContexts.set(response, auditContext);
     try {
-      if (transactionRequired) {
-        executeDatabaseSql('BEGIN IMMEDIATE');
-        apiTransaction = { savepoints: [] };
-        transactionStarted = true;
-      }
+      if (transactionRequired && !deferImportTransaction) startTransaction();
       try { await handleApi(request, response, url); }
       catch (error) {
         const socialAccountConflict = String(error.message).includes('social_account_conflict');

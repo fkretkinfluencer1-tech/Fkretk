@@ -24,6 +24,17 @@ test('permanent influencer QR migration is backed up and additive', async () => 
     const result = await applyInfluencerQrMigration(database, { backupDir });
     assert.equal(result.applied, true);
     assert.match(result.backupPath, /fikratak-pre-influencer-qr-/);
+    const backup = openSQLiteDatabase(result.backupPath, { readOnly: true });
+    try {
+      assert.deepEqual(
+        backup.prepare('PRAGMA table_info(influencers)').all().map((column) => column.name),
+        before
+      );
+      assert.equal(backup.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, 1);
+      assert.equal(backup.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+    } finally {
+      backup.close();
+    }
     const after = database.prepare('PRAGMA table_info(influencers)').all().map((column) => column.name);
     assert.ok(before.every((column) => after.includes(column)));
     assert.ok(['qr_token_hash', 'qr_link_ciphertext', 'qr_enabled', 'qr_issued_at', 'qr_id', 'qr_url'].every((column) => after.includes(column)));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -193,6 +193,10 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
   assert.equal(firstRecord['Followers Count T'], '12000');
   assert.equal(firstRecord['Followers Count I'], '25000');
   assert.equal(firstRecord['Followers Count S'], '0');
+  assert.equal(firstRecord.Main_Username, 'inst_alias_creator');
+  assert.equal(firstPreview.mainUsernameChanges[0].newUsername, 'inst_alias_creator');
+  assert.ok(firstPreview.warnings.some((warning) => warning.reason === 'main-username-mismatch'));
+  assert.equal(firstPreview.mainUsernameChanges[0].batchId, firstPreview.batchId);
   assert.equal(firstRecord.City, 'Jeddah');
   assert.equal(firstRecord.Mawthouq, 'Yes');
   assert.equal(firstRecord['Confrmation Source'], 'Synthetic import');
@@ -223,10 +227,33 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
   const updatedFollowers = db();
   const updatedCreator = JSON.parse(updatedFollowers.prepare('SELECT record_json FROM influencers WHERE id = ?').get(creator.id).record_json);
   assert.equal(updatedCreator['Followers Count I'], '26000');
-  assert.equal(updatedCreator.Main_Username, 'independent_main_name');
+  assert.equal(updatedCreator.Main_Username, 'inst_alias_creator');
   assert.equal(updatedFollowers.prepare(`SELECT json_extract(record_json, '$."Followers Count I"') AS count FROM influencers
     WHERE json_extract(record_json, '$.Name') = 'Synthetic Ten Row 2'`).get().count, '1000');
   updatedFollowers.close();
+
+  const phoneMatchSeed = await importFile(importBody([{
+    Name: 'Synthetic Phone Match Creator',
+    Country: 'Synthetic Country',
+    Number: '0555010789',
+    'Username I': 'phone_match_old',
+    Interests: 'Food, Travel'
+  }], 'phone-match-seed.csv'));
+  assert.equal(phoneMatchSeed.body.created, 1);
+  const phoneMatchImport = await importFile(importBody([{
+    Name: 'Synthetic Phone Match Creator',
+    Country: 'Synthetic Country',
+    Number: '0555010789',
+    'Username I': 'phone_match_new'
+  }], 'phone-match-update.csv'));
+  assert.equal(phoneMatchImport.body.updated, 1, JSON.stringify(phoneMatchImport.body));
+  assert.equal(phoneMatchImport.body.matchedByPhone, 1);
+  const phoneMatchedRecord = JSON.parse(query(`SELECT record_json FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Synthetic Phone Match Creator'`).record_json);
+  assert.equal(phoneMatchedRecord['Username I'], 'phone_match_new');
+  assert.equal(phoneMatchedRecord.Number, '555010789');
+  assert.equal(phoneMatchedRecord['Country Code'], '+966');
+  assert.equal(phoneMatchedRecord.Interests, 'Food, Travel');
 
   const addedEleventh = await importFile(importBody([{
     Name: 'Synthetic Eleventh Creator', 'Username TikTok': 'eleventh_creator'
@@ -783,6 +810,75 @@ test('dashboard blocks unknown columns and exposes the review download before ba
       WHERE json_extract(record_json, '$.Name') = 'Dashboard Synthetic'`).count, 0);
   } finally {
     await browser.close();
+  }
+});
+
+test('import rolls back every row when SQLite fails at row N and backs up the pre-import state', { concurrency: false }, async () => {
+  const seed = await importFile(importBody([{
+    Name: 'Synthetic Atomic Existing Creator',
+    'Username I': 'atomic_existing_creator',
+    'Followers Count I': '1000'
+  }], 'atomic-seed.csv'), { confirmAllNew: true });
+  assert.equal(seed.status, 200, JSON.stringify(seed.body));
+
+  const connection = db();
+  try {
+    connection.exec(`CREATE TRIGGER fail_atomic_import_row_n
+      BEFORE INSERT ON influencers
+      WHEN json_extract(NEW.record_json, '$.Name') = 'Synthetic Atomic Failure Row N'
+      BEGIN SELECT RAISE(ABORT, 'injected failure at row N'); END;`);
+  } finally {
+    connection.close();
+  }
+
+  const readState = () => {
+    const snapshot = db();
+    try {
+      return {
+        influencers: snapshot.prepare('SELECT id, record_json, phone_key FROM influencers ORDER BY id').all(),
+        followerHistory: snapshot.prepare('SELECT * FROM influencer_follower_history ORDER BY id').all(),
+        importBatches: snapshot.prepare('SELECT * FROM import_batches ORDER BY id').all()
+      };
+    } finally {
+      snapshot.close();
+    }
+  };
+  const stateBefore = readState();
+  const backupsBefore = new Set((await readdir(join(tempDir, 'backups'))).filter((name) => name.endsWith('.sqlite')));
+
+  try {
+    const failedImport = await importFile(importBody([
+      {
+        Name: 'Synthetic Atomic Existing Creator',
+        'Username I': 'atomic_existing_creator',
+        'Followers Count I': '2000'
+      },
+      {
+        Name: 'Synthetic Atomic Failure Row N',
+        'Username I': 'atomic_failure_row_n'
+      }
+    ], 'atomic-failure.csv'), { confirmAllNew: true });
+    assert.equal(failedImport.status, 500, JSON.stringify(failedImport.body));
+    assert.deepEqual(readState(), stateBefore, 'a failed batch must not persist records, follower history, or its batch row');
+
+    const newBackups = (await readdir(join(tempDir, 'backups')))
+      .filter((name) => name.endsWith('.sqlite') && !backupsBefore.has(name));
+    assert.ok(newBackups.length > 0, 'the importer must create its automatic backup before applying rows');
+    const backup = new DatabaseSync(join(tempDir, 'backups', newBackups[0]), { readOnly: true });
+    try {
+      assert.deepEqual(
+        backup.prepare('SELECT id, record_json, phone_key FROM influencers ORDER BY id').all(),
+        stateBefore.influencers,
+        'the backup must contain the complete pre-import state'
+      );
+      assert.equal(backup.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+    } finally {
+      backup.close();
+    }
+  } finally {
+    const cleanup = db();
+    try { cleanup.exec('DROP TRIGGER IF EXISTS fail_atomic_import_row_n'); }
+    finally { cleanup.close(); }
   }
 });
 
