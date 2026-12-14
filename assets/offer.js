@@ -255,8 +255,21 @@ function addChip(parent, label, value, icon = '') {
   parent.append(chip);
 }
 
+function isRyfaqOffer(result) {
+  const brand = result.brand && typeof result.brand === 'object' ? result.brand : {};
+  const brandId = String(brand.id || result.brandId || '').trim().toLowerCase();
+  if (brandId === 'ryfaq') return true;
+  if (brandId === 'fkretk') return false;
+  return [brand.nameAr, brand.nameEn, result.clientName, result.companyName, result.offerName]
+    .some((value) => {
+      const identity = String(value || '').normalize('NFKC').trim().toLowerCase();
+      return identity.includes('رفاق') || /(^|[^a-z0-9])ryfaq($|[^a-z0-9])/i.test(identity);
+    });
+}
+
 function updateBrand(result) {
   const brand = result.brand || {};
+  document.documentElement.dataset.offerBrand = isRyfaqOffer(result) ? 'ryfaq' : 'default';
   const logo = document.querySelector('#offer-logo');
   const logoFrame = document.querySelector('#offer-logo-frame');
   const brandName = language === 'en' ? brand.nameEn : brand.nameAr;

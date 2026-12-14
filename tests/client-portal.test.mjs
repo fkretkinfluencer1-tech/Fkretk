@@ -452,6 +452,102 @@ const deliveryCampaign = (await mustCall('/api/campaigns', {
   }
 })).campaign;
 
+test('Ryfaq offer colors apply to all modes without changing Fikratak offers', async () => {
+  const catalogIds = [];
+  const presentationIds = [];
+  let browser;
+  try {
+    const createCatalog = async (brandId, clientName) => {
+      const created = await mustCall('/api/client-catalogs', {
+        method: 'POST',
+        body: {
+          brandId, clientName, companyName: 'Ryfaq client', offerName: 'Ryfaq offer',
+          offerStatus: 'published', offerType: 'prospective',
+          influencerIds: [influencerIds[0]], showCompanyWork: false, workVideoIds: []
+        }
+      });
+      catalogIds.push(created.catalog.id);
+      return created;
+    };
+    const ryfaqCatalog = await createCatalog('ryfaq', 'رفاق');
+    const otherBrandCatalog = await createCatalog('fkretk', 'Ryfaq partner');
+    const createPresentation = async (campaignId, presentationMode, influencerId, fields) => {
+      const created = await mustCall(`/api/campaigns/${campaignId}/presentations`, {
+        method: 'POST',
+        body: {
+          brandId: 'ryfaq', clientName: 'رفاق', clientCompany: 'Ryfaq client',
+          presentationMode, influencerIds: [influencerId], fields,
+          displayOptions: {
+            showInfluencerDetails: true, showSocialAccounts: true, showFollowers: true,
+            showAdditionalDetails: true, showCompanyWork: false
+          },
+          companyWorkVideoIds: [], videoReferences: []
+        }
+      });
+      presentationIds.push({ campaignId, id: created.id });
+      return created;
+    };
+    const ryfaqVisit = await createPresentation(
+      visitCampaign.id, 'visits', influencerIds[0], ['name', 'visitDate', 'visitTime', 'visitCity', 'visitBranch']
+    );
+    const ryfaqDelivery = await createPresentation(
+      deliveryCampaign.id, 'delivery', influencerIds[1],
+      ['name', 'recipientName', 'deliveryAddress', 'giftDetails', 'orderDetails']
+    );
+
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const assertRyfaqTheme = async (url, contentSelector) => {
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await page.locator(contentSelector).waitFor();
+      const theme = await page.evaluate(() => ({
+        brand: document.documentElement.dataset.offerBrand,
+        primary: getComputedStyle(document.documentElement).getPropertyValue('--brand-primary').trim(),
+        surface: getComputedStyle(document.documentElement).getPropertyValue('--offer-surface').trim(),
+        hero: getComputedStyle(document.querySelector('.offer-hero')).backgroundImage
+      }));
+      assert.equal(theme.brand, 'ryfaq');
+      assert.equal(theme.primary, '#427E60');
+      assert.equal(theme.surface, '#FFFFFF');
+      assert.match(theme.hero, /66, 126, 96/);
+      await page.locator('#offer-theme-toggle').click();
+      const darkTheme = await page.evaluate(() => ({
+        theme: document.body.dataset.theme,
+        brand: getComputedStyle(document.documentElement).getPropertyValue('--brand-primary').trim(),
+        surface: getComputedStyle(document.documentElement).getPropertyValue('--offer-surface').trim()
+      }));
+      assert.deepEqual(darkTheme, { theme: 'dark', brand: '#427E60', surface: '#18271E' });
+      await page.locator('#offer-theme-toggle').click();
+    };
+
+    await assertRyfaqTheme(`${baseUrl}/offer/${ryfaqCatalog.url.split('/').at(-1)}`, '.offer-grid');
+    assert.equal(await page.locator('.offer-button-primary').evaluate((button) =>
+      getComputedStyle(button).backgroundColor), 'rgb(66, 126, 96)');
+
+    await assertRyfaqTheme(new URL(ryfaqVisit.url, baseUrl).href, '.offer-timeline');
+    assert.equal(await page.locator('.offer-day-title').first().evaluate((title) =>
+      getComputedStyle(title).color), 'rgb(66, 126, 96)');
+
+    await assertRyfaqTheme(new URL(ryfaqDelivery.url, baseUrl).href, '.offer-delivery-grid');
+    assert.equal(await page.locator('.offer-copy').first().evaluate((button) =>
+      getComputedStyle(button).backgroundColor), 'rgb(66, 126, 96)');
+
+    await page.goto(`${baseUrl}/offer/${otherBrandCatalog.url.split('/').at(-1)}`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.offer-grid').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-offer-brand'), 'default');
+    assert.equal(await page.locator('html').evaluate((root) =>
+      getComputedStyle(root).getPropertyValue('--brand-primary').trim()), '#21689E');
+  } finally {
+    if (browser) await browser.close();
+    for (const { campaignId, id } of presentationIds) {
+      await mustCall(`/api/campaigns/${campaignId}/presentations/${id}`, { method: 'DELETE' });
+    }
+    for (const id of catalogIds) {
+      await mustCall(`/api/client-catalogs/${id}`, { method: 'DELETE' });
+    }
+  }
+});
+
 test('removed client portal pages and APIs stay unavailable without affecting public previews', async () => {
   const portalPage = await fetch(`${baseUrl}/portal`);
   assert.equal(portalPage.status, 410);

@@ -513,3 +513,172 @@ body::before { opacity:.12; background-image:radial-gradient(rgba(45,130,196,.22
   .offer-theme-toggle,.offer-day-indicator,.offer-portfolio-play-icon { transition:none; }
   .offer-portfolio-play-icon { transform:translate(-50%,-50%); }
 }
+
+:root[data-offer-brand="ryfaq"] {
+  --offer-blue:#427E60;
+  --offer-orange:#427E60;
+  --fk-page:#F7FAF8;
+  --fk-surface:#FFFFFF;
+  --fk-surface-2:#F7FAF8;
+  --fk-ink:#26382D;
+  --fk-text-subtle:#5C6B61;
+  --fk-line:#E6ECE8;
+  --brand-primary:#427E60;
+  --brand-primary-hover:#35664E;
+  --fk-shadow-md:0 12px 32px rgba(27,61,41,.08);
+  --offer-page:#F7FAF8;
+  --offer-surface:#FFFFFF;
+  --offer-surface-2:#F7FAF8;
+  --offer-ink:#26382D;
+  --offer-muted:#5C6B61;
+  --offer-line:#E6ECE8;
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] {
+  --fk-page:#111D17;
+  --fk-surface:#18271E;
+  --fk-surface-2:#203229;
+  --fk-ink:#EDF5EF;
+  --fk-text-subtle:#B5C4B9;
+  --fk-line:rgba(255,255,255,.12);
+  --brand-primary:#427E60;
+  --brand-primary-hover:#35664E;
+  --fk-shadow-md:0 12px 32px rgba(0,0,0,.24);
+  --offer-page:#111D17;
+  --offer-surface:#18271E;
+  --offer-surface-2:#203229;
+  --offer-ink:#EDF5EF;
+  --offer-muted:#B5C4B9;
+  --offer-line:rgba(255,255,255,.12);
+}
+:root[data-offer-brand="ryfaq"] body {
+  background:
+    radial-gradient(820px 460px at 88% 0%,rgba(66,126,96,.08),transparent 68%),
+    radial-gradient(520px 360px at 12% 40%,rgba(66,126,96,.04),transparent 72%),
+    var(--offer-page);
+}
+:root[data-offer-brand="ryfaq"] body::before {
+  background-image:radial-gradient(rgba(66,126,96,.14) .65px,transparent .65px);
+}
+:root[data-offer-brand="ryfaq"] .offer-hero {
+  background:
+    radial-gradient(ellipse at 92% 10%,rgba(255,255,255,.14),transparent 34%),
+    radial-gradient(ellipse at 7% 93%,rgba(66,126,96,.22),transparent 42%),
+    linear-gradient(125deg,#35664E 0%,#427E60 62%,#538A6C 100%);
+  box-shadow:0 22px 54px rgba(27,61,41,.18);
+}
+:root[data-offer-brand="ryfaq"] .offer-hero .eyebrow { color:#DDECE1; }
+:root[data-offer-brand="ryfaq"] .offer-theme-toggle {
+  border-color:rgba(255,255,255,.36);
+  background:rgba(255,255,255,.14);
+}
+:root[data-offer-brand="ryfaq"] .offer-theme-toggle:hover { background:rgba(255,255,255,.24); }
+:root[data-offer-brand="ryfaq"] .offer-stat { border-color:var(--offer-line); background:var(--offer-surface); }
+:root[data-offer-brand="ryfaq"] .offer-stat strong,
+:root[data-offer-brand="ryfaq"] .offer-account,
+:root[data-offer-brand="ryfaq"] .offer-chip-icon,
+:root[data-offer-brand="ryfaq"] .offer-detail-icon,
+:root[data-offer-brand="ryfaq"] .offer-detail-row a,
+:root[data-offer-brand="ryfaq"] .offer-social-handle,
+:root[data-offer-brand="ryfaq"] .offer-day-title,
+:root[data-offer-brand="ryfaq"] .offer-time,
+:root[data-offer-brand="ryfaq"] .offer-video-fallback { color:#427E60; }
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-stat strong,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-account,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-chip-icon,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-detail-icon,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-detail-row a,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-social-handle,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-day-title,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-time,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-video-fallback { color:#A9CDB5; }
+:root[data-offer-brand="ryfaq"] .offer-banner-instagram,
+:root[data-offer-brand="ryfaq"] .offer-banner-tiktok,
+:root[data-offer-brand="ryfaq"] .offer-banner-snapchat {
+  background:linear-gradient(120deg,#35664E,#427E60 58%,#6B9A7F);
+}
+:root[data-offer-brand="ryfaq"] .offer-platform-instagram { background:#427E60; }
+:root[data-offer-brand="ryfaq"] .offer-platform-tiktok { background:#35664E; }
+:root[data-offer-brand="ryfaq"] .offer-platform-snapchat { color:#FFFFFF; background:#6B9A7F; }
+:root[data-offer-brand="ryfaq"] .fk-badge-success,
+:root[data-offer-brand="ryfaq"] .fk-badge-info {
+  border:1px solid rgba(66,126,96,.25); color:#35664E; background:rgba(66,126,96,.10);
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .fk-badge-success,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .fk-badge-info {
+  border-color:rgba(169,205,181,.28); color:#CDE2D2; background:rgba(66,126,96,.2);
+}
+:root[data-offer-brand="ryfaq"] .offer-button-primary {
+  color:#FFFFFF; background:#427E60;
+}
+:root[data-offer-brand="ryfaq"] .offer-button-primary:hover,
+:root[data-offer-brand="ryfaq"] .offer-button-primary.active { background:#35664E; }
+:root[data-offer-brand="ryfaq"] .offer-button-secondary {
+  border-color:#E6ECE8; color:#526258; background:#F7FAF8;
+}
+:root[data-offer-brand="ryfaq"] .offer-button-secondary:hover,
+:root[data-offer-brand="ryfaq"] .offer-button-secondary.active {
+  border-color:rgba(66,126,96,.25); color:#35664E; background:rgba(66,126,96,.08);
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-button-secondary,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-button-undo {
+  border-color:rgba(255,255,255,.14); color:#D5E2D8; background:#203229;
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-button-secondary:hover,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-button-secondary.active {
+  border-color:rgba(169,205,181,.3); color:#E4F0E7; background:rgba(66,126,96,.2);
+}
+:root[data-offer-brand="ryfaq"] .offer-decision-state.accepted,
+:root[data-offer-brand="ryfaq"] .offer-status.confirmed,
+:root[data-offer-brand="ryfaq"] .offer-status.decision.accepted {
+  border-color:rgba(66,126,96,.25); color:#35664E; background:rgba(66,126,96,.10);
+}
+:root[data-offer-brand="ryfaq"] .offer-decision-state.rejected,
+:root[data-offer-brand="ryfaq"] .offer-status.cancelled,
+:root[data-offer-brand="ryfaq"] .offer-status.not-done,
+:root[data-offer-brand="ryfaq"] .offer-status.decision.rejected {
+  border-color:#E6ECE8; color:#5C6B61; background:#F7FAF8;
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-decision-state.accepted,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-status.confirmed,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-status.decision.accepted {
+  border-color:rgba(169,205,181,.28); color:#CDE2D2; background:rgba(66,126,96,.2);
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-decision-state.rejected,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-status.cancelled,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-status.not-done,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-status.decision.rejected {
+  border-color:rgba(255,255,255,.14); color:#C2CEC5; background:#203229;
+}
+:root[data-offer-brand="ryfaq"] .offer-summary-count.accepted strong { color:#427E60; }
+:root[data-offer-brand="ryfaq"] .offer-progress-track span { background:#427E60; }
+:root[data-offer-brand="ryfaq"] .offer-summary-count.rejected strong { color:#68766C; }
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-summary-count.accepted strong { color:#A9CDB5; }
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-summary-count.rejected strong { color:#B5C4B9; }
+:root[data-offer-brand="ryfaq"] .offer-copy-block,
+:root[data-offer-brand="ryfaq"] .offer-gift-block {
+  border-color:rgba(66,126,96,.25); background:rgba(66,126,96,.08);
+}
+:root[data-offer-brand="ryfaq"] .offer-copy-block h3,
+:root[data-offer-brand="ryfaq"] .offer-gift-block h3 { color:#35664E; }
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-copy-block,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-gift-block {
+  border-color:rgba(169,205,181,.24); background:rgba(66,126,96,.14);
+}
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-copy-block h3,
+:root[data-theme="dark"][data-offer-brand="ryfaq"] .offer-gift-block h3 { color:#CDE2D2; }
+:root[data-offer-brand="ryfaq"] .offer-copy {
+  border:1px solid #427E60; color:#FFFFFF; background:#427E60;
+}
+:root[data-offer-brand="ryfaq"] .offer-copy:hover { background:#35664E; }
+:root[data-offer-brand="ryfaq"] .offer-footer { color:#F1F7F2; background:#35664E; }
+:root[data-offer-brand="ryfaq"] .offer-toast {
+  border-color:rgba(66,126,96,.25); color:#35664E; background:rgba(66,126,96,.10);
+}
+:root[data-offer-brand="ryfaq"] .offer-portfolio-section {
+  background:linear-gradient(135deg,var(--offer-surface),rgba(66,126,96,.08));
+}
+:root[data-offer-brand="ryfaq"] .offer-portfolio-play {
+  background:#35664E;
+}
+:root[data-offer-brand="ryfaq"] .offer-portfolio-play-icon { background:rgba(53,102,78,.78); }
+:root[data-offer-brand="ryfaq"] :focus-visible { outline-color:#427E60; }
