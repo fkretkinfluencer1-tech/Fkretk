@@ -38,6 +38,7 @@ const files = [
   'scripts/backup-offsite.sh',
   'scripts/restore-offsite.sh',
   'data-access/sqlite.mjs',
+  'data-access/async-lock.mjs',
   'data-access/base-schema.mjs',
   'data-access/xlsx-workbook.mjs',
   'data-access/visit-schedule-state.mjs',
