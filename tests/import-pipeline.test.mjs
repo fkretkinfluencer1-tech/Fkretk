@@ -238,7 +238,7 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
     Number: '0555010789',
     'Username I': 'phone_match_old',
     Interests: 'Food, Travel'
-  }], 'phone-match-seed.csv'));
+  }], 'phone-match-seed.csv'), { confirmAllNew: true });
   assert.equal(phoneMatchSeed.body.created, 1);
   const phoneMatchImport = await importFile(importBody([{
     Name: 'Synthetic Phone Match Creator',
