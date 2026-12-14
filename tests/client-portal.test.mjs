@@ -1639,7 +1639,7 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     await page.locator('.card').first().waitFor();
     assert.equal(await page.locator('#creator-search').count(), 0);
     assert.equal(await page.locator('.filter-toolbar, #creator-filters').count(), 0);
-    assert.equal((await page.locator('#company-identity').textContent()).trim(), `عرض مُعدّ خصيصاً لـ ${clientName}`);
+    assert.equal((await page.locator('#company-identity').textContent()).trim(), `مُعدّ خصيصًا لـ ${clientName}`);
     assert.match(await page.locator('#decision-progress-label').textContent(), /٪|%/);
     assert.equal(await page.locator('.decision-progress').getAttribute('aria-valuenow'), '0');
     assert.equal(await page.locator('.card').count(), 3);
@@ -1673,7 +1673,7 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
     await page.locator('#offer-language-toggle').click();
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
-    assert.equal((await page.locator('#company-identity').textContent()).trim(), `Prepared especially for ${clientName}`);
+    assert.equal((await page.locator('#company-identity').textContent()).trim(), `Prepared for ${clientName}`);
     await assertNoHorizontalOverflow();
 
     for (const width of [768, 375, 390]) {
@@ -2253,11 +2253,14 @@ test('username sheets preview read-only matches across profile fields and safely
       name: 'unmatched-ui.csv', mimeType: 'text/csv',
       buffer: Buffer.from('Username\nmissing_from_ui', 'utf8')
     });
-    await page.locator('#catalog-import-preview').getByText(/1 غير موجود/).waitFor();
+    const catalogPreview = page.locator('#catalog-import-preview');
+    await catalogPreview.getByText(/غير الموجود: 1/).waitFor();
     assert.deepEqual(previewResponses, [{ pathname: '/api/client-catalogs/usernames-preview', status: 200 }]);
     await page.locator('.catalog-import-unmatched').getByText('missing_from_ui').waitFor();
+    await page.locator('#app-language-toggle').click();
+    await catalogPreview.getByText(/not found: 1/).waitFor();
     const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: /تنزيل اليوزرات غير الموجودة \(1\)/ }).click();
+    await page.getByRole('button', { name: /Download unmatched usernames \(1\)/ }).click();
     assert.equal((await downloadPromise).suggestedFilename(), 'usernames-not-found.csv');
     await page.close();
   } finally {

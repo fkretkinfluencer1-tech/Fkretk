@@ -19,9 +19,12 @@ test('known cities and combined categories localize in both directions', async (
   assert.equal(displayValue('Geda', 'ar'), 'جدة');
   assert.equal(displayValue('Geda', 'en'), 'Jeddah');
   assert.equal(displayValue('Geda, Saudi Arabia', 'en'), 'Jeddah, Saudi Arabia');
-  assert.equal(displayValue('Beauty, Lifestyle', 'ar'), 'جمال وأسلوب حياة');
-  assert.equal(displayValue('Restaurants & Coverage', 'ar'), 'مطاعم وتغطيات');
+  assert.equal(displayValue('Beauty, Lifestyle', 'ar'), 'الجمال ونمط الحياة');
+  assert.equal(displayValue('Restaurants & Coverage', 'ar'), 'المطاعم والتغطيات');
   assert.equal(displayValue('الدمام', 'en'), 'Dammam');
   assert.equal(displayValue('جمال وأسلوب حياة', 'en'), 'Beauty, Lifestyle');
+  assert.equal(displayValue('الجمال، نمط الحياة', 'en'), 'Beauty, Lifestyle');
+  assert.equal(displayValue('Mid', 'ar'), 'متوسط');
+  assert.equal(displayValue('ميد', 'en'), 'Mid');
   assert.equal(displayValue('Unlisted place', 'ar'), 'Unlisted place');
 });

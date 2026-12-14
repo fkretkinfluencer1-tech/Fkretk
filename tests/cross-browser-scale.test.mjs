@@ -569,7 +569,7 @@ test('all browser engines render public and internal pages with 3000 synthetic i
           await page.locator('.visit-schedule').waitFor({ state: 'visible' });
           await page.waitForLoadState('networkidle');
           assert.equal(await page.locator('body').getAttribute('data-theme'), theme);
-          assert.match(await page.locator('#header-label').textContent(), /جدول زيارات|Visit schedule/);
+          assert.match(await page.locator('#header-label').textContent(), /جدول الزيارات|Visit schedule/);
           if (process.env.FIKRATAK_SCREENSHOT_DIR && engine.name === 'Chromium' && width === 1440) {
             await page.screenshot({
               path: join(process.env.FIKRATAK_SCREENSHOT_DIR, `visits-${theme}.png`),

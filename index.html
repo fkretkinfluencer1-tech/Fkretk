@@ -15,7 +15,7 @@
   <div class="auth-shell" id="auth-screen">
     <div class="auth-floating-tools" aria-label="إعدادات العرض">
       <button class="auth-icon-toggle" id="auth-language-toggle" type="button" aria-label="تغيير اللغة" title="تغيير اللغة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg></button>
-      <button class="auth-icon-toggle" id="auth-theme-toggle" type="button" aria-label="الوضع الداكن" title="الوضع الداكن" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg></button>
+      <button class="auth-icon-toggle" id="auth-theme-toggle" type="button" aria-label="تفعيل الوضع الداكن" title="تفعيل الوضع الداكن" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg></button>
     </div>
     <main class="auth-main">
       <section class="auth-copy">
@@ -90,8 +90,8 @@
         <div class="sidebar-scroll">
           <nav class="section-tabs" aria-label="أقسام النظام">
             <div class="sidebar-nav-group">
-              <p class="sidebar-section-label" role="presentation">إدارة المعلنين</p>
-              <button class="section-tab" id="lookup-tab" type="button" role="tab" aria-controls="lookup-section" aria-selected="false" title="استعراض المعلن"><span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span>استعراض المعلن</span></button>
+              <p class="sidebar-section-label" role="presentation">إدارة المؤثرين</p>
+              <button class="section-tab" id="lookup-tab" type="button" role="tab" aria-controls="lookup-section" aria-selected="false" title="استعراض المؤثر"><span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span>استعراض المؤثر</span></button>
               <button class="section-tab" id="client-prep-tab" type="button" role="tab" aria-controls="client-prep-section" aria-selected="false" title="تجهيز عروض العملاء" hidden><span class="sidebar-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3 11 18-5-5 18-4-8-9-5Z"/><path d="m12 16 4-4"/></svg></span><span>تجهيز عروض العملاء</span></button>
             </div>
             <div class="sidebar-nav-group">
@@ -162,12 +162,12 @@
       <section class="workspace section-panel" id="campaigns-section" role="tabpanel" aria-labelledby="campaigns-tab" aria-label="إدارة الحملات" hidden>
         <div class="campaign-workspace">
           <section class="campaign-builder" id="campaign-builder-panel">
-            <h2 id="campaign-form-title">إنشاء كامبين</h2>
+            <h2 id="campaign-form-title">إنشاء حملة</h2>
             <p>سجّل بيانات الاتفاق، ثم حدّد المواعيد الفعلية عند توفرها. يمكن حفظ الزيارات دون موعد واستكمال جدولتها لاحقًا.</p>
             <p class="form-help">رمز QR اختياري. فتحه لا يسجل أي إجراء؛ يلزم تسجيل الدخول والتأكيد يدويًا.</p>
             <form id="campaign-form">
               <div class="campaign-form-grid">
-                <div class="form-field"><label for="campaign-name">اسم الكامبين</label><input id="campaign-name" name="campaignName" maxlength="150" required></div>
+                <div class="form-field"><label for="campaign-name">اسم الحملة</label><input id="campaign-name" name="campaignName" maxlength="150" required></div>
                 <div class="form-field"><label for="campaign-company">اسم الشركة</label><input id="campaign-company" name="companyName" maxlength="150" required></div>
                 <div class="form-field"><label for="campaign-service-type">نوع الخدمة</label><select id="campaign-service-type" name="serviceType" required><option value="ugc">UGC</option><option value="influencer">مؤثر</option><option value="mix">مزيج</option></select></div>
                 <div class="form-field"><label for="campaign-type">طريقة التنفيذ</label><select id="campaign-type" name="campaignType" required><option value="visit">زيارة</option><option value="delivery">توصيل</option><option value="mix">ميكس — مسار واحد لكل مؤثر</option></select></div>
@@ -196,7 +196,7 @@
                 <div class="campaign-target-config" id="campaign-target-config"></div>
               </div>
               <div class="row-actions campaign-form-actions">
-                <button class="button button-primary" id="campaign-save-button" type="submit">حفظ الكامبين</button>
+                <button class="button button-primary" id="campaign-save-button" type="submit">حفظ الحملة</button>
                 <button class="button button-secondary" id="campaign-cancel-edit" type="button" hidden>إلغاء التعديل</button>
               </div>
             </form>
@@ -322,9 +322,9 @@
             <h2>من نحن | About FKRETK</h2>
             <p>فكرتك الرقمية هي شركة متخصصة في إدارة الحملات التسويقية عبر المؤثرين وصناع المحتوى داخل المملكة العربية السعودية وخارجها، وتقدم حلولاً متكاملة تساعد العلامات التجارية في بناء حضورها، الوصول إلى جمهورها المستهدف، وتنظيم الحملات التسويقية من الفكرة إلى التنفيذ والمتابعة.</p>
             <div class="about-hero-badges" aria-label="علامات الشركة">
-              <span>Influencer Marketing</span>
-              <span>Content Creators</span>
-              <span>Campaign Management</span>
+              <span>التسويق عبر المؤثرين</span>
+              <span>صنّاع المحتوى</span>
+              <span>إدارة الحملات</span>
             </div>
           </section>
 
@@ -382,7 +382,7 @@
               <li>تصنيفات المؤثرين حسب حجم الجمهور، مع مراجعة البيانات وتحديثها في النظام.</li>
               <li>إدارة معلومات الحسابات، أعداد المتابعين، الصور، الملفات، ومخرجات التوثيق المسجلة.</li>
               <li>اكتشاف الحسابات المتكررة ومراجعة جودة البيانات قبل اعتمادها في الحملات.</li>
-              <li>تنظيم المعلنين والعملاء، وبناء العروض التقديمية الخاصة بكل عميل داخل النظام.</li>
+              <li>تنظيم المؤثرين والعملاء، وبناء العروض التقديمية الخاصة بكل عميل داخل النظام.</li>
               <li>اختيار المؤثرين وإدارة قوائم الترشيح، مع دعم الحملات والتعاونات.</li>
               <li>إدارة المواعيد، الزيارات، التوصيل، البريفات، والملاحظات داخل سير العمل.</li>
               <li>استيراد البيانات وتصديرها، وإدارة صلاحيات المستخدمين والأدوار.</li>
@@ -518,11 +518,11 @@
           <p id="backup-status" class="dashboard-metric-note" role="status" aria-live="polite">جارٍ التحقق من النسخ الاحتياطية…</p>
           <button class="button button-secondary" id="backup-now-button" type="button">إنشاء نسخة الآن</button>
           <hr>
-          <h4>نسخة المعلنين Excel</h4>
+          <h4>نسخة Excel للمؤثرين</h4>
           <p class="dashboard-metric-note"><strong>الملف الثابت:</strong> <code id="influencer-excel-path">—</code></p>
           <p id="influencer-excel-status" class="dashboard-metric-note" role="status" aria-live="polite">جارٍ التحقق من نسخة Excel…</p>
           <p class="dashboard-metric-note"><strong>آخر تحديث ناجح:</strong> <span id="influencer-excel-last-success">لم يتم التحديث بعد.</span></p>
-          <p class="dashboard-metric-note"><strong>عدد المعلنين:</strong> <span id="influencer-excel-count">—</span></p>
+          <p class="dashboard-metric-note"><strong>عدد المؤثرين:</strong> <span id="influencer-excel-count">—</span></p>
           <button class="button button-secondary" id="influencer-excel-now-button" type="button">تحديث ملف Excel الآن</button>
         </section>
       </section>
@@ -593,7 +593,7 @@
         </div>
         <div class="table-wrap" id="table-wrap">
           <table>
-            <thead><tr><th class="database-selection-column"><input id="database-select-page" type="checkbox" aria-label="اختيار سجلات الصفحة الحالية"></th><th class="database-name-column">المعلن</th><th data-database-column="accounts">الحسابات</th><th data-database-column="tier">أعلى فئة متابعين</th><th data-database-column="details">تفاصيل وإجراءات</th></tr></thead>
+            <thead><tr><th class="database-selection-column"><input id="database-select-page" type="checkbox" aria-label="اختيار سجلات الصفحة الحالية"></th><th class="database-name-column">المؤثر</th><th data-database-column="accounts">الحسابات</th><th data-database-column="tier">أعلى فئة متابعين</th><th data-database-column="details">تفاصيل وإجراءات</th></tr></thead>
             <tbody id="influencer-rows"></tbody>
           </table>
         </div>
@@ -675,15 +675,15 @@
         </dialog>
       </section>
 
-      <section class="workspace section-panel" id="lookup-section" role="tabpanel" aria-labelledby="lookup-tab" aria-label="استعراض بيانات المعلن" hidden>
+      <section class="workspace section-panel" id="lookup-section" role="tabpanel" aria-labelledby="lookup-tab" aria-label="استعراض بيانات المؤثر" hidden>
         <div class="lookup-panel">
-          <h2 class="toolbar-title">استعراض المعلن</h2>
-          <p class="lookup-intro">ابحث برقم الهاتف أو اسم الحساب، وستظهر بيانات المعلن وحساباته وأعداد المتابعين المسجلة. الأعداد تعكس آخر تحديث محفوظ؛ يمكن تحديثها يدويًا أو باستيراد CSV مع تفعيل خيار المطابقة برقم الهاتف.</p>
+          <h2 class="toolbar-title">استعراض المؤثر</h2>
+          <p class="lookup-intro">ابحث برقم الهاتف أو اسم الحساب، وستظهر بيانات المؤثر وحساباته وأعداد المتابعين المسجلة. الأعداد تعكس آخر تحديث محفوظ؛ يمكن تحديثها يدويًا أو باستيراد CSV مع تفعيل خيار المطابقة برقم الهاتف.</p>
           <div class="lookup-search">
-            <input class="field-control" id="lookup-input" type="search" placeholder="اكتب رقم الهاتف أو اسم الحساب" aria-label="البحث عن معلن برقم الهاتف أو اسم الحساب">
+            <input class="field-control" id="lookup-input" type="search" placeholder="اكتب رقم الهاتف أو اسم الحساب" aria-label="البحث عن مؤثر برقم الهاتف أو اسم الحساب">
           </div>
           <div class="lookup-results" id="lookup-results" aria-live="polite"></div>
-          <div class="catalog-pagination" id="lookup-pagination" aria-label="صفحات نتائج استعراض المعلن"></div>
+          <div class="catalog-pagination" id="lookup-pagination" aria-label="صفحات نتائج استعراض المؤثر"></div>
         </div>
       </section>
       <section class="workspace section-panel" id="client-prep-section" role="tabpanel" aria-labelledby="client-prep-tab" aria-label="تجهيز عروض العملاء" hidden>
@@ -691,7 +691,7 @@
           <p class="notice notice-warning link-key-warning" id="link-key-warning" role="alert" hidden>مفتاح FIKRATAK_LINK_KEY غير مضبوط أو غير صالح؛ إنشاء الروابط الجديدة معطّل. اضبط مفتاحًا صالحًا ثم أعد تشغيل الخادم.</p>
           <section class="catalog-builder" id="catalog-builder-panel">
             <h2>إنشاء عرض عميل</h2>
-            <p>اختر المعلنين الذين تريد عرضهم لهذا العميل فقط. ستظهر في الصفحة الخارجية أسماؤهم وأعداد متابعيهم وروابط حساباتهم، دون تفاصيل قاعدة بياناتكم الداخلية.</p>
+            <p>اختر المؤثرين الذين تريد عرضهم لهذا العميل فقط. ستظهر في الصفحة الخارجية أسماؤهم وأعداد متابعيهم وروابط حساباتهم، دون تفاصيل قاعدة بياناتكم الداخلية.</p>
             <p class="form-help">اختيار المؤثرين هنا يجهّز عرضًا فقط؛ لا ينشئ حملة أو يغيّر حالة عملهم الداخلية. قرارات العميل تُسجّل في العرض منفصلة عن حالة التشغيل.</p>
             <p class="form-help">ملاحظة: الرابط يعمل محليًا على هذا الجهاز حاليًا. إتاحته للعميل عن بُعد تحتاج استضافة آمنة عبر HTTPS.</p>
             <div class="catalog-form-fields">
@@ -719,8 +719,8 @@
                     <div class="catalog-choice-group" role="group" aria-labelledby="catalog-type-heading">
                       <h4 id="catalog-type-heading">نوع العرض</h4>
                       <div class="catalog-brand-cards catalog-type-cards" aria-label="اختر نوع العرض">
-                        <button type="button" class="catalog-choice-card selected" data-catalog-type="prospective" aria-pressed="true"><strong>عميل محتمل</strong><span>اختيار معلنين مع قرار قبول أو رفض</span></button>
-                        <button type="button" class="catalog-choice-card" data-catalog-type="visits" aria-pressed="false"><strong>عميل زيارات</strong><span>مواعيد الزيارة لكل معلن</span></button>
+                        <button type="button" class="catalog-choice-card selected" data-catalog-type="prospective" aria-pressed="true"><strong>عميل محتمل</strong><span>اختيار مؤثرين مع قرار قبول أو رفض</span></button>
+                        <button type="button" class="catalog-choice-card" data-catalog-type="visits" aria-pressed="false"><strong>عميل زيارات</strong><span>مواعيد الزيارة لكل مؤثر</span></button>
                         <button type="button" class="catalog-choice-card" data-catalog-type="delivery" aria-pressed="false"><strong>عميل توصيل</strong><span>بيانات العنوان والهدية</span></button>
                       </div>
                     </div>
@@ -742,30 +742,30 @@
                     <p class="form-help" id="catalog-expires-help">يظل الرابط صالحًا حتى نهاية التاريخ المحدد بتوقيت UTC. اتركه فارغًا بلا انتهاء.</p>
                   </section>
                   <section class="catalog-editor-section" aria-labelledby="catalog-influencers-heading">
-                    <div class="catalog-section-heading"><div><h3 id="catalog-influencers-heading">المعلنون</h3><p>اختر يدويًا من قاعدة البيانات أو ارفع الشيت الموحد. المعاينة لا تنشئ معلنًا ولا تعدّل سجله.</p></div></div>
+                    <div class="catalog-section-heading"><div><h3 id="catalog-influencers-heading">المؤثرون</h3><p>اختر يدويًا من قاعدة البيانات أو ارفع الملف الموحد. المعاينة لا تنشئ مؤثرًا ولا تعدّل سجله.</p></div></div>
                     <div class="catalog-picker">
-                      <input class="field-control" id="catalog-search" type="search" placeholder="ابحث عن معلن بالاسم أو الحساب" aria-label="البحث عن معلن">
+                      <input class="field-control" id="catalog-search" type="search" placeholder="ابحث عن مؤثر بالاسم أو الحساب" aria-label="البحث عن مؤثر">
                       <div class="catalog-form-fields">
                         <label class="form-field">المنصة الرئيسية<select id="catalog-platform-filter" class="field-control"><option value="">كل المنصات</option><option>Instagram</option><option>TikTok</option><option>Snapchat</option></select></label>
                         <label class="form-field">المدينة<select id="catalog-city-filter" class="field-control"><option value="">كل المدن</option></select></label>
                         <label class="form-field">الاهتمامات<select id="catalog-classification-filter" class="field-control"><option value="">كل الاهتمامات</option></select></label>
                       </div>
-                      <div class="catalog-picker-meta"><span id="catalog-selection-count">لم يتم اختيار معلنين</span><button class="button button-quiet" id="catalog-candidate-count" type="button" aria-controls="catalog-candidates"></button></div>
-                      <div class="catalog-selected" id="catalog-selected" aria-label="المعلنون المضافون للعرض" aria-live="polite"></div>
+                      <div class="catalog-picker-meta"><span id="catalog-selection-count">لم يتم اختيار مؤثرين</span><button class="button button-quiet" id="catalog-candidate-count" type="button" aria-controls="catalog-candidates"></button></div>
+                      <div class="catalog-selected" id="catalog-selected" aria-label="المؤثرون المضافون للعرض" aria-live="polite"></div>
                       <div class="catalog-selection-tools">
                         <button class="button button-secondary" id="catalog-select-page" type="button">إضافة نتائج هذه الصفحة</button>
                         <button class="button button-secondary" id="catalog-clear-selection" type="button">مسح الاختيار</button>
-                        <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل قالب الشيت الموحد</button>
+                        <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل قالب الملف الموحد</button>
                         <button class="button button-secondary" id="catalog-excel-button" type="button">رفع XLSX أو CSV</button>
                         <input id="catalog-excel-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
                       </div>
                       <section id="catalog-import-preview" class="notice hidden" aria-live="polite"></section>
-                      <div class="catalog-pagination" id="catalog-pagination" aria-label="صفحات نتائج المعلنين"></div>
+                      <div class="catalog-pagination" id="catalog-pagination" aria-label="صفحات نتائج المؤثرين"></div>
                       <div class="catalog-manual-select">
                         <input class="field-control" id="catalog-manual-name" type="text" placeholder="أو ابحث عن اسم/حساب لإضافته">
                         <button class="button button-secondary" id="catalog-manual-add" type="button">إضافة</button>
                       </div>
-                      <div class="catalog-candidates" id="catalog-candidates" tabindex="0" aria-label="نتائج المعلنين"></div>
+                      <div class="catalog-candidates" id="catalog-candidates" tabindex="0" aria-label="نتائج المؤثرين"></div>
                     </div>
                   </section>
                   <section class="catalog-editor-section" aria-labelledby="catalog-type-details-heading">
@@ -796,10 +796,10 @@
                 <aside class="catalog-summary" aria-labelledby="catalog-summary-heading">
                   <h3 id="catalog-summary-heading">ملخص العرض</h3>
                   <dl>
-                    <div><dt>المعلنون المختارون</dt><dd id="catalog-summary-selected">0</dd></div>
+                    <div><dt>المؤثرون المختارون</dt><dd id="catalog-summary-selected">0</dd></div>
                     <div><dt>المجدولون</dt><dd id="catalog-summary-scheduled">—</dd></div>
                     <div><dt>غير المجدولين</dt><dd id="catalog-summary-unscheduled">—</dd></div>
-                    <div><dt>الناقص قبل النشر</dt><dd id="catalog-summary-missing">اسم البراند، معلن واحد على الأقل</dd></div>
+                    <div><dt>الناقص قبل النشر</dt><dd id="catalog-summary-missing">اسم البراند، مؤثر واحد على الأقل</dd></div>
                   </dl>
                 </aside>
               </div>
@@ -813,7 +813,7 @@
           </section>
           <section class="catalog-list-panel">
             <h2>عروض العملاء</h2>
-            <p>راجع قرارات العملاء وأسماء المعلنين المقبولين. إدارة الروابط وإنشاء العروض متاحة للمدير فقط.</p>
+            <p>راجع قرارات العملاء وأسماء المؤثرين المقبولين. إدارة الروابط وإنشاء العروض متاحة للمدير فقط.</p>
             <div class="catalog-list" id="catalog-list"></div>
           </section>
         </div>
@@ -832,12 +832,12 @@
   </dialog>
   <dialog id="influencer-qr-dialog" class="follower-update-dialog" aria-labelledby="influencer-qr-title">
     <div class="dialog-header">
-      <h2 id="influencer-qr-title">QR Code للمعلن</h2>
+      <h2 id="influencer-qr-title">رمز QR للمؤثر</h2>
       <button class="icon-button" id="close-influencer-qr" type="button" aria-label="إغلاق">×</button>
     </div>
     <div class="dialog-body influencer-qr-dialog-body">
       <strong id="influencer-qr-name"></strong>
-      <img id="influencer-qr-image" alt="QR Code للمعلن" hidden>
+      <img id="influencer-qr-image" alt="رمز QR للمؤثر" hidden>
       <div class="form-help" id="influencer-qr-meta"></div>
       <input class="field-control" id="influencer-qr-url" readonly dir="ltr" aria-label="رابط QR الدائم">
       <form id="influencer-qr-reissue-form" hidden>
@@ -887,12 +887,12 @@
     </form>
   </dialog>
   <dialog id="status-history-dialog" class="follower-update-dialog" aria-labelledby="status-history-title">
-    <div class="dialog-header"><h2 id="status-history-title">سجل حالة المعلن</h2><button class="icon-button" id="close-status-history" type="button" aria-label="إغلاق"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="/assets/icons/sprite.svg#close"></use></svg></button></div>
+    <div class="dialog-header"><h2 id="status-history-title">سجل حالة المؤثر</h2><button class="icon-button" id="close-status-history" type="button" aria-label="إغلاق"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="/assets/icons/sprite.svg#close"></use></svg></button></div>
     <div class="dialog-body"><ol class="governance-history" id="status-history-list" aria-live="polite"></ol></div>
     <div class="dialog-footer"><button class="button button-secondary" id="done-status-history" type="button">تم</button></div>
   </dialog>
   <dialog id="advertiser-notes-dialog" class="follower-update-dialog" aria-labelledby="advertiser-notes-title">
-    <div class="dialog-header"><h2 id="advertiser-notes-title">Advertiser Notes</h2><button class="icon-button" id="close-advertiser-notes" type="button" aria-label="إغلاق"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="/assets/icons/sprite.svg#close"></use></svg></button></div>
+    <div class="dialog-header"><h2 id="advertiser-notes-title">ملاحظات المؤثر</h2><button class="icon-button" id="close-advertiser-notes" type="button" aria-label="إغلاق"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><use href="/assets/icons/sprite.svg#close"></use></svg></button></div>
     <div class="dialog-body">
       <form id="advertiser-note-form">
         <label class="form-field"><span id="advertiser-note-label">ملاحظة داخلية جديدة</span><textarea id="advertiser-note-input" rows="4" maxlength="5000" required></textarea></label>
@@ -1045,6 +1045,22 @@
     const THEME_KEY = 'fikratak.theme';
     const LANGUAGE_KEY = 'fikratak.language';
     const ENGLISH = {
+      'تتضمن الاختيارات معلنًا أو قرارًا غير صالح.': 'The selection contains an invalid influencer or decision.',
+      'حالة المعلن غير صالحة.': 'Invalid influencer status.',
+      'سبب تحويل المعلن إلى Inactive مطلوب.': 'A reason is required to mark the influencer inactive.',
+      'ملاحظات المعلن متاحة للمدير والمحرر فقط.': 'Influencer notes are available to admins and editors only.',
+      'الوصول الجماعي إلى سجلات المعلنين متاح للمدير والمحرر فقط.': 'Bulk access to influencer records is available only to admins and editors.',
+      'ملاحظات المعلنين متاحة للمدير والمحرر فقط.': 'Influencer notes are available to admins and editors only.',
+      'ملاحظات المعلن تتجاوز 20000 حرف.': 'Influencer notes exceed 20,000 characters.',
+      'اسم المعلن يتجاوز 150 حرفًا.': 'Influencer name exceeds 150 characters.',
+      'الكامبين غير موجود.': 'Campaign not found.',
+      'العرض غير موجود لهذه الكامبين.': 'The presentation was not found for this campaign.',
+      'حدد مؤثرًا واحدًا على الأقل في قائمة الكامبين.': 'Select at least one influencer in the campaign list.',
+      'أدخل اسم الكامبين واسم الشركة (بحد أقصى 150 حرفًا لكل منهما).': 'Enter the campaign and company names (up to 150 characters each).',
+      'استعادة المعلن من الأرشيف.': 'Influencer restored from the archive.',
+      'نسخة Excel للمؤثرين': 'Influencer data workbook',
+      'رمز QR للمؤثر': 'Influencer QR code',
+      'تعذر عرض رمز QR للمؤثر.': 'Could not display the influencer QR code.',
       'سجل التعاون': 'Collaboration history',
       'تصفية حسب التعاون السابق': 'Filter by previous collaboration',
       'التعاون السابق: الكل': 'Previous collaboration: All',
@@ -1052,6 +1068,8 @@
       'لم يسبق التعاون': 'No previous collaboration',
       'تعاون سابق:': 'Previous collaboration:',
       'حملة': 'campaigns',
+      'الحملة': 'Campaign',
+      'الحملة غير متاحة': 'Campaign unavailable',
       'زيارة مؤكدة': 'confirmed visits',
       'سبق التعاون:': 'Collaborated before:',
       'مرة': 'times',
@@ -1124,15 +1142,15 @@
       'من نحن': 'About us',
       'من نحن | About FKRETK': 'About us | About FKRETK',
       'نظرة تعريفية على منصة فكرتك وفريق العمل.': 'An introduction to Fikratak and the team.',
-      'FKRETK نظام متخصص في إدارة وتنظيم عمليات التسويق عبر المؤثرين وصنّاع المحتوى. يساعد فريق العمل على تنظيم بيانات المعلنين والتعاونات والعروض، ومتابعة الحملات والنتائج من خلال منصة إدارية موحدة.': 'FKRETK is a platform for organizing influencer and content creator marketing. It helps teams manage advertiser information, collaborations and presentations, and follow campaigns and available results in one administrative workspace.',
+      'FKRETK نظام متخصص في إدارة وتنظيم عمليات التسويق عبر المؤثرين وصنّاع المحتوى. يساعد فريق العمل على تنظيم بيانات المؤثرين والتعاونات والعروض، ومتابعة الحملات والنتائج من خلال منصة إدارية موحدة.': 'FKRETK is a platform for organizing influencer and content creator marketing. It helps teams manage influencer records, collaborations, and presentations, and track campaigns and available results in one administrative workspace.',
       'إعداد فريق المؤثرين في شركة فكرتك الرقمية FKRETK': 'Prepared by the Influencer Team at FKRETK Digital',
       'تنفيذ:': 'Implementation:',
       'إشراف:': 'Supervision:',
       'تجربة الاستخدام:': 'User experience:',
       'إمكانات المنصة': 'Platform capabilities',
-      'تنظيم بيانات المعلنين وحساباتهم على المنصات، مع البحث والتصفية حسب المعلومات المتاحة.': 'Organize advertiser records and their platform accounts, with search and filtering by available information.',
-      'إدارة بيانات المعلنين وحساب كل منصة على حدة، مع البحث والتصفية حسب المعلومات المتاحة.': 'Manage advertiser records and each platform account separately, with search and filtering by available information.',
-      'تصنيف المعلنين بحسب الفئات والمناطق والمدن وأعداد المتابعين والتصنيفات المسجلة.': 'Classify advertisers by categories, regions, cities, follower counts, and recorded classifications.',
+      'تنظيم بيانات المؤثرين وحساباتهم على المنصات، مع البحث والتصفية حسب المعلومات المتاحة.': 'Organize influencer records and their platform accounts, with search and filtering by available information.',
+      'إدارة بيانات المؤثرين وحساب كل منصة على حدة، مع البحث والتصفية حسب المعلومات المتاحة.': 'Manage influencer records and each platform account separately, with search and filtering by available information.',
+      'تصنيف المؤثرين بحسب الفئات والمناطق والمدن وأعداد المتابعين والتصنيفات المسجلة.': 'Classify influencers by categories, regions, cities, follower counts, and recorded classifications.',
       'إدارة عروض العملاء وبوابة العميل لمراجعة القوائم والقرارات ضمن البيانات المخصصة للعرض.': 'Manage client presentations and the client portal for reviewing lists and decisions using only information selected for sharing.',
       'إدارة الحملات وتفاصيل الزيارات والتوصيل ومتابعة التغطيات بحسب نوع الحملة والوظائف المتاحة.': 'Manage campaigns, visit and delivery details, and coverage tracking according to the campaign type and available functions.',
       'إدارة تعليمات الحملة ومتابعة المواد والتغطيات المسجلة ضمن مساحة العمل المتاحة.': 'Manage campaign instructions and track materials and coverage recorded in the available workspace.',
@@ -1140,15 +1158,17 @@
       'استيراد البيانات وتصديرها من خلال الملفات المدعومة.': 'Import and export data using supported files.',
       'إدارة المستخدمين والصلاحيات ضمن الأدوار المتاحة لفريق العمل.': 'Manage users and permissions using the available team roles.',
       'طريقة العمل': 'How it works',
-      'تجهيز بيانات المعلنين وتنظيم حساباتهم ومعلوماتهم.': 'Prepare advertiser records and organize their accounts and information.',
-      'البحث واختيار المعلنين المناسبين لمتطلبات العميل.': 'Search for and select advertisers that match the client’s requirements.',
+      'تجهيز بيانات المؤثرين وتنظيم حساباتهم ومعلوماتهم.': 'Prepare influencer records and organize their accounts and information.',
+      'البحث واختيار المؤثرين المناسبين لمتطلبات العميل.': 'Search for and select influencers who match the client’s requirements.',
       'إعداد قائمة وعرض مخصص وإتاحته للعميل.': 'Prepare a tailored list and presentation for the client.',
       'مراجعة العميل للأسماء وتسجيل قرارات القبول أو الرفض.': 'The client reviews the names and records approval or rejection decisions.',
       'الانتقال إلى تجهيز الحملة بعد الاتفاق الفعلي مع العميل.': 'Proceed to campaign preparation after an actual agreement with the client.',
       'تنظيم تفاصيل الحملة ومتابعة الزيارات والتغطيات أو التوصيل وفق نوعها.': 'Organize campaign details and track visits, coverage, or delivery as applicable.',
       'مراجعة النتائج والمؤشرات والتقارير المتاحة.': 'Review available results, metrics, and reports.',
-      'قبول العميل لأسماء المعلنين في العرض لا يعني تلقائيًا بدء حملة أو تأكيد حجز أو تنفيذ زيارة.': 'A client’s approval of advertiser names in a presentation does not automatically start a campaign, confirm a booking, or schedule a visit.',
+      'قبول العميل لأسماء المؤثرين في العرض لا يعني تلقائيًا بدء حملة أو تأكيد حجز أو تنفيذ زيارة.': 'A client’s approval of influencer names in a presentation does not automatically start a campaign, confirm a booking, or schedule a visit.',
       'نظام خاص بإدارة المؤثرين': 'A dedicated influencer management system',
+      'التسويق عبر المؤثرين': 'Influencer Marketing',
+      'صنّاع المحتوى': 'Content Creators',
       'من بيانات المؤثرين إلى اختيار الحملة، بوضوح.': 'From influencer data to campaign selection, with clarity.',
       'كل الحسابات والتفاصيل التي يحتاجها فريقك، في نظام واحد منظم.': 'All the accounts and details your team needs, in one organized system.',
       'تُحفظ البيانات على خادم النظام.': 'Data is stored on the system server.',
@@ -1170,8 +1190,8 @@
       'مرفقات الحملة الداخلية': 'Internal campaign attachments',
       'صور أو PDF، حتى 3 ميجابايت لكل ملف. الملفات داخلية وتتطلب تسجيل الدخول.': 'Images or PDF, up to 3 MB each. Files are internal and require sign-in.',
       'صور الحساب قبل وبعد': 'Before and after account screenshots',
-      'قبل الكامبين': 'Before campaign',
-      'بعد الكامبين': 'After campaign',
+      'قبل الحملة': 'Before campaign',
+      'بعد الحملة': 'After campaign',
       'ملاحظة داخلية اختيارية': 'Optional internal note',
       'صور داخلية فقط؛ لا تُضاف تلقائيًا إلى عرض العميل.': 'Internal images only; they are never added to the client presentation automatically.',
       'عرض مواعيد العميل': 'Client visit presentation',
@@ -1235,7 +1255,7 @@
       'بانتظار التأكيد': 'Awaiting confirmation',
       'مؤكد': 'Confirmed',
       'اعتذر': 'Declined',
-      'السعر المتفق عليه داخل الكامبين': 'Campaign fee',
+      'السعر المتفق عليه داخل الحملة': 'Campaign fee',
       'ملاحظة تشغيلية داخلية': 'Internal operations note',
       'التواصل والتكلفة والملاحظات الداخلية': 'Contact, fee, and internal notes',
       'حفظ بيانات التشغيل': 'Save operations details',
@@ -1246,16 +1266,16 @@
       'تم حفظ نصوص الحملة داخليًا.': 'Campaign scripts saved internally.',
       'تم حفظ الملف داخل مساحة الحملة.': 'File saved to the campaign workspace.',
       'تم تحديث بيانات التشغيل الداخلية.': 'Internal operations details updated.',
-      'إدارة المعلنين': 'Influencer management',
+      'إدارة المؤثرين': 'Influencer management',
       'إدارة النظام': 'System management',
       'بيانات النظام': 'System data',
       'العملاء': 'Clients',
-      'إنشاء كامبين': 'Create a campaign',
+      'إنشاء حملة': 'Create a campaign',
       'سجّل الشركة ونوع الخدمة وفترة الحملة، ثم حدّد لكل مؤثر يوم الزيارة أو حالة الشحن والتغطية.': 'Set the company, service type, campaign period, and each influencer’s visit date, shipping, and coverage status.',
       'سجّل بيانات الاتفاق، ثم حدّد المواعيد الفعلية عند توفرها. يمكن حفظ الزيارات دون موعد واستكمال جدولتها لاحقًا.': 'Set the campaign agreement, then add actual appointments when available. Visits can be saved without appointments and scheduled later.',
       'رمز QR يسجّل الزيارة عند فتحه. الخادم يعمل محليًا حاليًا؛ مسحه من هاتف آخر يتطلب نشرًا آمنًا قابلًا للوصول من الهاتف.': 'Opening the QR records a visit. The server is currently local-only; scanning from another phone requires secure hosting accessible to that phone.',
-      'سجّل الشركة، قائمة المعلنين المستهدفين، ونوع التنفيذ ومواعيده المحددة للزيارة أو التوصيل.': 'Set the company, targeted influencer list, execution type, and scheduled visit or delivery appointments.',
-      'اسم الكامبين': 'Campaign name',
+      'سجّل الشركة، قائمة المؤثرين المستهدفين، ونوع التنفيذ ومواعيده المحددة للزيارة أو التوصيل.': 'Set the company, targeted influencer list, execution type, and scheduled visit or delivery appointments.',
+      'اسم الحملة': 'Campaign name',
       'نوع الخدمة': 'Service type',
       'طريقة التنفيذ': 'Execution method',
       'تاريخ البداية': 'Start date',
@@ -1343,9 +1363,9 @@
       'إنشاء النسخ الاحتياطية متاح للمدير فقط.': 'Only administrators can create backups.',
       'تعذر عرض حالة النسخ الاحتياطي.': 'Could not load backup status.',
       'تم إنشاء نسخة احتياطية والتحقق من سلامتها.': 'A backup was created and verified.',
-      'تم تحديث حالة المؤثر في الكامبين.': 'Campaign influencer status updated.',
+      'تم تحديث حالة المؤثر في الحملة.': 'Campaign influencer status updated.',
       'اختر مؤثرين لجدولة مواعيدهم وتحديد حالة التنفيذ.': 'Select influencers to schedule visits and set execution statuses.',
-      'حدد مؤثرًا واحدًا على الأقل في قائمة الكامبين.': 'Select at least one influencer for the campaign.',
+      'حدد مؤثرًا واحدًا على الأقل في قائمة الحملة.': 'Select at least one influencer for the campaign.',
       'أدخل تاريخ بداية ونهاية صحيحين للحملة.': 'Enter a valid campaign start and end date.',
       'حدد تاريخ زيارة صحيحًا لكل مؤثر داخل فترة الحملة.': 'Set a valid visit date for each influencer within the campaign period.',
       'تاريخ الزيارة يجب أن يكون داخل فترة الحملة.': 'The visit date must fall within the campaign period.',
@@ -1366,9 +1386,8 @@
       'غير نشط': 'Inactive',
       'الأرشيف': 'Archive',
       'مؤرشف': 'Archived',
-      'Advertiser Notes': 'Advertiser Notes',
-      'ملاحظات المعلن': 'Advertiser Notes',
-      'سجل حالة المعلن': 'Advertiser status history',
+      'ملاحظات المؤثر': 'Influencer notes',
+      'سجل حالة المؤثر': 'Influencer status history',
       'حذف المؤثر': 'Delete influencer',
       'هل أنت متأكد من حذف': 'Are you sure you want to delete',
       'لا يمكن التراجع عن هذا الإجراء.': 'This action cannot be undone.',
@@ -1377,26 +1396,26 @@
       'تم حذف السجلات المحددة:': 'Selected influencers deleted:',
       'إضافة ملاحظة': 'Add note',
       'ملاحظة داخلية جديدة': 'New internal note',
-      'سجل الملاحظات (الأحدث أولًا)': 'Advertiser Notes history (newest first)',
+      'سجل الملاحظات (الأحدث أولًا)': 'Influencer notes history (newest first)',
       'سجل تعديلات الملاحظات': 'Notes edit history',
       'حذف الملاحظة': 'Delete note',
       'تأكيد حذف الملاحظة': 'Confirm note deletion',
       'Inactive Reason / سبب تغيير الحالة': 'Inactive Reason',
-      'سبب تحويل المعلن إلى Inactive مطلوب.': 'A reason is required to mark the advertiser inactive.',
-      'تغيير الحالة متاح للمدير والمحرر فقط.': 'Only admins and editors can change advertiser status.',
-      'ملاحظات المعلن متاحة للمدير والمحرر فقط.': 'Advertiser Notes are available to admins and editors only.',
+      'سبب تحويل المؤثر إلى Inactive مطلوب.': 'A reason is required to mark the influencer inactive.',
+      'تغيير الحالة متاح للمدير والمحرر فقط.': 'Only admins and editors can change influencer status.',
+      'ملاحظات المؤثر متاحة للمدير والمحرر فقط.': 'Influencer notes are available to admins and editors only.',
       'حذف الملاحظات متاح للمدير فقط.': 'Only admins can delete notes.',
       'مراجعة ارتباطات السجل متاحة للمدير فقط.': 'Only admins can review linked records.',
       'استعادة السجلات المؤرشفة متاحة للمدير فقط.': 'Only admins can restore archived records.',
       'تمت أرشفة السجل بطلب المدير مع الحفاظ على بياناته المرتبطة.': 'The administrator archived this record while retaining related data.',
-      'استعادة المعلن من الأرشيف.': 'Advertiser restored from archive.',
-      'حالة المعلن غير صالحة.': 'Invalid advertiser status.',
+      'استعادة المؤثر من الأرشيف.': 'Influencer restored from the archive.',
+      'حالة المؤثر غير صالحة.': 'Invalid influencer status.',
       'أعد السجل من الأرشيف قبل تغيير حالته.': 'Restore this record before changing its status.',
       'أعد السجل من الأرشيف قبل تعديله.': 'Restore this record before editing it.',
       'غيّر الحالة من إجراء الحالة المؤكد لتسجيل السبب والتاريخ.': 'Use the confirmed status action to record the reason and timestamp.',
       'السجل مؤرشف بالفعل.': 'This record is already archived.',
       'السجل غير مؤرشف.': 'This record is not archived.',
-      'اكتب اسم المعلن كاملًا كما يظهر في السجل لتأكيد الأرشفة.': 'Type the full advertiser name exactly as shown to confirm archiving.',
+      'اكتب اسم المؤثر كاملًا كما يظهر في السجل لتأكيد الأرشفة.': 'Type the influencer’s full name exactly as shown to confirm archiving.',
       'سبب الحالة يتجاوز 2000 حرف.': 'The status reason exceeds 2,000 characters.',
       'اكتب ملاحظة من 1 إلى 5000 حرف.': 'Enter a note between 1 and 5,000 characters.',
       'الملاحظة غير موجودة.': 'Note not found.',
@@ -1406,8 +1425,8 @@
       'لا توجد ملاحظات بعد.': 'No notes yet.',
       'لا يوجد سجل تغييرات بعد.': 'No change history yet.',
       'تأكيد تغيير الحالة': 'Confirm status change',
-      'هل أنت متأكد أنك تريد تغيير حالة هذا المعلن إلى Inactive؟': 'Are you sure you want to mark this advertiser Inactive?',
-      'هل أنت متأكد أنك تريد إعادة هذا المعلن إلى Active؟': 'Are you sure you want to return this advertiser to Active?',
+      'هل أنت متأكد أنك تريد تغيير حالة هذا المؤثر إلى Inactive؟': 'Are you sure you want to mark this influencer inactive?',
+      'هل أنت متأكد أنك تريد إعادة هذا المؤثر إلى Active؟': 'Are you sure you want to restore this influencer to active status?',
       'التاريخ': 'Date',
       'بواسطة': 'By',
       'سبب الأرشفة': 'Archive reason',
@@ -1417,7 +1436,7 @@
       'قرارات العميل': 'Client decisions',
       'طلبات العملاء': 'Client inquiries',
       'سجل المتابعين': 'Follower history',
-      'ملاحظات المعلن': 'Advertiser Notes',
+      'ملاحظات المؤثر': 'Influencer notes',
       'لا توجد ارتباطات سابقة.': 'No linked records.',
       'استعادة': 'Restore',
       'النشط وغير النشط': 'Active and inactive',
@@ -1426,33 +1445,33 @@
       'تاريخ الموعد': 'Appointment date',
       'الوقت': 'Time',
       'إضافة موعد': 'Add appointment',
-      'قائمة المعلنين المستهدفين': 'Target influencer list',
+      'قائمة المؤثرين المستهدفين': 'Target influencer list',
       'ابحث بالاسم أو الحساب': 'Search by name or account',
-      'حفظ الكامبين': 'Save campaign',
+      'حفظ الحملة': 'Save campaign',
       'إلغاء التعديل': 'Cancel editing',
       'تابع كل مؤثر وموعده وحالة الشحن والتغطية، وصَدّر قائمتك في أي وقت.': 'Track each influencer, visit date, shipping, and coverage; export the list at any time.',
       'لم يتم إنشاء حملات بعد.': 'No campaigns have been created yet.',
       'موعد': 'appointment',
       'مواعيد': 'appointments',
-      'معلن مستهدف': 'targeted influencers',
-      'تم حفظ الكامبين.': 'Campaign saved.',
-      'تم حذف الكامبين.': 'Campaign deleted.',
+      'مؤثر مستهدف': 'targeted influencers',
+      'تم حفظ الحملة.': 'Campaign saved.',
+      'تم حذف الحملة.': 'Campaign deleted.',
       'أضف تاريخًا ووقتًا صحيحين للموعد.': 'Add a valid date and time for the appointment.',
       'أضف موعدًا واحدًا على الأقل.': 'Add at least one appointment.',
-      'حدد معلنًا واحدًا على الأقل في قائمة الاستهداف.': 'Select at least one influencer for the target list.',
-      'أدخل اسم الكامبين والشركة.': 'Enter the campaign and company names.',
-      'أدخل اسم الكامبين واسم الشركة (بحد أقصى 150 حرفًا لكل منهما).': 'Enter campaign and company names (up to 150 characters each).',
-      'اختر نوع الكامبين: زيارة أو توصيل.': 'Choose a campaign type: visit or delivery.',
+      'حدد مؤثرًا واحدًا على الأقل في قائمة الاستهداف.': 'Select at least one influencer for the target list.',
+      'أدخل اسم الحملة والشركة.': 'Enter the campaign and company names.',
+      'أدخل اسم الحملة واسم الشركة (بحد أقصى 150 حرفًا لكل منهما).': 'Enter campaign and company names (up to 150 characters each).',
+      'اختر نوع الحملة: زيارة أو توصيل.': 'Choose a campaign type: visit or delivery.',
       'أضف موعدًا صحيحًا واحدًا على الأقل، وبحد أقصى 100 موعد.': 'Add at least one valid appointment, up to 100.',
-      'بعض المعلنين المحددين لم يعودوا موجودين.': 'Some selected influencers no longer exist.',
+      'بعض المؤثرين المحددين لم يعودوا موجودين.': 'Some selected influencers no longer exist.',
       'صلاحيتك لا تسمح بإضافة الحملات.': 'You are not allowed to add campaigns.',
       'صلاحيتك لا تسمح بتعديل الحملات.': 'You are not allowed to edit campaigns.',
       'حذف الحملات متاح للمدير فقط.': 'Only administrators can delete campaigns.',
-      'الكامبين غير موجود.': 'Campaign not found.',
-      'هل تريد حذف هذا الكامبين؟': 'Delete this campaign?',
+      'الحملة غير موجودة.': 'Campaign not found.',
+      'هل تريد حذف هذه الحملة؟': 'Delete this campaign?',
       'لا توجد نتائج مطابقة.': 'No matching results.',
-      'أسماء المعلنين المستهدفين': 'Targeted influencers',
-      'تعديل كامبين': 'Edit campaign',
+      'أسماء المؤثرين المستهدفين': 'Targeted influencers',
+      'تعديل حملة': 'Edit campaign',
       'حفظ التغييرات': 'Save changes',
       'لا يوجد حساب مسجل': 'No account listed',
       'إدارة الشركات وقوائم الاستهداف ومواعيد الزيارة أو التوصيل.': 'Manage companies, campaign types, target lists, visit days, delivery, and coverage.',
@@ -1536,7 +1555,7 @@
       'الحسابات الاجتماعية المسجلة': 'registered social accounts',
       'مؤثرون': 'influencers',
       'قاعدة البيانات': 'Database',
-      'استعراض المعلن': 'Find an influencer',
+      'استعراض المؤثر': 'Find an influencer',
       'نظام إدارة المؤثرين': 'Influencer management system',
       'التنقل الرئيسي': 'Main navigation',
       'بياناتك محفوظة على خادم النظام.': 'Your data is stored on the system server.',
@@ -1608,27 +1627,27 @@
       'بلا تاريخ انتهاء': 'No expiry',
       'مرات فتح الرابط': 'Link views',
       'آخر فتح': 'Last viewed',
-      'اختر المعلنين الذين تريد عرضهم لهذا العميل فقط. ستظهر في الصفحة الخارجية أسماؤهم وأعداد متابعيهم وروابط حساباتهم، دون تفاصيل قاعدة بياناتكم الداخلية.': 'Choose which influencers to present to this client. Their presentation will show only names, follower counts, and profile links—not internal database details.',
+      'اختر المؤثرين الذين تريد عرضهم لهذا العميل فقط. ستظهر في الصفحة الخارجية أسماؤهم وأعداد متابعيهم وروابط حساباتهم، دون تفاصيل قاعدة بياناتكم الداخلية.': 'Choose which influencers to present to this client. Their presentation will show only names, follower counts, and profile links—not internal database details.',
       'ملاحظة: الرابط يعمل محليًا على هذا الجهاز حاليًا. إتاحته للعميل عن بُعد تحتاج استضافة آمنة عبر HTTPS.': 'Note: the link currently works only on this device. Remote client access requires secure HTTPS hosting.',
       'اسم العميل': 'Client name',
       'اسم الشركة': 'Company name',
-      'ابحث عن معلن بالاسم أو الحساب': 'Search influencers by name or account',
-      'لم يتم اختيار معلنين': 'No influencers selected',
-      'معلن محدد': 'selected influencers',
-      'المعلنون المضافون للعرض': 'Influencers added to this presentation',
+      'ابحث عن مؤثر بالاسم أو الحساب': 'Search influencers by name or account',
+      'لم يتم اختيار مؤثرين': 'No influencers selected',
+      'مؤثر محدد': 'selected influencers',
+      'المؤثرون المضافون للعرض': 'Influencers added to this presentation',
       'إضافة نتائج هذه الصفحة': 'Add results on this page',
       'مسح الاختيار': 'Clear selection',
       'السابق': 'Previous',
       'التالي': 'Next',
       'إزالة': 'Remove',
       'المتبقي': 'remaining',
-      'راجع نتائج البحث وحدد المعلنين المطلوبين.': 'Review the search results and select the influencers you need.',
-      'معلن تمت إضافته إلى العرض.': 'The influencer was added to the presentation.',
+      'راجع نتائج البحث وحدد المؤثرين المطلوبين.': 'Review the search results and select the influencers you need.',
+      'مؤثر تمت إضافته إلى العرض.': 'The influencer was added to the presentation.',
       'نسخ أسماء الحسابات': 'Copy account usernames',
       'حساب رئيسي غير متوفر': 'Primary username unavailable',
       'إنشاء صفحة العرض': 'Create presentation page',
       'عروض العملاء': 'Client presentations',
-      'راجع قرارات العملاء وأسماء المعلنين المقبولين. إدارة الروابط وإنشاء العروض متاحة للمدير فقط.': 'Review client decisions and approved influencer names. Only administrators can create presentations or manage links.',
+      'راجع قرارات العملاء وأسماء المؤثرين المقبولين. إدارة الروابط وإنشاء العروض متاحة للمدير فقط.': 'Review client decisions and approved influencer names. Only administrators can create presentations or manage links.',
       'طلبات الخدمات الواردة': 'Incoming service requests',
       'تظهر هنا طلبات التواصل المرسلة من صفحات العروض.': 'Requests submitted through client presentations appear here.',
       'تجهيز عروض العملاء متاح للمدير فقط.': 'Only administrators can prepare client presentations.',
@@ -1643,15 +1662,15 @@
       'رابط العرض غير متاح.': 'This presentation link is unavailable.',
       'أدخل الاسم ووسيلة تواصل صحيحة.': 'Enter a valid name and contact method.',
       'المؤثر المحدد غير موجود في العرض.': 'The selected influencer is not in this presentation.',
-      'لم يتم العثور على معلنين.': 'No influencers found.',
+      'لم يتم العثور على مؤثرين.': 'No influencers found.',
       'الاسم': 'Name',
       'المؤثرون المختارون': 'Selected influencers',
       'عرض المقبولين': 'Show approved influencers',
       'إخفاء المقبولين': 'Hide approved influencers',
       'نسخ الأسماء': 'Copy names',
       'حسابات المؤثرين المقبولين': 'Approved influencer accounts',
-      'لم يوافق العميل على أي معلن بعد.': 'The client has not approved any influencers yet.',
-      'تم نسخ أسماء المعلنين المقبولين.': 'Approved influencer names copied.',
+      'لم يوافق العميل على أي مؤثر بعد.': 'The client has not approved any influencers yet.',
+      'تم نسخ أسماء المؤثرين المقبولين.': 'Approved influencer names copied.',
       'تعذر النسخ تلقائيًا؛ انسخ الأسماء من النافذة.': 'Could not copy automatically; copy the names from the prompt.',
       'الرابط جاهز على هذا الجهاز فقط': 'Link ready on this device only',
       'فتح': 'Open',
@@ -1669,7 +1688,7 @@
       'التاريخ': 'Date',
       'طالب الخدمة': 'Requester',
       'وسيلة التواصل': 'Contact',
-      'اسم المعلن': 'Influencer',
+      'اسم المؤثر': 'Influencer',
       'تعذر نسخ الرابط تلقائيًا؛ انسخ الرابط من النافذة.': 'Could not copy automatically; copy the link from the prompt.',
       'تم نسخ رابط العرض الجديد. الرابط السابق لم يعد صالحًا.': 'The new presentation link was copied. The previous link is no longer valid.',
       'تم إيقاف رابط العميل.': 'The client link has been disabled.',
@@ -1683,7 +1702,7 @@
       'يتم عرض أول': 'Showing the first',
       'نتيجة؛ استخدم البحث لتضييق القائمة.': 'results; search to narrow the list.',
       'جهّز قائمة مخصصة لكل عميل وشارك صفحة عرض منفصلة لا تكشف قاعدة بياناتك.': 'Prepare a tailored shortlist for each client and share a separate presentation without exposing your database.',
-      'استعراض بيانات المعلن': 'Influencer lookup',
+      'استعراض بيانات المؤثر': 'Influencer lookup',
       'ابحث في قاعدة البيانات': 'Search the database',
       'تصفية حسب المدينة': 'Filter by city',
       'كل المدن': 'All cities',
@@ -1697,16 +1716,16 @@
       'طي القائمة': 'Collapse navigation',
       'توسيع القائمة': 'Expand navigation',
       'اكتب رقم الهاتف أو اسم الحساب': 'Enter a phone number or account username',
-      'البحث عن معلن برقم الهاتف أو اسم الحساب': 'Search by influencer phone number or account username',
-      'ابحث برقم الهاتف أو اسم الحساب، وستظهر بيانات المعلن وحساباته وأعداد المتابعين المسجلة.': 'Search by phone number or account username to view the influencer details, social accounts, and recorded follower counts.',
-      'ابحث برقم الهاتف أو اسم الحساب، وستظهر بيانات المعلن وحساباته وأعداد المتابعين المسجلة. الأعداد تعكس آخر تحديث محفوظ؛ يمكن تحديثها يدويًا أو باستيراد CSV مع تفعيل خيار المطابقة برقم الهاتف.': 'Search by phone number or account username to view details, social accounts, and recorded follower counts. Counts reflect the latest saved update; update them manually or import a CSV with phone-number matching enabled.',
+      'البحث عن مؤثر برقم الهاتف أو اسم الحساب': 'Search by influencer phone number or account username',
+      'ابحث برقم الهاتف أو اسم الحساب، وستظهر بيانات المؤثر وحساباته وأعداد المتابعين المسجلة.': 'Search by phone number or account username to view the influencer details, social accounts, and recorded follower counts.',
+      'ابحث برقم الهاتف أو اسم الحساب، وستظهر بيانات المؤثر وحساباته وأعداد المتابعين المسجلة. الأعداد تعكس آخر تحديث محفوظ؛ يمكن تحديثها يدويًا أو باستيراد CSV مع تفعيل خيار المطابقة برقم الهاتف.': 'Search by phone number or account username to view details, social accounts, and recorded follower counts. Counts reflect the latest saved update; update them manually or import a CSV with phone-number matching enabled.',
       'عدد المتابعين': 'Followers',
       'عدد الصفوف': 'Rows',
       'الموقع': 'Location',
       'الهاتف': 'Phone',
       'لا توجد حسابات مخصصة': 'No social accounts available',
       'اكتب رقم هاتف أو اسم حساب للبحث.': 'Enter a phone number or username to search.',
-      'لم يتم العثور على معلن مطابق.': 'No matching influencer found.',
+      'لم يتم العثور على مؤثر مطابق.': 'No matching influencer found.',
       'تصدير النتائج': 'Export filtered results',
       'الأعمدة': 'Columns',
       'الشريحة': 'Tier',
@@ -1731,7 +1750,7 @@
       'استيراد Excel/CSV وصور ZIP اختيارية': 'Import Excel/CSV with optional image ZIP',
       'اختر ملف Excel أو CSV واحدًا، وملف ZIP واحدًا للصور عند الحاجة.': 'Select one Excel or CSV file and optionally one ZIP archive of images.',
       'تنزيل قالب تعبئة البيانات': 'Download data entry template',
-      'تم تنزيل قالب CSV فارغ. املأ صفًا لكل معلن ثم ارفعه من زر استيراد CSV.': 'A blank CSV template was downloaded. Fill one row per influencer, then upload it using Import CSV.',
+      'تم تنزيل قالب CSV فارغ. املأ صفًا لكل مؤثر ثم ارفعه من زر استيراد CSV.': 'A blank CSV template was downloaded. Fill one row per influencer, then upload it using Import CSV.',
       'تنزيل نسخة CSV من البيانات.': 'CSV backup downloaded.',
       'تخطي السجلات المكررة دون تحديثها': 'Skip duplicates without updating existing records',
       'معرّف الهاتف يطابق الأرقام بصيغها العربية والإنجليزية. والسجل المطابق بالكامل يُمنع تكراره. لا تتم المطابقة بالاسم فقط.': 'Phone matching normalizes Arabic and Western digits. Exact duplicate records are also blocked. Names alone are not used for matching.',
@@ -1757,7 +1776,7 @@
       'تحديث سجل المتابعين متاح للمدير والمحرر فقط.': 'Only admins and editors can update follower history.',
       'منصة المتابعين غير صالحة.': 'The follower platform is invalid.',
       'أدخل عددًا صحيحًا غير سالب للمتابعين.': 'Enter a non-negative whole-number follower count.',
-      'صورة رمزية للمعلن': 'Influencer avatar',
+      'صورة رمزية للمؤثر': 'Influencer avatar',
       'معاينة مؤقتة — الصورة تتطلب ربطًا رسميًا': 'Temporary preview — profile photo requires official integration',
       'عرض كل البيانات': 'View all details',
       'على': 'on',
@@ -1775,14 +1794,16 @@
       'إنشاء حساب المدير': 'Create administrator account',
       'لا تشارك بيانات الدخول. سيطلب منك إنشاء حساب المدير عند تشغيل النظام لأول مرة.': 'Do not share your sign-in details. You will be asked to create an administrator account the first time the system starts.',
       'تصدير بيانات الإصدار السابق': 'Export data from the previous version',
-      'الوضع الداكن': 'Dark mode',
-      'الوضع الفاتح': 'Light mode',
+      'الوضع الداكن': 'Enable dark mode',
+      'الوضع الفاتح': 'Enable light mode',
+      'تفعيل الوضع الداكن': 'Enable dark mode',
+      'تفعيل الوضع الفاتح': 'Enable light mode',
       'تسجيل الخروج': 'Sign out',
       'قاعدة بيانات المؤثرين': 'Influencer database',
       'فكرتك · إدارة المؤثرين': 'Fikratak · Influencer Management',
       'قاعدة المؤثرين': 'Influencer database',
       'ابحث بسهولة، راجع الحسابات، وجهّز القوائم المناسبة لحملاتك.': 'Search, review profiles, and prepare influencer lists for your campaigns.',
-      'ابحث سريعًا عن المعلن باستخدام رقم الهاتف أو اسم أحد حساباته.': 'Quickly find an influencer by phone number or account username.',
+      'ابحث سريعًا عن المؤثر باستخدام رقم الهاتف أو اسم أحد حساباته.': 'Quickly find an influencer by phone number or account username.',
       'استيراد CSV': 'Import CSV',
       'تصدير البيانات': 'Export data',
       'المستخدمون': 'Users',
@@ -1835,8 +1856,8 @@
       'قسيمة': 'Voucher',
       'نقدي': 'Cash',
       'الفئة الأعلى': 'Highest tier',
-      'تفاصيل المعلن': 'Influencer details',
-      'المعلن': 'Influencer',
+      'تفاصيل المؤثر': 'Influencer details',
+      'المؤثر': 'Influencer',
       'أعلى فئة متابعين': 'Highest follower tier',
       'حساب إنستجرام': 'Instagram account',
       'حساب تيك توك': 'TikTok account',
@@ -2178,6 +2199,7 @@
       } else {
         configureAuth(state.setupRequired);
       }
+      if (state.catalogImportPreview) renderCatalogImportPreview(state.catalogImportPreview);
     }
 
     function toggleLanguage() {
@@ -2368,7 +2390,7 @@
         if (excel.state === 'error') {
           $('#influencer-excel-status').textContent = `${text('فشل آخر تحديث لملف Excel:')} ${excel.lastError || text('سبب غير محدد.')}`;
         } else if (excel.state === 'success' && excel.fileAvailable) {
-          $('#influencer-excel-status').textContent = `${text('آخر تحديث ناجح لملف Excel.')} ${excel.recordCount} ${text('معلن')}`;
+          $('#influencer-excel-status').textContent = `${text('آخر تحديث ناجح لملف Excel.')} ${excel.recordCount} ${text('مؤثر')}`;
         } else if (excel.inProgress) {
           $('#influencer-excel-status').textContent = text('جارٍ تحديث ملف Excel…');
         } else if (!excel.fileAvailable) {
@@ -3603,7 +3625,7 @@
       rememberRecords(matches);
       renderPager('#lookup-pagination', 'lookup', response.page, response.pageCount);
       if (!matches.length) {
-        results.innerHTML = `<div class="lookup-empty">${escapeHTML(text('لم يتم العثور على معلن مطابق.'))}</div>`;
+        results.innerHTML = `<div class="lookup-empty">${escapeHTML(text('لم يتم العثور على مؤثر مطابق.'))}</div>`;
         return;
       }
       const canEdit = ['admin', 'editor'].includes(state.user?.role);
@@ -3638,13 +3660,13 @@
         const collaborationIndicator = collaborationsEnabled ? `<div class="collaboration-profile-summary"><span class="collaboration-summary">${collaboration.campaignCount
           ? `${escapeHTML(text('تعاون سابق:'))} ${escapeHTML(formatCount(collaboration.campaignCount))} ${escapeHTML(text('حملة'))} · ${escapeHTML(formatCount(collaboration.confirmedVisits || 0))} ${escapeHTML(text('زيارة مؤكدة'))}`
           : escapeHTML(text('لم يسبق التعاون'))}</span><button class="button button-secondary" type="button" data-action="collaboration-history" data-id="${escapeHTML(record.id)}">${escapeHTML(text('سجل التعاون'))}</button></div>` : '';
-        const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('Advertiser Notes'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
+        const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('ملاحظات المؤثر'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
         return `
           <article class="lookup-card">
             <div class="lookup-cover" aria-hidden="true"></div>
             <div class="lookup-profile-heading">
               <div class="lookup-card-header">
-                <div class="lookup-avatar profile-avatar" role="img" aria-label="${escapeHTML(text('صورة رمزية للمعلن'))}">
+                <div class="lookup-avatar profile-avatar" role="img" aria-label="${escapeHTML(text('صورة رمزية للمؤثر'))}">
                   ${profileAvatarContent(record)}
                 </div>
                 <div class="lookup-person">
@@ -3857,10 +3879,10 @@
             }).join('')}</div>`
             : `<span class="muted">${escapeHTML(text('لا توجد حسابات مسجلة'))}</span>`;
           const highestTier = highestFollowerTier(record);
-          const detailDisclosure = `<details class="database-row-details" data-influencer-details-id="${escapeHTML(record.id)}"><summary>${escapeHTML(text('تفاصيل المعلن'))}</summary><div class="lookup-data"></div></details>`;
+          const detailDisclosure = `<details class="database-row-details" data-influencer-details-id="${escapeHTML(record.id)}"><summary>${escapeHTML(text('تفاصيل المؤثر'))}</summary><div class="lookup-data"></div></details>`;
           const noteCount = state.noteCounts.get(record.id) || 0;
           const statusPreview = state.statusPreviews.get(record.id);
-          const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('Advertiser Notes'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
+          const noteIndicator = canEdit ? `<div class="advertiser-note-indicator"><button class="button button-secondary" type="button" data-action="advertiser-notes" data-id="${escapeHTML(record.id)}">${escapeHTML(text('ملاحظات المؤثر'))} · ${noteCount}</button>${noteCount ? `<span class="advertiser-note-preview">${escapeHTML((state.notePreviews.get(record.id) || '').slice(0, 100))}</span>` : ''}</div>` : '';
           const collaboration = record.collaborationSummary;
           const collaborationBadge = response.collaborationsEnabled === true ? `<span class="collaboration-summary">${collaboration?.campaignCount
             ? `${escapeHTML(text('تعاون سابق:'))} ${escapeHTML(formatCount(collaboration.campaignCount))} ${escapeHTML(text('حملة'))} · ${escapeHTML(formatCount(collaboration.confirmedVisits || 0))} ${escapeHTML(text('زيارة مؤكدة'))}`
@@ -4251,7 +4273,7 @@
       const link = await api(`/api/influencers/${encodeURIComponent(record.id)}/checkin-link`);
       const absolute = new URL(link.checkinPath, location.origin).href;
       const imageResponse = await fetch(`/api/influencers/${encodeURIComponent(record.id)}/qr.png`, { credentials: 'same-origin' });
-      if (!imageResponse.ok) throw new Error((await imageResponse.json().catch(() => ({}))).error || 'تعذر عرض رمز QR للمعلن.');
+      if (!imageResponse.ok) throw new Error((await imageResponse.json().catch(() => ({}))).error || 'تعذر عرض رمز QR للمؤثر.');
       const imageBlob = await imageResponse.blob();
       const imageUrl = URL.createObjectURL(imageBlob);
       if (activeInfluencerQr?.imageUrl) URL.revokeObjectURL(activeInfluencerQr.imageUrl);
@@ -4266,7 +4288,7 @@
       if (!record?.id) return;
       clearActiveInfluencerQr();
       activeInfluencerQr = { record };
-      $('#influencer-qr-name').textContent = record.Name || 'معلن';
+      $('#influencer-qr-name').textContent = record.Name || 'مؤثر';
       $('#influencer-qr-url').value = '';
       $('#influencer-qr-meta').textContent = 'جارٍ تحميل رمز QR...';
       $('#influencer-qr-image').hidden = true;
@@ -4384,7 +4406,7 @@
       state.pendingRestoreRecord = record;
       state.pendingStatusChange = { record, status: 'Active', reason: '' };
       $('#status-confirm-title').textContent = text('تأكيد تغيير الحالة');
-      $('#status-confirm-question').textContent = `${text('هل أنت متأكد أنك تريد إعادة هذا المعلن إلى Active؟')} ${record.Name || ''}`;
+      $('#status-confirm-question').textContent = `${text('هل أنت متأكد أنك تريد إعادة هذا المؤثر إلى Active؟')} ${record.Name || ''}`;
       $('#inactive-reason-field').hidden = true;
       $('#inactive-reason-input').required = false;
       $('#inactive-reason-input').value = '';
@@ -4393,7 +4415,7 @@
     }
     function openStatusConfirmation(record, status) {
       if (!record || !record.id || !['admin', 'editor'].includes(state.user?.role)) {
-        showToast(text('احفظ المعلن أولًا قبل تغيير حالته.'));
+        showToast(text('احفظ المؤثر أولًا قبل تغيير حالته.'));
         return;
       }
       const currentStatus = fieldValue(record, 'Influencer Status') === 'Inactive' ? 'Inactive' : 'Active';
@@ -4401,8 +4423,8 @@
       state.pendingStatusChange = { record, status, reason: '' };
       $('#status-confirm-title').textContent = text('تأكيد تغيير الحالة');
       $('#status-confirm-question').textContent = `${text(status === 'Inactive'
-        ? 'هل أنت متأكد أنك تريد تغيير حالة هذا المعلن إلى Inactive؟'
-        : 'هل أنت متأكد أنك تريد إعادة هذا المعلن إلى Active؟')} ${record.Name || ''}`;
+        ? 'هل أنت متأكد أنك تريد تغيير حالة هذا المؤثر إلى Inactive؟'
+        : 'هل أنت متأكد أنك تريد إعادة هذا المؤثر إلى Active؟')} ${record.Name || ''}`;
       $('#inactive-reason-field').hidden = status !== 'Inactive';
       $('#inactive-reason-input').required = status === 'Inactive';
       $('#inactive-reason-input').value = '';
@@ -4412,7 +4434,7 @@
     }
     async function openStatusHistory(record) {
       if (!record || !['admin', 'editor'].includes(state.user?.role)) return;
-      $('#status-history-title').textContent = `${text('سجل حالة المعلن')} · ${record.Name || ''}`;
+      $('#status-history-title').textContent = `${text('سجل حالة المؤثر')} · ${record.Name || ''}`;
       $('#status-history-list').innerHTML = `<li>${escapeHTML(text('جارٍ تحميل السجل…'))}</li>`;
       $('#status-history-dialog').showModal();
       try {
@@ -4453,7 +4475,7 @@
       if (!record || !['admin', 'editor'].includes(state.user?.role)) return;
       state.activeNotesId = record.id;
       resetNoteEditor();
-      $('#advertiser-notes-title').textContent = `${text('Advertiser Notes')} · ${record.Name || ''}`;
+      $('#advertiser-notes-title').textContent = `${text('ملاحظات المؤثر')} · ${record.Name || ''}`;
       $('#advertiser-notes-list').innerHTML = `<li>${escapeHTML(text('جارٍ تحميل الملاحظات…'))}</li>`;
       $('#advertiser-notes-dialog').showModal();
       try { await refreshAdvertiserNotes(); }
@@ -4714,8 +4736,8 @@
         list.append(entry);
       }
       const reasonLabels = {
-        'followers-without-username': english ? 'Follower count exists without a username.' : 'يوجد عدد متابعين بلا يوزرنيم.',
-        'username-without-followers': english ? 'Username exists without a follower count.' : 'يوجد يوزرنيم بلا عدد متابعين.',
+        'followers-without-username': english ? 'Follower count exists without a username.' : 'يوجد عدد متابعين بلا اسم مستخدم.',
+        'username-without-followers': english ? 'Username exists without a follower count.' : 'يوجد اسم مستخدم بلا عدد متابعين.',
         'no-account': english ? 'A valid social account is required.' : 'لا يوجد حساب اجتماعي صالح.',
         'file-has-no-identity': english ? 'No rows contain a name, phone, or social account.' : 'لا يحتوي الصف على اسم أو هاتف أو حساب اجتماعي.',
         'phone-number-changed-needs-review': english ? 'The username matches, but the phone differs from the saved number. Review required; no number was replaced.' : 'اسم المستخدم مطابق لكن الرقم يختلف عن المحفوظ؛ يلزم مراجعة ولم يُستبدل الرقم.',
@@ -5011,10 +5033,10 @@
     }
 
     const auditActionLabels = {
-      'influencer.create': 'تمت إضافة معلن جديد',
-      'influencer.update': 'تم تعديل بيانات المعلن',
-      'influencer.archive': 'تم حذف معلن',
-      'influencer.status.change': 'تم تغيير حالة المعلن',
+      'influencer.create': 'تمت إضافة مؤثر جديد',
+      'influencer.update': 'تم تعديل بيانات المؤثر',
+      'influencer.archive': 'تم حذف مؤثر',
+      'influencer.status.change': 'تم تغيير حالة المؤثر',
       'influencer.followers.update': 'تم تحديث عدد المتابعين',
       'influencer.restore': 'تمت استعادة سجل المؤثر',
       'influencer.note.change': 'تم تحديث ملاحظة داخلية',
@@ -5365,7 +5387,7 @@
           rememberRecords(result.rows);
           $('#catalog-manual-name').value = '';
           await renderClientCandidates();
-          showToast(text('معلن تمت إضافته إلى العرض.'));
+          showToast(text('مؤثر تمت إضافته إلى العرض.'));
           return;
         }
       } catch (error) {
@@ -5376,7 +5398,7 @@
       $('#catalog-manual-name').value = '';
       state.clientCandidatePage = 1;
       await renderClientCandidates();
-      showToast(text('راجع نتائج البحث وحدد المعلنين المطلوبين.'));
+      showToast(text('راجع نتائج البحث وحدد المؤثرين المطلوبين.'));
     }
 
     function moveClientSelection(id, offset) {
@@ -5455,7 +5477,7 @@
           visitQr.href = `/api/influencers/${encodeURIComponent(record.id)}/qr.png`;
           visitQr.target = '_blank';
           visitQr.rel = 'noopener noreferrer';
-          visitQr.textContent = 'QR دائم للمعلن';
+          visitQr.textContent = 'QR دائم للمؤثر';
           row.append(visitQr);
           row.querySelectorAll('[data-field]').forEach((input) => {
             input.value = schedule[input.dataset.field]
@@ -5486,7 +5508,7 @@
           row.innerHTML = `<strong>${escapeHTML(record.Name || '@' + String(fieldValue(record, 'Main_Username')).replace(/^@/, ''))}</strong>
             <label>الاسم والجوال<input class="field-control" data-field="recipientName" maxlength="100"></label>
             <label>رقم التواصل<input class="field-control" dir="ltr" data-field="contactPhone" maxlength="40"></label>
-            <label>اللوكيشن<input class="field-control" dir="ltr" data-field="mapUrl" maxlength="500"></label>
+            <label>الموقع<input class="field-control" dir="ltr" data-field="mapUrl" maxlength="500"></label>
             <label>العنوان الوطني<input class="field-control" data-field="nationalAddress" maxlength="500"></label>
             <label>الشارع والحي<input class="field-control" data-field="street" maxlength="500"></label>
             <label>المدينة<input class="field-control" data-field="city" maxlength="100"></label>
@@ -5570,8 +5592,8 @@
       $('#catalog-candidate-count').textContent = `${text('المؤثرون المطابقون للفلترة:')} ${response.total} · ${text('اضغط لعرضهم')}`;
       const selectedCount = state.clientSelectedIds.size;
       $('#catalog-selection-count').textContent = selectedCount
-        ? `${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(selectedCount)} ${text('معلن محدد')}`
-        : text('لم يتم اختيار معلنين');
+        ? `${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(selectedCount)} ${text('مؤثر محدد')}`
+        : text('لم يتم اختيار مؤثرين');
       $('#catalog-create-button').disabled = selectedCount === 0 && !state.editingCatalogId;
       const selectedRows = await recordsByIds([...state.clientSelectedIds]);
       if (requestId !== state.clientRequestId) return;
@@ -5684,7 +5706,7 @@
       if (!response.total) {
         const empty = document.createElement('p');
         empty.className = 'muted';
-        empty.textContent = text('لم يتم العثور على معلنين.');
+        empty.textContent = text('لم يتم العثور على مؤثرين.');
         container.append(empty);
       }
       void renderOfferTypeDetails();
@@ -5802,19 +5824,29 @@
           state.unifiedSheetDetails.set(row.influencerId, row.details);
         }
       }
-      const labels = {
-        matched: 'مطابق', unmatched: 'غير موجود',
-        duplicate: 'مكرر بالملف', invalid: 'يحتاج مراجعة', ambiguous: 'ملتبس',
-        'already-in-offer': 'موجود في العرض'
-      };
+      const labels = state.language === 'en'
+        ? {
+          matched: 'Matched', unmatched: 'Not found',
+          duplicate: 'Duplicate in file', invalid: 'Needs review', ambiguous: 'Ambiguous',
+          'already-in-offer': 'Already in presentation'
+        }
+        : {
+          matched: 'مطابق', unmatched: 'غير موجود',
+          duplicate: 'مكرر بالملف', invalid: 'يحتاج مراجعة', ambiguous: 'ملتبس',
+          'already-in-offer': 'موجود في العرض'
+        };
       const summary = document.createElement('p');
-      summary.textContent = `معاينة الملف: ${preview.rows.length} يوزر، ${preview.counts.matched || 0} مطابق، ${preview.counts.duplicate || 0} مكرر، ${preview.counts.unmatched || 0} غير موجود، ${preview.counts.ambiguous || 0} ملتبس، ${preview.counts['already-in-offer'] || 0} موجود مسبقًا. لا تتغير قاعدة البيانات قبل التأكيد.`;
+      summary.textContent = state.language === 'en'
+        ? `File preview: ${preview.rows.length} rows. Matched: ${preview.counts.matched || 0}; duplicates: ${preview.counts.duplicate || 0}; not found: ${preview.counts.unmatched || 0}; ambiguous: ${preview.counts.ambiguous || 0}; already in presentation: ${preview.counts['already-in-offer'] || 0}. The database will not change until you confirm.`
+        : `معاينة الملف: ${preview.rows.length} صفًا. المطابق: ${preview.counts.matched || 0}؛ المكرر: ${preview.counts.duplicate || 0}؛ غير الموجود: ${preview.counts.unmatched || 0}؛ الملتبس: ${preview.counts.ambiguous || 0}؛ الموجود مسبقًا: ${preview.counts['already-in-offer'] || 0}. لن تتغير قاعدة البيانات قبل التأكيد.`;
       host.append(summary);
       const wrapper = document.createElement('div');
       wrapper.className = 'inquiries-table-wrap';
       const table = document.createElement('table');
       table.className = 'inquiries-table';
-      const headings = ['صف الملف', 'المؤثر', 'الحساب', 'المنصة', 'النتيجة', 'التوضيح'];
+      const headings = state.language === 'en'
+        ? ['File row', 'Influencer', 'Account', 'Platform', 'Result', 'Details']
+        : ['صف الملف', 'المؤثر', 'الحساب', 'المنصة', 'النتيجة', 'التوضيح'];
       const thead = document.createElement('thead');
       const headRow = document.createElement('tr');
       for (const heading of headings) { const th = document.createElement('th'); th.textContent = heading; headRow.append(th); }
@@ -5828,7 +5860,9 @@
         const possibleMatches = (row.candidateAccounts || [])
           .map((account) => `${account.name ? `${account.name} — ` : ''}${account.platform}: @${account.username}`)
           .join(' · ');
-        const explanation = [row.reason, possibleMatches ? `المطابقات المحتملة: ${possibleMatches}` : ''].filter(Boolean).join(' · ');
+        const explanation = [text(row.reason), possibleMatches
+          ? `${state.language === 'en' ? 'Possible matches' : 'الحسابات المحتملة'}: ${possibleMatches}`
+          : ''].filter(Boolean).join(' · ');
         const values = [row.name || '—', row.username || '—', row.platform || '—', labels[row.status] || row.status, explanation];
         values.forEach((value) => {
           const td = document.createElement('td'); td.textContent = value;
@@ -5840,19 +5874,22 @@
       const controls = document.createElement('div');
       controls.className = 'catalog-selection-tools';
       const confirm = document.createElement('button');
-      confirm.type = 'button'; confirm.className = 'button button-primary'; confirm.textContent = 'اعتماد المطابقين وإضافتهم';
+      confirm.type = 'button'; confirm.className = 'button button-primary';
+      confirm.textContent = state.language === 'en' ? 'Add matched influencers' : 'إضافة المؤثرين المطابقين';
       confirm.addEventListener('click', () => { void confirmCatalogImport(); });
       const cancel = document.createElement('button');
-      cancel.type = 'button'; cancel.className = 'button button-secondary'; cancel.textContent = 'إلغاء المعاينة';
+      cancel.type = 'button'; cancel.className = 'button button-secondary';
+      cancel.textContent = state.language === 'en' ? 'Cancel preview' : 'إلغاء المعاينة';
       cancel.addEventListener('click', () => { state.catalogImportPreview = null; host.replaceChildren(); host.classList.add('hidden'); });
       controls.append(confirm, cancel); host.append(controls);
       const unmatched = preview.rows.filter((row) => row.status === 'unmatched');
       if (unmatched.length) {
         const section = document.createElement('section');
         section.className = 'catalog-import-unmatched';
-        section.setAttribute('aria-label', 'اليوزرات غير الموجودة');
+        const unmatchedLabel = state.language === 'en' ? 'Unmatched usernames' : 'أسماء المستخدمين غير المطابقة';
+        section.setAttribute('aria-label', unmatchedLabel);
         const heading = document.createElement('h3');
-        heading.textContent = `يوزرات غير موجودة (${unmatched.length})`;
+        heading.textContent = `${unmatchedLabel} (${unmatched.length})`;
         const list = document.createElement('ul');
         list.className = 'catalog-import-unmatched-list';
         for (const row of unmatched) {
@@ -5862,7 +5899,9 @@
         }
         const download = document.createElement('button');
         download.type = 'button'; download.className = 'button button-secondary';
-        download.textContent = `تنزيل اليوزرات غير الموجودة (${unmatched.length})`;
+        download.textContent = state.language === 'en'
+          ? `Download unmatched usernames (${unmatched.length})`
+          : `تنزيل أسماء المستخدمين غير المطابقة (${unmatched.length})`;
         download.addEventListener('click', () => downloadUnmatchedCatalogUsernames(unmatched));
         section.append(heading, list, download);
         host.append(section);
@@ -5885,8 +5924,8 @@
     }
 
     async function previewCatalogImport(file) {
-      if (!file.size) throw new Error('الملف فارغ؛ أضف يوزرًا واحدًا على الأقل.');
-      if (file.size > 3 * 1024 * 1024) throw new Error('الحد الأقصى لحجم ملف اليوزرات هو 3 ميجابايت.');
+      if (!file.size) throw new Error('الملف فارغ؛ أضف صفًا واحدًا على الأقل.');
+      if (file.size > 3 * 1024 * 1024) throw new Error('الحد الأقصى لحجم الملف هو 3 ميجابايت.');
       const bytes = new Uint8Array(await file.arrayBuffer());
       let binary = '';
       for (let start = 0; start < bytes.length; start += 0x8000) {
@@ -5957,11 +5996,11 @@
 
     function downloadCatalogImportTemplate() {
       const headers = ['Username', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان',
-        'رقم التواصل', 'اللوكيشن', 'العنوان الوطني', 'الشارع', 'المدينة', 'الهدية'];
+        'رقم التواصل', 'الموقع', 'العنوان الوطني', 'الشارع', 'المدينة', 'الهدية'];
       const blob = createXlsxBlob(
         headers,
         [headers.map((header, index) => index === 0 ? 'example_username' : '')],
-        [['Username إلزامي. بقية الأعمدة اختيارية، ويقرأ النظام أعمدة نوع العرض الحالي فقط. لا تُنشأ أو تُعدّل سجلات المعلنين.']]
+        [['Username إلزامي. بقية الأعمدة اختيارية، ويقرأ النظام أعمدة نوع العرض الحالي فقط. لا تُنشأ أو تُعدّل سجلات المؤثرين.']]
       );
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
@@ -6146,7 +6185,7 @@
               records.forEach((record) => {
                 const entry = document.createElement('li');
                 const names = record.accounts.map((account) => `${account.platform}: @${account.username}`).join(' · ');
-                entry.textContent = `${record.name || text('معلن')} — ${names || text('لا يوجد اسم حساب مسجل')}`;
+                entry.textContent = `${record.name || text('مؤثر')} — ${names || text('لا يوجد اسم حساب مسجل')}`;
                 const detailsButton = document.createElement('button');
                 detailsButton.type = 'button';
                 detailsButton.className = 'button button-secondary';
@@ -6160,7 +6199,7 @@
             } else {
               const empty = document.createElement('p');
               empty.className = 'muted';
-              empty.textContent = text(decision === 'accepted' ? 'لم يوافق العميل على أي معلن بعد.' : 'لا توجد حسابات مرفوضة بعد.');
+              empty.textContent = text(decision === 'accepted' ? 'لم يوافق العميل على أي مؤثر بعد.' : 'لا توجد حسابات مرفوضة بعد.');
               group.append(empty);
             }
             selected.append(group);
@@ -6188,7 +6227,7 @@
       table.className = 'inquiries-table';
       const head = document.createElement('thead');
       const headRow = document.createElement('tr');
-      ['العميل', 'الشركة', 'طالب الخدمة', 'وسيلة التواصل', 'اسم المعلن', 'التاريخ'].forEach((label) => {
+      ['العميل', 'الشركة', 'طالب الخدمة', 'وسيلة التواصل', 'اسم المؤثر', 'التاريخ'].forEach((label) => {
         const cell = document.createElement('th');
         cell.textContent = text(label);
         headRow.append(cell);
@@ -6583,12 +6622,12 @@
           addDeliveryText('deliveryCity','مدينة التوصيل',100);
           addDeliveryText('deliveryDistrict','حي التوصيل',120);
           addDeliveryText('deliveryAddress','العنوان التفصيلي',500);
-          addDeliveryText('deliveryMapLink','رابط اللوكيشن',1000,'url');
+          addDeliveryText('deliveryMapLink','رابط الموقع',1000,'url');
           addDeliveryText('orderDetails','تفاصيل المنتجات/الطلب',2000);
           addDeliveryText('deliveryNotes','ملاحظات الشحن',2000);
           const giftField = document.createElement('label');
           giftField.className = 'form-field';
-          giftField.textContent = text('الهدية الخاصة بالمعلن');
+          giftField.textContent = text('الهدية الخاصة بالمؤثر');
           const giftInput = document.createElement('textarea');
           giftInput.className = 'field-control';
           giftInput.rows = 4;
@@ -7236,7 +7275,7 @@
         const platform = document.createElement('select'); platform.className = 'field-control'; platform.dataset.evidencePlatform = '';
         [['Instagram', 'Instagram'], ['TikTok', 'TikTok']].forEach(([value, label]) => platform.add(new Option(text(label), value)));
         const phase = document.createElement('select'); phase.className = 'field-control'; phase.dataset.evidencePhase = '';
-        [['before', 'قبل الكامبين'], ['after', 'بعد الكامبين']].forEach(([value, label]) => phase.add(new Option(text(label), value)));
+        [['before', 'قبل الحملة'], ['after', 'بعد الحملة']].forEach(([value, label]) => phase.add(new Option(text(label), value)));
         const captureDate = document.createElement('input'); captureDate.type = 'date'; captureDate.className = 'field-control'; captureDate.dataset.evidenceDate = '';
         const note = document.createElement('input'); note.type = 'text'; note.maxLength = 2000; note.className = 'field-control'; note.placeholder = text('ملاحظة داخلية اختيارية'); note.dataset.evidenceNote = '';
         const evidenceInput = document.createElement('input'); evidenceInput.type = 'file'; evidenceInput.accept = 'image/png,image/jpeg,image/webp'; evidenceInput.dataset.workspaceUpload = 'evidence';
@@ -7393,8 +7432,8 @@
             ['recipientName', 'اسم المستلم', true], ['recipientPhone', 'جوال المستلم', false],
             ['courierContact', 'تواصل المندوب', false], ['deliveryCity', 'مدينة التوصيل', true],
             ['deliveryDistrict', 'حي التوصيل', false], ['deliveryAddress', 'عنوان التوصيل', true],
-            ['deliveryMapLink', 'رابط اللوكيشن', true], ['orderDetails', 'تفاصيل الطلب', false],
-            ['deliveryNotes', 'ملاحظات التوصيل', false], ['giftDetails', 'الهدية الخاصة بالمعلن', true]
+            ['deliveryMapLink', 'رابط الموقع', true], ['orderDetails', 'تفاصيل الطلب', false],
+            ['deliveryNotes', 'ملاحظات التوصيل', false], ['giftDetails', 'الهدية الخاصة بالمؤثر', true]
           ], `presentation-field-${campaign.id}`);
           updatePresentationMode();
           const presentationDisplayOptions = workspaceOptions(settingsPanel, [
@@ -7445,7 +7484,7 @@
             const image = document.createElement('img'); image.src = file.url; image.alt = `${file.platform} · ${file.phase}`; card.append(image);
           }
           const label = document.createElement('strong');
-          label.textContent = kind === 'evidence' ? `${file.platform} · ${text(file.phase === 'before' ? 'قبل الكامبين' : 'بعد الكامبين')} · ${file.captureDate || '—'}` : file.fileName;
+          label.textContent = kind === 'evidence' ? `${file.platform} · ${text(file.phase === 'before' ? 'قبل الحملة' : 'بعد الحملة')} · ${file.captureDate || '—'}` : file.fileName;
           const note = document.createElement('span'); note.textContent = file.note || file.fileName;
           const actions = document.createElement('div'); actions.className = 'campaign-workspace-controls';
           const open = document.createElement('a'); open.className = 'button button-secondary'; open.href = file.url; open.target = '_blank'; open.rel = 'noopener'; open.textContent = text('فتح');
@@ -7704,7 +7743,7 @@
             makeSelect('حالة التواصل', 'contactStatus', [['not_contacted','لم يتم التواصل'],['contacted','تم التواصل'],['responded','تم الرد']], target.contactStatus || 'not_contacted'),
             makeSelect('المشاركة', 'participationStatus', [['pending','بانتظار التأكيد'],['confirmed','مؤكد'],['declined','اعتذر']], target.participationStatus || 'pending')
           );
-          const priceField = document.createElement('label'); priceField.textContent = text('السعر المتفق عليه داخل الكامبين');
+          const priceField = document.createElement('label'); priceField.textContent = text('السعر المتفق عليه داخل الحملة');
           const priceInput = document.createElement('input'); priceInput.className = 'field-control'; priceInput.maxLength = 80; priceInput.value = target.campaignPrice || target.price || ''; priceInput.dataset.operationField = 'campaignPrice'; priceField.append(priceInput);
           const noteField = document.createElement('label'); noteField.textContent = text('ملاحظة تشغيلية داخلية');
           const noteInput = document.createElement('textarea'); noteInput.className = 'field-control'; noteInput.maxLength = 2000; noteInput.value = target.operationsNotes || ''; noteInput.dataset.operationField = 'operationsNotes'; noteField.append(noteInput);
@@ -7773,7 +7812,7 @@
             permanentDownload.type = 'button';
             permanentDownload.dataset.action = 'download-influencer-qr';
             permanentDownload.dataset.influencerId = target.id;
-            permanentDownload.textContent = text('QR دائم للمعلن');
+            permanentDownload.textContent = text('QR دائم للمؤثر');
             const copyPermanent = document.createElement('button');
             copyPermanent.className = 'button button-secondary';
             copyPermanent.type = 'button';
@@ -7967,7 +8006,7 @@
         ['deliveryMapLink', 'موقع التوصيل', 'Delivery map'],
         ['orderDetails', 'تفاصيل الطلب', 'Order details'],
         ['deliveryNotes', 'ملاحظات التوصيل', 'Delivery notes'],
-        ['giftDetails', 'الهدية الخاصة بالمعلن', 'Creator gift'],
+        ['giftDetails', 'الهدية الخاصة بالمؤثر', 'Influencer gift'],
         ['shippingStatus', 'حالة الشحن', 'Shipping status'],
         ['shippingCarrier', 'شركة الشحن', 'Shipping carrier'],
         ['trackingNumber', 'رقم التتبع', 'Tracking number'],
@@ -8097,8 +8136,8 @@
       state.editingCampaignId = null;
       state.campaignTargetIds.clear();
       state.campaignTargetDetails.clear();
-      $('#campaign-form-title').textContent = text('إنشاء كامبين');
-      $('#campaign-save-button').textContent = text('حفظ الكامبين');
+      $('#campaign-form-title').textContent = text('إنشاء حملة');
+      $('#campaign-save-button').textContent = text('حفظ الحملة');
       $('#campaign-cancel-edit').hidden = true;
       renderCampaignCandidates();
     }
@@ -8142,7 +8181,7 @@
       $('#campaign-end-date').value = campaign.endDate || '';
       $('#campaign-agreed-visits').value = campaign.agreedVisits ?? '';
       $('#campaign-weekly-visit-target').value = campaign.weeklyVisitTarget ?? '';
-      $('#campaign-form-title').textContent = text('تعديل كامبين');
+      $('#campaign-form-title').textContent = text('تعديل حملة');
       $('#campaign-save-button').textContent = text('حفظ التغييرات');
       $('#campaign-cancel-edit').hidden = false;
       renderCampaignCandidates();
@@ -8267,11 +8306,11 @@
         return;
       }
       if (button.dataset.action === 'delete-campaign' && canManageApp()) {
-        if (!confirm(text('هل تريد حذف هذا الكامبين؟'))) return;
+        if (!confirm(text('هل تريد حذف هذه الحملة؟'))) return;
         try {
           await api(`/api/campaigns/${encodeURIComponent(campaign.id)}`, { method: 'DELETE' });
           await loadCampaigns();
-          showToast(text('تم حذف الكامبين.'));
+          showToast(text('تم حذف الحملة.'));
         } catch (error) { showToast(error.message); }
       }
     }
@@ -8660,13 +8699,13 @@
       const row = select.closest('[data-campaign-id]');
       try {
         await updateCampaignTarget(row.dataset.campaignId, select.dataset.influencerId, { [select.dataset.targetStatus]: select.value });
-        showToast(text('تم تحديث حالة المؤثر في الكامبين.'));
+        showToast(text('تم تحديث حالة المؤثر في الحملة.'));
       } catch (error) { showToast(error.message); await loadCampaigns().catch((loadError) => showToast(loadError.message)); }
     });
     $('#campaign-cancel-edit').addEventListener('click', resetCampaignForm);
     $('#campaign-form').addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!state.campaignTargetIds.size) { showToast(text('حدد مؤثرًا واحدًا على الأقل في قائمة الكامبين.')); return; }
+      if (!state.campaignTargetIds.size) { showToast(text('حدد مؤثرًا واحدًا على الأقل في قائمة الحملة.')); return; }
       const form = new FormData(event.currentTarget);
       const body = {
         campaignName: form.get('campaignName'),
@@ -8689,7 +8728,7 @@
         }
         resetCampaignForm();
         await loadCampaigns();
-        showToast(text('تم حفظ الكامبين.'));
+        showToast(text('تم حفظ الحملة.'));
       } catch (error) { showToast(error.message); }
     });
 
@@ -8861,7 +8900,7 @@
       $('#about-section').hidden = !aboutActive;
       $('#database-stats').hidden = !databaseActive;
       $('#database-actions').hidden = !databaseActive;
-      const title = aboutActive ? 'من نحن | About FKRETK' : accountConflictsActive ? 'تقرير تعارضات الحسابات' : auditActive ? 'سجل العمليات' : campaignsActive ? 'إدارة الحملات' : coverageActive ? 'التغطية' : companyWorkVideosActive ? 'مكتبة أعمال فكرتك' : influencerPhotosActive ? 'إدارة صور المؤثرين' : dashboardActive ? 'الصفحة الرئيسية' : databaseActive ? 'قاعدة المؤثرين' : lookupActive ? 'استعراض المعلن' : 'تجهيز عروض العملاء';
+      const title = aboutActive ? 'من نحن | About FKRETK' : accountConflictsActive ? 'تقرير تعارضات الحسابات' : auditActive ? 'سجل العمليات' : campaignsActive ? 'إدارة الحملات' : coverageActive ? 'التغطية' : companyWorkVideosActive ? 'مكتبة أعمال فكرتك' : influencerPhotosActive ? 'إدارة صور المؤثرين' : dashboardActive ? 'الصفحة الرئيسية' : databaseActive ? 'قاعدة المؤثرين' : lookupActive ? 'استعراض المؤثر' : 'تجهيز عروض العملاء';
       $('#page-title').textContent = text(title);
       $('#page-subtitle').textContent = text(accountConflictsActive
         ? 'مراجعة الحسابات المتعارضة وأصحاب السجلات المرتبطة بها.'
@@ -8882,7 +8921,7 @@
           : databaseActive
           ? 'ابحث بسهولة، راجع الحسابات، وجهّز القوائم المناسبة لحملاتك.'
           : lookupActive
-            ? 'ابحث سريعًا عن المعلن باستخدام رقم الهاتف أو اسم أحد حساباته.'
+            ? 'ابحث سريعًا عن المؤثر باستخدام رقم الهاتف أو اسم أحد حساباته.'
             : 'جهّز قائمة مخصصة لكل عميل وشارك صفحة عرض منفصلة لا تكشف قاعدة بياناتك.');
       if (lookupActive && focusLookup) $('#lookup-input').focus();
       if (databaseActive && focusLookup && window.matchMedia('(min-width: 851px)').matches) $('#search-input').focus();
@@ -9606,7 +9645,7 @@
       const requestedStatus = event.target.value === 'Inactive' ? 'Inactive' : 'Active';
       event.target.value = record?.['Influencer Status'] === 'Inactive' ? 'Inactive' : 'Active';
       if (record) openStatusConfirmation(record, requestedStatus);
-      else showToast(text('احفظ المعلن أولًا قبل تغيير حالته.'));
+      else showToast(text('احفظ المؤثر أولًا قبل تغيير حالته.'));
     });
     $('#delete-confirm-form').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -9670,7 +9709,7 @@
       const reason = $('#inactive-reason-input').value.trim();
       if (pending.status === 'Inactive' && !reason) {
         $('#inactive-reason-input').focus();
-        showToast(text('سبب تحويل المعلن إلى Inactive مطلوب.'));
+        showToast(text('سبب تحويل المؤثر إلى Inactive مطلوب.'));
         return;
       }
       state.statusSubmitting = true;
@@ -9692,7 +9731,7 @@
         $('#status-confirm-dialog').close();
         state.pendingStatusChange = null;
         await refreshRecords();
-        showToast(text(pending.status === 'Inactive' ? 'تم تغيير الحالة وحفظ السبب.' : 'تمت إعادة المعلن إلى Active.'));
+        showToast(text(pending.status === 'Inactive' ? 'تم تغيير الحالة وحفظ السبب.' : 'تمت إعادة المؤثر إلى Active.'));
       } catch (error) {
         showToast(error.message);
       } finally {
@@ -9764,7 +9803,7 @@
         }
         resetNoteEditor();
         await refreshAdvertiserNotes();
-        showToast(text('تم حفظ ملاحظة المعلن.'));
+        showToast(text('تم حفظ ملاحظة المؤثر.'));
       } catch (error) { showToast(error.message); }
     });
     $('#advertiser-notes-list').addEventListener('click', (event) => {
@@ -9885,7 +9924,7 @@
       const additions = state.clientCandidateRecords.filter((record) => !state.clientSelectedIds.has(record.id));
       additions.forEach((record) => state.clientSelectedIds.add(record.id));
       void renderClientCandidates();
-      if (additions.length) showToast(`${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(additions.length)} ${text('معلنين تم إضافتهم إلى العرض.')}`);
+      if (additions.length) showToast(`${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(additions.length)} ${text('مؤثرين تم إضافتهم إلى العرض.')}`);
     });
     $('#catalog-clear-selection').addEventListener('click', () => {
       state.clientSelectedIds.clear();
@@ -10352,7 +10391,7 @@
         const result = await confirmedApi('/api/backups/influencers/create', {}, 'تأكيد تحديث نسخة Excel');
         if (!result) return;
         await loadBackupStatus();
-        showToast(`${text('تم تحديث ملف Excel والتحقق منه.')} ${result.recordCount} ${text('معلن')}`);
+        showToast(`${text('تم تحديث ملف Excel والتحقق منه.')} ${result.recordCount} ${text('مؤثر')}`);
       } catch (error) {
         $('#influencer-excel-status').textContent = `${text('فشل تحديث ملف Excel:')} ${error.message}`;
         showToast(error.message);
@@ -10471,7 +10510,7 @@
         await refreshInfluencerQr(record);
         form.reset();
         form.hidden = true;
-        showToast('تم إصدار QR جديد للمعلن.');
+        showToast('تم إصدار QR جديد للمؤثر.');
       } catch (error) {
         $('#influencer-qr-reissue-form').hidden = false;
         $('#influencer-qr-reissue-feedback').textContent = error.message;

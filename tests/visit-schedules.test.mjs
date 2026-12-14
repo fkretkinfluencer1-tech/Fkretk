@@ -806,7 +806,7 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
                 assert.equal(await scanPage.locator('#checkin-brand').textContent(), 'Synthetic Brand');
                 assert.equal(await scanPage.locator('#checkin-place').textContent(), 'Synthetic Place');
                 assert.deepEqual(await scanPage.locator('#checkin-details dt').allTextContents(),
-                  ['التاريخ', 'الموعد', 'وقت النهاية', 'الفرع']);
+                  ['التاريخ', 'وقت الزيارة', 'وقت الانتهاء', 'الفرع']);
                 const scanDetails = await scanPage.locator('#checkin-details dd').allTextContents();
                 assert.match(scanDetails[0], /٢٠٢٦/);
                 assert.match(scanDetails[1], /٧:٣٠/);

@@ -88,7 +88,7 @@
     avatar.className = 'fk-avatar';
     avatar.textContent = initials || '؟';
     avatar.dataset.palette = String(Math.abs(hash) % 8);
-    avatar.setAttribute('aria-label', label || 'Avatar');
+    avatar.setAttribute('aria-label', label || (document.documentElement.lang === 'en' ? 'Profile image' : 'الصورة الشخصية'));
     return avatar;
   }
 

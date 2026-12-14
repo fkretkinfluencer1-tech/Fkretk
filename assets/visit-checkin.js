@@ -10,22 +10,24 @@ const imageElement = document.querySelector('#checkin-image');
 const detailsElement = document.querySelector('#checkin-details');
 const words = {
   ar: {
-    themeDark: 'الوضع الداكن', themeLight: 'الوضع الفاتح', language: 'English',
-    brand: 'فكرتك الرقمية', date: 'التاريخ', time: 'الموعد', endTime: 'وقت النهاية',
+    themeDark: 'تفعيل الوضع الداكن', themeLight: 'تفعيل الوضع الفاتح', language: 'English',
+    brand: 'فكرتك الرقمية', date: 'التاريخ', time: 'وقت الزيارة', endTime: 'وقت الانتهاء',
     branch: 'الفرع', city: 'المدينة', confirmed: 'تم تأكيد الزيارة',
-    registered: 'تم تسجيل الحضور بنجاح', noVisit: 'لا توجد زيارة مرتبطة بهذا الرمز',
-    already: 'تم تأكيد الزيارة مسبقًا', wrongDay: 'خارج وقت الزيارة',
-    cancelled: 'الزيارة ملغاة', invalid: 'الكود غير صالح أو موقوف',
-    failed: 'تعذر التحقق من الزيارة. تحقق من اتصالك ثم أعد المحاولة.'
+    registered: 'تم تسجيل الحضور بنجاح.', noVisit: 'لا توجد زيارة مؤهلة اليوم.',
+    already: 'تم تأكيد الزيارة مسبقًا.', wrongDay: 'الزيارة خارج تاريخها المحدد.',
+    cancelled: 'تم إلغاء هذه الزيارة.', invalid: 'رمز التحقق غير صالح أو معطّل.',
+    failed: 'تعذّر التحقق من الزيارة. تحقّق من اتصالك بالإنترنت ثم حاول مجددًا.',
+    loading: 'جارٍ التحقق من الزيارة…'
   },
   en: {
-    themeDark: 'Dark mode', themeLight: 'Light mode', language: 'العربية',
+    themeDark: 'Enable dark mode', themeLight: 'Enable light mode', language: 'العربية',
     brand: 'Fikratak Digital', date: 'Date', time: 'Visit time', endTime: 'End time',
     branch: 'Branch', city: 'City', confirmed: 'Visit confirmed',
-    registered: 'Check-in recorded successfully', noVisit: 'No visit is associated with this code',
-    already: 'This visit has already been confirmed', wrongDay: 'This code is outside its visit date',
-    cancelled: 'This visit was cancelled', invalid: 'This code is invalid or inactive',
-    failed: 'Could not verify the visit. Check your connection and try again.'
+    registered: 'Check-in recorded successfully.', noVisit: 'No eligible visit is scheduled for today.',
+    already: 'This visit has already been confirmed.', wrongDay: 'This visit is outside its scheduled date.',
+    cancelled: 'This visit has been cancelled.', invalid: 'This check-in code is invalid or inactive.',
+    failed: 'We could not verify the visit. Check your internet connection and try again.',
+    loading: 'Verifying visit…'
   }
 };
 let currentLanguage = 'ar';
@@ -54,6 +56,7 @@ function setLanguage(language) {
   document.title = `${currentLanguage === 'ar' ? 'تأكيد الزيارة' : 'Visit check-in'} | ${t('brand')}`;
   setTheme(document.documentElement.dataset.theme === 'dark');
   if (lastResult) renderResult(lastResult, lastState);
+  else statusElement.textContent = t('loading');
 }
 
 languageToggle.addEventListener('click', () => {

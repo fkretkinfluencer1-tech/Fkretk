@@ -46,7 +46,7 @@ test('unified sheet template has Username and visit fields', async () => {
 
 test('unified sheet template has delivery fields', async () => {
   const html = await read('../index.html');
-  assert.match(html, /رقم التواصل.*اللوكيشن.*العنوان الوطني.*الشارع.*المدينة.*الهدية/);
+  assert.match(html, /رقم التواصل.*الموقع.*العنوان الوطني.*الشارع.*المدينة.*الهدية/);
 });
 
 test('sheet preview separates matched duplicate unmatched and ambiguous', async () => {
@@ -79,7 +79,7 @@ test('server stores client offer visit end time', async () => {
 test('delivery details use independent fields and gift', async () => {
   const html = await read('../index.html');
   assert.match(html, /رقم التواصل/);
-  assert.match(html, /اللوكيشن/);
+  assert.match(html, /الموقع/);
   assert.match(html, /العنوان الوطني/);
   assert.match(html, /الشارع/);
   assert.match(html, /المدينة/);

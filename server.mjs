@@ -7927,7 +7927,7 @@ async function handleApi(request, response, url) {
     }
     if (!isVisitDateTodayInRiyadh(target.visitDate)) {
       insertAttempt('rejected', 'wrong_visit_day');
-      json(response, 200, { status: 'wrong_day', message: 'خارج وقت الزيارة' });
+      json(response, 200, { status: 'wrong_day', message: 'الزيارة خارج تاريخها المحدد' });
       return;
     }
     if (target.confirmedAt || target.statusOverride === 'completed') {
