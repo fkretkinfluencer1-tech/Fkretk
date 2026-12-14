@@ -105,11 +105,34 @@ body::before {
   opacity:0; transform:translateY(16px); animation:offer-enter 420ms ease forwards;
 }
 @keyframes offer-enter { to { opacity:1; transform:none; } }
-.offer-grid-list .offer-card.prospective { display:grid; grid-template-columns:minmax(190px,.8fr) minmax(260px,1.2fr) minmax(220px,1fr) auto; align-items:center; gap:16px; }
-.offer-grid-list .offer-card.prospective .offer-card-head { align-items:center; }
-.offer-grid-list .offer-card.prospective .offer-chip-row { margin:0; }
-.offer-grid-list .offer-card.prospective .offer-social-list { margin:0; }
-.offer-grid-list .offer-card.prospective .offer-actions { margin:0; padding:0; border:0; }
+.offer-grid-list .offer-card.prospective {
+  display:grid; grid-template-columns:minmax(190px,.9fr) minmax(230px,1.05fr) minmax(280px,1.2fr) minmax(230px,auto);
+  align-items:center; gap:12px; padding:14px 18px; background:var(--offer-surface);
+}
+.offer-grid-list .offer-card.prospective .offer-card-banner { display:none; }
+.offer-grid-list .offer-card.prospective .offer-card-head {
+  grid-column:1; grid-template-columns:66px minmax(0,1fr); align-items:center; gap:10px; min-height:64px; margin:0;
+}
+.offer-grid-list .offer-card.prospective .offer-avatar { width:64px; height:64px; }
+.offer-grid-list .offer-card.prospective .offer-identity { align-self:center; padding:0; }
+.offer-grid-list .offer-card.prospective .offer-chip-row { grid-column:2; justify-content:flex-start; gap:6px; margin:0; }
+.offer-grid-list .offer-card.prospective .offer-social-list { grid-column:3; gap:6px; margin:0; }
+.offer-grid-list .offer-card.prospective .offer-social-row { grid-template-columns:minmax(82px,.72fr) minmax(0,1.2fr) auto; gap:6px; padding:7px 8px; }
+.offer-grid-list .offer-card.prospective .offer-actions {
+  grid-column:4; align-items:center; justify-content:flex-end; flex-wrap:nowrap; gap:8px; min-width:0; margin:0; padding:0; border:0;
+}
+.offer-grid-list .offer-card.prospective .offer-decision-state {
+  flex:0 0 auto; min-width:0; white-space:nowrap;
+}
+.offer-grid-list .offer-card.prospective .offer-decision-state.accepted {
+  border-color:color-mix(in srgb,#10B981 28%,var(--offer-line));
+  color:#08744F; background:color-mix(in srgb,#10B981 10%,var(--offer-surface));
+}
+.offer-grid-list .offer-card.prospective .offer-decision-state.rejected {
+  border-color:color-mix(in srgb,#EF4444 28%,var(--offer-line));
+  color:#B42318; background:color-mix(in srgb,#EF4444 8%,var(--offer-surface));
+}
+.offer-grid-list .offer-card.prospective .offer-button-undo { flex:0 0 auto; white-space:nowrap; }
 .offer-card-head { display:flex; min-width:0; align-items:center; gap:14px; }
 .offer-avatar-wrap { position:relative; flex:0 0 auto; }
 .offer-avatar { width:78px; height:78px; border:3px solid var(--fk-surface); border-radius:50%; object-fit:cover; box-shadow:0 6px 18px #163d5720; }
@@ -212,11 +235,20 @@ body::before {
 :root[data-theme="dark"] .fk-badge-info { color:#BFDBFE; background:#1E3A8A; }
 :root[data-theme="dark"] .offer-copy-block { background:#1F2937; }
 :root[data-theme="dark"] .offer-gift-block { background:#2B261B; }
-@media (max-width:1100px) { .offer-grid-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } .offer-grid-list .offer-card.prospective { grid-template-columns:minmax(180px,.8fr) minmax(240px,1fr) minmax(220px,1fr); } .offer-grid-list .offer-card.prospective .offer-actions { grid-column:1/-1; } }
+@media (max-width:1100px) {
+  .offer-grid-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .offer-grid-list .offer-card.prospective { grid-template-columns:minmax(180px,.85fr) minmax(240px,1.15fr); gap:12px 16px; }
+  .offer-grid-list .offer-card.prospective .offer-chip-row { grid-column:2; }
+  .offer-grid-list .offer-card.prospective .offer-social-list,.offer-grid-list .offer-card.prospective .offer-actions { grid-column:1/-1; }
+  .offer-grid-list .offer-card.prospective .offer-actions { justify-self:end; }
+}
 @media (max-width:760px) {
   .offer-header{top:4px;width:calc(100% - 24px);padding:8px}.offer-brand-copy span{max-width:220px}.offer-app{width:min(100% - 24px,1280px);margin-top:0}
-  .offer-grid-cards,.offer-grid-list{grid-template-columns:1fr}.offer-grid-list .offer-card.prospective{display:block}
-  .offer-grid-list .offer-card.prospective .offer-social-list{margin-top:14px}.offer-grid-list .offer-card.prospective .offer-actions{margin-top:16px;padding-top:14px;border-top:1px solid var(--fk-line)}
+  .offer-grid-cards,.offer-grid-list{grid-template-columns:1fr}.offer-grid-list .offer-card.prospective{display:block;padding:0 16px 16px}
+  .offer-grid-list .offer-card.prospective .offer-card-head{margin:12px 0}
+  .offer-grid-list .offer-card.prospective .offer-chip-row{margin:0}
+  .offer-grid-list .offer-card.prospective .offer-social-list{margin-top:14px}
+  .offer-grid-list .offer-card.prospective .offer-actions{margin-top:16px;padding-top:14px;border-top:1px solid var(--fk-line)}
   .offer-time-row{grid-template-columns:92px 1fr}.offer-avatar{width:64px;height:64px}.offer-hero{padding:108px 24px 24px}.offer-stat{width:100%}
   .offer-decision-summary{grid-template-columns:repeat(3,minmax(0,1fr)); width:calc(100% - 16px); bottom:max(8px,env(safe-area-inset-bottom)); border-radius:14px}
   .offer-progress{display:none}.offer-app{padding-bottom:108px}.offer-logo-frame{width:90px}.offer-logo-frame img{max-width:90px;height:44px}
@@ -356,6 +388,12 @@ body::before { opacity:.12; background-image:radial-gradient(rgba(45,130,196,.22
 .offer-decision-state.rejected { border-color:#FECACA; color:#991B1B; background:#FEE2E2; }
 :root[data-theme="dark"] .offer-decision-state.accepted { border-color:#28745D; color:#A7F3D0; background:#123D32; }
 :root[data-theme="dark"] .offer-decision-state.rejected { border-color:#7F3030; color:#FFD1D1; background:#3B2028; }
+:root[data-theme="dark"] .offer-grid-list .offer-card.prospective .offer-decision-state.accepted {
+  border-color:#28745D; color:#A7F3D0; background:color-mix(in srgb,#10B981 16%,var(--offer-surface));
+}
+:root[data-theme="dark"] .offer-grid-list .offer-card.prospective .offer-decision-state.rejected {
+  border-color:#7F3030; color:#FFD1D1; background:color-mix(in srgb,#EF4444 14%,var(--offer-surface));
+}
 .offer-button:disabled,.offer-button[disabled] { cursor:wait; opacity:.62; }
 .offer-toast {
   position:fixed; z-index:60; left:50%; bottom:126px; transform:translateX(-50%);

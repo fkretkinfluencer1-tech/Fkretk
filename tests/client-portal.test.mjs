@@ -1690,6 +1690,13 @@ test('client showcase stays readable across languages, themes, and screen sizes 
       await card.locator(`[data-action="${action}"]`).click();
       assert.equal((await saved).status(), 200);
     };
+    const switchOfferView = async (view) => {
+      await page.locator(`[data-offer-view="${view}"]`).click();
+      assert.equal(await page.locator('#cards').evaluate((grid, expectedView) =>
+        grid.classList.contains(`offer-grid-${expectedView}`), view), true);
+      assert.equal(await page.locator(`[data-offer-view="${view}"]`).getAttribute('aria-pressed'), 'true');
+    };
+    await switchOfferView('cards');
     await assertDecisionSummary(0, 0, 3, 0);
     assert.equal((await firstCard.locator('[data-action="accept"]').textContent()).trim(), 'موافق');
     assert.equal((await firstCard.locator('[data-action="reject"]').textContent()).trim(), 'ارفض');
@@ -1720,6 +1727,61 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     assert.equal(await secondCard.locator('[data-action="accept"]').count(), 1);
     await assertDecisionSummary(0, 0, 3, 0);
     assert.equal((await mustCall(`/api/client-catalog/${token}`, { cookie: '' })).influencers[1].decision, 'pending');
+
+    await switchOfferView('list');
+    const listLayout = await firstCard.evaluate((card) => ({
+      display: getComputedStyle(card).display,
+      columns: getComputedStyle(card).gridTemplateColumns.trim().split(/\s+/).length,
+      banner: getComputedStyle(card.querySelector('.offer-card-banner')).display,
+      background: getComputedStyle(card).backgroundColor
+    }));
+    assert.equal(listLayout.display, 'grid');
+    assert.equal(listLayout.columns, 4);
+    assert.equal(listLayout.banner, 'none');
+    assert.notEqual(listLayout.background, 'rgb(209, 250, 229)');
+    assert.equal(await firstCard.locator('[data-action="accept"]').count(), 1);
+    assert.equal(await firstCard.locator('[data-action="reject"]').count(), 1);
+    assert.equal(await firstCard.locator('[data-action="revert"]').count(), 0);
+    await assertNoHorizontalOverflow();
+
+    await submitDecision(firstCard, 'accept');
+    assert.equal(await firstCard.locator('[data-action="accept"]').count(), 0);
+    assert.equal(await firstCard.locator('[data-action="reject"]').count(), 0);
+    assert.equal((await firstCard.locator('.offer-decision-state').textContent()).trim(), 'تمت الموافقة');
+    assert.equal(await firstCard.locator('[data-action="revert"]').count(), 1);
+    assert.equal((await firstCard.locator('.offer-decision-state').evaluate((state) =>
+      getComputedStyle(state).whiteSpace)), 'nowrap');
+    assert.notEqual(await firstCard.locator('.offer-decision-state').evaluate((state) =>
+      getComputedStyle(state).backgroundColor), 'rgb(209, 250, 229)');
+    assert.equal((await firstCard.locator('[data-action="revert"]').evaluate((button) =>
+      getComputedStyle(button).whiteSpace)), 'nowrap');
+    const listDecisionItems = await firstCard.locator('.offer-actions').evaluate((actions) =>
+      Array.from(actions.children, (element) => element.getBoundingClientRect().top));
+    assert.ok(Math.abs(listDecisionItems[0] - listDecisionItems[1]) < 1);
+    await assertDecisionSummary(1, 0, 2, 33);
+    await submitDecision(firstCard, 'revert');
+    assert.equal(await firstCard.locator('[data-action="revert"]').count(), 0);
+    assert.equal(await firstCard.locator('[data-action="accept"]').count(), 1);
+    assert.equal(await firstCard.locator('[data-action="reject"]').count(), 1);
+    await assertDecisionSummary(0, 0, 3, 0);
+
+    await submitDecision(secondCard, 'reject');
+    assert.equal(await secondCard.locator('[data-action="accept"]').count(), 0);
+    assert.equal(await secondCard.locator('[data-action="reject"]').count(), 0);
+    assert.equal((await secondCard.locator('.offer-decision-state').textContent()).trim(), 'تم الرفض');
+    assert.equal(await secondCard.locator('[data-action="revert"]').count(), 1);
+    await assertDecisionSummary(0, 1, 2, 0);
+    await submitDecision(secondCard, 'revert');
+    assert.equal(await secondCard.locator('[data-action="revert"]').count(), 0);
+    assert.equal(await secondCard.locator('[data-action="accept"]').count(), 1);
+    assert.equal(await secondCard.locator('[data-action="reject"]').count(), 1);
+    await assertDecisionSummary(0, 0, 3, 0);
+    for (const width of [1024, 768, 375]) {
+      await page.setViewportSize({ width, height: width < 500 ? 844 : 1000 });
+      await assertNoHorizontalOverflow();
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await switchOfferView('cards');
 
     await page.locator('#offer-theme-toggle').click();
     assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
@@ -1755,11 +1817,18 @@ test('client showcase stays readable across languages, themes, and screen sizes 
       assert.equal((await card.locator('.offer-decision-state').textContent()).trim(), status);
     }
     await assertDecisionSummary(1, 1, 1, 33);
+    await switchOfferView('list');
+    assert.notEqual(await savedFirstCard.locator('.offer-decision-state').evaluate((state) =>
+      getComputedStyle(state).backgroundColor), 'rgb(18, 61, 50)');
+    assert.notEqual(await savedSecondCard.locator('.offer-decision-state').evaluate((state) =>
+      getComputedStyle(state).backgroundColor), 'rgb(59, 32, 40)');
+    await assertNoHorizontalOverflow();
     const historyDb = new DatabaseSync(databasePath, { readOnly: true });
     const history = historyDb.prepare(`SELECT decision, created_at FROM client_catalog_decision_history
       WHERE catalog_id = ? ORDER BY rowid`).all(offer.catalog.id);
     historyDb.close();
-    assert.deepEqual(history.map((item) => item.decision).filter(Boolean), ['accepted', 'rejected', 'accepted', 'rejected']);
+    assert.deepEqual(history.map((item) => item.decision).filter(Boolean),
+      ['accepted', 'rejected', 'accepted', 'rejected', 'accepted', 'rejected']);
     assert.ok(history.every((item) => Number.isFinite(Date.parse(item.created_at))));
   } finally {
     await browser.close();

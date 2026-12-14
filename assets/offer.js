@@ -158,6 +158,7 @@ const copy = {
 };
 let language = 'ar';
 let resultData = null;
+let offerView = 'cards';
 let visitScrollObserver = null;
 const decisionRequests = new Set();
 
@@ -620,7 +621,7 @@ function renderProspective(result) {
     button.type = 'button';
     button.className = 'offer-view-button';
     button.dataset.offerView = view;
-    button.setAttribute('aria-pressed', String(view === 'list'));
+    button.setAttribute('aria-pressed', String(view === offerView));
     button.textContent = text;
     toggle.append(button);
   }
@@ -628,11 +629,12 @@ function renderProspective(result) {
   app.append(toolbar);
   const grid = document.createElement('div');
   grid.id = 'cards';
-  grid.className = 'offer-grid offer-grid-cards';
+  grid.className = `offer-grid offer-grid-${offerView}`;
   toggle.addEventListener('click', (event) => {
     const button = event.target.closest('[data-offer-view]');
     if (!button) return;
-    const cards = button.dataset.offerView === 'cards';
+    offerView = button.dataset.offerView;
+    const cards = offerView === 'cards';
     grid.classList.toggle('offer-grid-cards', cards);
     grid.classList.toggle('offer-grid-list', !cards);
     toggle.querySelectorAll('[data-offer-view]').forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
