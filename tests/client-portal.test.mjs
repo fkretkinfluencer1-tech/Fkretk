@@ -2257,6 +2257,61 @@ test('username sheets preview read-only matches across profile fields and safely
   }
 });
 
+test('one-page offer editor keeps type details and saves drafts through the catalog API', { concurrency: false }, async () => {
+  const before = new DatabaseSync(databasePath, { readOnly: true });
+  const originalRecord = before.prepare('SELECT record_json FROM influencers WHERE id = ?').get(influencerIds[0]).record_json;
+  before.close();
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const retiredDraftRequests = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/client-catalog-drafts/')) {
+        retiredDraftRequests.push(request.url());
+      }
+    });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.locator('#login-username').fill('portal-admin');
+    await page.locator('#login-password').fill('Portal-admin-pass-2026!');
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await page.locator('#client-prep-tab').click();
+    assert.equal(await page.locator('#catalog-autosave-status').count(), 0);
+    assert.equal(await page.locator('[data-catalog-step]').count(), 0);
+    await page.locator('#catalog-company-name').fill('Seeded editor draft');
+    await page.locator('[data-catalog-brand="ryfaq"]').click();
+    await page.locator('[data-catalog-type="visits"]').click();
+    await page.locator('#catalog-search').fill('visit_main_username');
+    await page.locator('#catalog-candidates input[type="checkbox"]').first().waitFor();
+    await page.locator('#catalog-candidates input[type="checkbox"]').first().check();
+    const visitRow = page.locator('#catalog-visit-rows [data-influencer-id]').first();
+    await visitRow.locator('[data-field="visitDate"]').fill('2026-12-20');
+    await visitRow.locator('[data-field="startTime"]').fill('14:30');
+    await visitRow.locator('[data-field="endTime"]').fill('15:00');
+    await visitRow.locator('[data-field="placeName"]').fill('Seeded Brand');
+    await page.getByText('مجدول', { exact: true }).waitFor();
+    await page.locator('[data-catalog-type="delivery"]').click();
+    await page.locator('[data-catalog-type="visits"]').click();
+    await page.locator('#catalog-visit-rows [data-field="visitDate"]').first().waitFor();
+    assert.equal(await page.locator('#catalog-visit-rows [data-field="visitDate"]').first().inputValue(), '2026-12-20');
+    assert.equal(await page.locator('#catalog-visit-rows [data-field="endTime"]').first().inputValue(), '15:00');
+    await page.locator('#catalog-save-draft').click();
+    await page.waitForFunction(() => document.querySelector('#catalog-list')?.textContent.includes('Seeded editor draft'));
+    const savedCatalogs = await mustCall('/api/client-catalogs');
+    const savedDraft = savedCatalogs.catalogs.find((catalog) => catalog.companyName === 'Seeded editor draft');
+    assert.ok(savedDraft);
+    assert.equal(savedDraft.offerType, 'visits');
+    assert.equal(savedDraft.offerStatus, 'draft');
+    assert.deepEqual(retiredDraftRequests, []);
+    const after = new DatabaseSync(databasePath, { readOnly: true });
+    assert.equal(after.prepare('SELECT record_json FROM influencers WHERE id = ?').get(influencerIds[0]).record_json, originalRecord);
+    after.close();
+    await page.close();
+  } finally {
+    await browser.close();
+  }
+});
+
 
 
 test('campaign briefs support independent CRUD, long mixed-language content, deletion retention, and role checks', async () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
@@ -22,14 +22,18 @@ test('offer page resolves Ryfaq supplied logo', async () => {
   assert.match(source, /\/assets\/ryfaq-logo\.png/);
 });
 
-test('wizard exposes all five ordered steps', async () => {
+test('offer editor is one page with all sections visible in order and no wizard controls', async () => {
   const html = await read('../index.html');
-  for (const label of ['الجهة والنوع', 'بيانات العرض', 'المعلنون والتفاصيل', 'المكتبة والنشر', 'الرابط والنشر']) {
-    assert.match(html, new RegExp(label));
-  }
+  assert.doesNotMatch(html, /data-catalog-step|data-catalog-panel|catalog-step-next|catalog-step-previous/);
+  const sections = ['catalog-identity-heading', 'catalog-details-heading', 'catalog-influencers-heading',
+    'catalog-type-details-heading', 'catalog-work-heading'];
+  const offsets = sections.map((id) => html.indexOf(`id="${id}"`));
+  assert.ok(offsets.every((offset) => offset >= 0));
+  assert.deepEqual(offsets, [...offsets].sort((a, b) => a - b));
+  assert.match(html, /id="catalog-sticky-actions"|class="catalog-sticky-actions"/);
 });
 
-test('wizard has both brand choices', async () => {
+test('one-page editor has both brand choices', async () => {
   const html = await read('../index.html');
   assert.match(html, /data-catalog-brand="fkretk"/);
   assert.match(html, /data-catalog-brand="ryfaq"/);
@@ -37,7 +41,7 @@ test('wizard has both brand choices', async () => {
 
 test('unified sheet template has Username and visit fields', async () => {
   const html = await read('../index.html');
-  assert.match(html, /headers\.push\('تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان'\)/);
+  assert.match(html, /\['Username', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان'/);
 });
 
 test('unified sheet template has delivery fields', async () => {
@@ -130,11 +134,51 @@ test('public offer allowlist excludes private phone fields', async () => {
   assert.doesNotMatch(source, /publicItem[\s\S]{0,1200}recipientPhone/);
 });
 
-test('step five includes preview and fixed link actions', async () => {
+test('single-page editor has draft, client-preview, publish, and fixed-link actions', async () => {
   const html = await read('../index.html');
   assert.match(html, /معاينة كما يراه العميل/);
   assert.match(html, /catalog-created-link/);
+  assert.match(html, /id="catalog-save-draft"/);
+  assert.match(html, /id="catalog-create-button"/);
   assert.match(html, /نسخ الرابط/);
+});
+
+test('one-page editor provides summary, bulk visit fields, permanent QR, and explicit draft saving', async () => {
+  const html = await read('../index.html');
+  assert.match(html, /id="catalog-summary-selected"/);
+  assert.match(html, /id="catalog-summary-unscheduled"/);
+  assert.match(html, /id="catalog-apply-visits"/);
+  assert.match(html, /data-visit-selected/);
+  assert.match(html, /\/qr\.png/);
+  assert.match(html, /id="catalog-save-draft"/);
+  assert.doesNotMatch(html, /\/api\/client-catalog-drafts\//);
+});
+
+test('frontend assets do not call retired client entity API routes', async () => {
+  const assetUrl = new URL('../assets/', import.meta.url);
+  const textExtensions = new Set(['.css', '.html', '.js', '.json', '.mjs', '.svg', '.txt']);
+  const sourceFiles = [new URL('../index.html', import.meta.url)];
+  const visit = async (directory) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, directory);
+      if (entry.isDirectory()) await visit(path);
+      else if (textExtensions.has(path.pathname.slice(path.pathname.lastIndexOf('.')))) sourceFiles.push(path);
+    }
+  };
+  await visit(assetUrl);
+  for (const sourceFile of sourceFiles) {
+    const source = await readFile(sourceFile, 'utf8');
+    assert.doesNotMatch(source, /\/api\/(?:client-catalog-drafts|client-accounts|client-portal)(?:\/|['"`?])/,
+      `${sourceFile.pathname} references a retired API route`);
+  }
+});
+
+test('offer type choices and brand logos are actionable accessible buttons', async () => {
+  const html = await read('../index.html');
+  assert.equal((html.match(/data-catalog-brand=/g) || []).length, 2);
+  assert.equal((html.match(/data-catalog-type=/g) || []).length, 3);
+  assert.match(html, /assets\/ryfaq-logo\.png/);
+  assert.match(html, /aria-pressed="true"/);
 });
 
 test('Ryfaq WhatsApp identity uses the Ryfaq name', async () => {

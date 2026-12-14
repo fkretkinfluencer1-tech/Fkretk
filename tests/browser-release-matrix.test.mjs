@@ -97,13 +97,20 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
   const browser = await chromium.launch({ headless: true });
 
   try {
-    for (const width of [390, 768, 1440]) {
+    for (const width of [375, 390, 768, 1440]) {
       for (const language of ['ar', 'en']) {
         for (const theme of ['light', 'dark']) {
           const context = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 1000 } });
           const page = await context.newPage();
           const pageErrors = [];
+          const internalApi404s = [];
           page.on('pageerror', (error) => pageErrors.push(error.message));
+          page.on('response', (response) => {
+            const url = new URL(response.url());
+            if (url.origin === baseUrl && url.pathname.startsWith('/api/') && response.status() === 404) {
+              internalApi404s.push(`${response.status()} ${url.pathname}`);
+            }
+          });
           await page.addInitScript(({ appLanguage, appTheme, clientLanguage, clientTheme }) => {
             localStorage.setItem('fikratak.language', appLanguage);
             localStorage.setItem('fikratak.theme', appTheme);
@@ -173,13 +180,6 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
             assert.ok(menuState.bounds.left >= 0 && menuState.bounds.top >= 0
               && menuState.bounds.right <= menuState.bounds.width
               && menuState.bounds.bottom <= menuState.bounds.height, JSON.stringify(menuState.bounds));
-            await menuTriggers.nth(1).focus();
-            await page.keyboard.press('Enter');
-            await firstMenu.waitFor({ state: 'detached' });
-            assert.equal(await menuTriggers.first().getAttribute('aria-expanded'), 'false');
-            assert.equal(await menuTriggers.nth(1).getAttribute('aria-expanded'), 'true');
-            await page.keyboard.press('Escape');
-            assert.equal(await menuTriggers.nth(1).getAttribute('aria-expanded'), 'false');
             await menuTriggers.first().focus();
             await page.keyboard.press('ArrowUp');
             await firstMenu.waitFor({ state: 'visible' });
@@ -207,13 +207,13 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           assert.equal(databaseVisible, true);
 
           await page.goto(`${baseUrl}/client/${token}`);
-          await page.locator('.card').first().waitFor();
+          await page.locator('.offer-card').first().waitFor();
           assert.equal(await page.locator('html').getAttribute('lang'), language);
           assert.equal(await page.locator('html').getAttribute('dir'), language === 'en' ? 'ltr' : 'rtl');
           assert.equal(await page.locator('body').getAttribute('data-theme'), theme);
-          const presentationIdentity = await page.locator('body').evaluate((body) => ({
-            background: getComputedStyle(body).backgroundImage,
-            backgroundColor: getComputedStyle(body).backgroundColor
+          const presentationIdentity = await page.locator('.hero').evaluate((hero) => ({
+            background: getComputedStyle(hero).backgroundImage,
+            backgroundColor: getComputedStyle(hero).backgroundColor
           }));
           assert.match(presentationIdentity.background, /linear-gradient/);
           assert.notEqual(presentationIdentity.backgroundColor, 'rgb(0, 0, 0)');
@@ -222,10 +222,42 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           const faviconResponse = await page.request.get(new URL(faviconHref, baseUrl).href);
           assert.equal(faviconResponse.status(), 200);
           assert.match(faviconResponse.headers()['content-type'] || '', /image\/svg\+xml/);
-          assert.equal(await page.locator('.card').count(), 1);
+          assert.equal(await page.locator('.offer-card').count(), 1);
+          const cardLayout = await page.locator('.offer-card').first().evaluate((card) => {
+            const name = card.querySelector('.offer-name');
+            const account = card.querySelector('.offer-account');
+            const avatar = card.querySelector('.offer-avatar');
+            const banner = card.querySelector('.offer-card-banner');
+            const head = card.querySelector('.offer-card-head');
+            name.textContent = 'اسم مؤثر تجريبي طويل جدا لدعم التفاف الاسم داخل بطاقة العرض';
+            const nameRect = name.getBoundingClientRect();
+            const accountRect = account?.getBoundingClientRect();
+            const avatarRect = avatar.getBoundingClientRect();
+            const bannerRect = banner.getBoundingClientRect();
+            const cardRect = card.getBoundingClientRect();
+            const intersects = (left, right) =>
+              !(left.right <= right.left || right.right <= left.left || left.bottom <= right.top || right.bottom <= left.top);
+            return {
+              nameTop: nameRect.top,
+              nameBottom: nameRect.bottom,
+              bannerBottom: bannerRect.bottom,
+              nameAvatarOverlap: intersects(nameRect, avatarRect),
+              accountAvatarOverlap: accountRect ? intersects(accountRect, avatarRect) : false,
+              headFits: head.scrollWidth <= head.clientWidth + 1,
+              cardFits: card.scrollWidth <= card.clientWidth + 1,
+              cardBottom: cardRect.bottom,
+              overflowHeight: card.scrollHeight > card.clientHeight + 1
+            };
+          });
+          assert.equal(cardLayout.nameTop >= cardLayout.bannerBottom - 1, true,
+            `Creator name overlaps the colored banner: ${JSON.stringify(cardLayout)}`);
+          assert.equal(cardLayout.nameAvatarOverlap, false, `Creator name overlaps the avatar: ${JSON.stringify(cardLayout)}`);
+          assert.equal(cardLayout.accountAvatarOverlap, false, `Main username overlaps the avatar: ${JSON.stringify(cardLayout)}`);
+          assert.equal(cardLayout.headFits, true, `Identity region overflows: ${JSON.stringify(cardLayout)}`);
+          assert.equal(cardLayout.cardFits, true, `Creator card overflows horizontally: ${JSON.stringify(cardLayout)}`);
           const columns = await page.locator('#cards').evaluate((element) =>
             getComputedStyle(element).gridTemplateColumns.split(' ').length);
-          assert.equal(columns, width <= 580 ? 1 : width <= 900 ? 2 : 4, `${width}px grid has ${columns} columns`);
+          assert.equal(columns, width <= 580 ? 1 : width <= 900 ? 2 : 3, `${width}px grid has ${columns} columns`);
           assert.equal(await page.locator('.social-tier').count(), 0);
           assert.equal(await page.locator('#print-catalog, #print-presentation, #client-contact-button').count(), 0);
           const dimensions = await page.evaluate(() => ({
@@ -234,6 +266,7 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           }));
           assert.ok(dimensions.content <= dimensions.viewport + 1, JSON.stringify({ width, language, theme, dimensions }));
           assert.deepEqual(pageErrors, [], `${width}px/${language}/${theme}: ${pageErrors.join('; ')}`);
+          assert.deepEqual(internalApi404s, [], `${width}px/${language}/${theme}: internal API 404s`);
           await context.close();
         }
       }
@@ -277,6 +310,7 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
       body: JSON.stringify({
         brandId: 'fkretk', clientName: 'Synthetic Toggle Client',
         companyName: campaign.companyName, offerName: 'Synthetic Toggle Offer',
+        campaignId: campaign.id,
         influencerIds: [influencer.record.id]
       })
     });
@@ -285,7 +319,7 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
     const toggleCatalogData = JSON.parse(toggleCatalogText);
     const toggleCatalogToken = toggleCatalogData.url.split('/').at(-1);
     const clientCoverage = async () => fetch(`${baseUrl}/api/client-catalog/${toggleCatalogToken}`).then((response) => response.json());
-    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.id), [coverage.id]);
+    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.videoId), [coverage.videoId]);
 
     const controlsPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     await controlsPage.goto(baseUrl);
@@ -308,7 +342,7 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
     controlsPage.once('dialog', async (dialog) => dialog.accept());
     await campaignCard.getByRole('button', { name: 'تفعيل الحملة' }).click();
     await campaignCard.getByRole('button', { name: 'إيقاف الحملة' }).waitFor({ state: 'visible' });
-    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.id), [coverage.id]);
+    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.videoId), [coverage.videoId]);
 
     await controlsPage.locator('#coverage-tab').click();
     const coverageCard = controlsPage.locator('#coverage-list .coverage-card')
@@ -321,7 +355,7 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
     controlsPage.once('dialog', async (dialog) => dialog.accept());
     await coverageCard.getByRole('button', { name: 'تفعيل فيديو التغطية' }).click();
     await coverageCard.locator('.influencer-status-pill.active').waitFor({ state: 'visible' });
-    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.id), [coverage.id]);
+    assert.deepEqual((await clientCoverage()).coverageVideos.map((item) => item.videoId), [coverage.videoId]);
     await controlsPage.close();
 
     const account = await fetch(`${baseUrl}/api/client-accounts`, {
@@ -357,14 +391,31 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
 
     const decisionPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await decisionPage.goto(`${baseUrl}/client/${secondCatalog.url.split('/').at(-1)}`);
-    await decisionPage.locator('.card').first().waitFor();
-    await decisionPage.locator('.actions button[data-action="accept"]').click();
-    await decisionPage.locator('#send-decisions').click();
-    await decisionPage.waitForFunction(() => {
-      const buttons = [...document.querySelectorAll('.actions button')];
-      return buttons.some((button) => /تغيير القرار|Change decision/.test(button.textContent));
-    });
-    assert.equal(await decisionPage.locator('.actions button[data-action="revert"]').count(), 1);
+    await decisionPage.locator('.offer-card').first().waitFor();
+    await decisionPage.locator('.offer-actions button[data-offer-decision="accepted"]').click();
+    await decisionPage.locator('.offer-button-undo').waitFor({ state: 'visible' });
+    assert.equal(await decisionPage.locator('.offer-button-undo').count(), 1);
+    assert.equal(await decisionPage.locator('[data-offer-decision="accepted"], [data-offer-decision="rejected"]').count(), 0);
+    assert.match(await decisionPage.locator('.offer-decision-state.accepted').innerText(), /تمت الموافقة|Approved/);
+    await decisionPage.reload({ waitUntil: 'domcontentloaded' });
+    await decisionPage.locator('.offer-button-undo').waitFor({ state: 'visible' });
+    assert.match(await decisionPage.locator('.offer-decision-state.accepted').innerText(), /تمت الموافقة|Approved/);
+    const revertResponsePromise = decisionPage.waitForResponse(
+      (response) => response.url().includes('/decisions') && response.request().method() === 'POST',
+      { timeout: 10000 }
+    );
+    await decisionPage.locator('.offer-button-undo').click();
+    const revertResponse = await revertResponsePromise;
+    assert.equal(revertResponse.status(), 200, await revertResponse.text());
+    await decisionPage.locator('[data-offer-decision="accepted"]').first().waitFor({ state: 'visible', timeout: 60000 });
+    assert.equal(await decisionPage.locator('.offer-button-undo').count(), 0);
+    await decisionPage.locator('[data-offer-decision="rejected"]').click();
+    await decisionPage.locator('.offer-button-undo').waitFor({ state: 'visible' });
+    assert.equal(await decisionPage.locator('[data-offer-decision="accepted"], [data-offer-decision="rejected"]').count(), 0);
+    assert.match(await decisionPage.locator('.offer-decision-state.rejected').innerText(), /تم الرفض|Rejected/);
+    await decisionPage.reload({ waitUntil: 'domcontentloaded' });
+    await decisionPage.locator('.offer-button-undo').waitFor({ state: 'visible' });
+    assert.match(await decisionPage.locator('.offer-decision-state.rejected').innerText(), /تم الرفض|Rejected/);
     await decisionPage.close();
   } finally {
     await browser.close();

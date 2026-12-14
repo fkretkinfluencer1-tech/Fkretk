@@ -695,100 +695,119 @@
             <p class="form-help">اختيار المؤثرين هنا يجهّز عرضًا فقط؛ لا ينشئ حملة أو يغيّر حالة عملهم الداخلية. قرارات العميل تُسجّل في العرض منفصلة عن حالة التشغيل.</p>
             <p class="form-help">ملاحظة: الرابط يعمل محليًا على هذا الجهاز حاليًا. إتاحته للعميل عن بُعد تحتاج استضافة آمنة عبر HTTPS.</p>
             <div class="catalog-form-fields">
-              <div class="form-field"><label for="catalog-edit-target">تجهيز قائمة لمَن؟</label><select id="catalog-edit-target" class="field-control"><option value="">إنشاء عرض مستقل جديد</option></select></div>
+              <div class="form-field"><label for="catalog-edit-target">تعديل عرض موجود</label><select id="catalog-edit-target" class="field-control"><option value="">إنشاء عرض جديد</option></select></div>
+              <button class="button button-secondary" id="catalog-duplicate-button" type="button">تكرار العرض المحدد</button>
             </div>
             <form id="catalog-create-form">
-              <nav class="catalog-wizard-progress" aria-label="خطوات تجهيز عرض العميل">
-                <button type="button" class="catalog-wizard-step active" data-catalog-step="1"><span>1</span><strong>الجهة والنوع</strong></button>
-                <button type="button" class="catalog-wizard-step" data-catalog-step="2"><span>2</span><strong>بيانات العرض</strong></button>
-                <button type="button" class="catalog-wizard-step" data-catalog-step="3"><span>3</span><strong>المعلنون والتفاصيل</strong></button>
-                <button type="button" class="catalog-wizard-step" data-catalog-step="4"><span>4</span><strong>المكتبة والنشر</strong></button>
-                <button type="button" class="catalog-wizard-step" data-catalog-step="5"><span>5</span><strong>الرابط والنشر</strong></button>
-              </nav>
-              <section class="catalog-wizard-panel" data-catalog-panel="1" aria-label="نوع العرض">
-                <div class="catalog-form-fields">
-                  <div class="form-field"><label for="catalog-brand-id">الجهة</label><select id="catalog-brand-id" name="brandId" class="field-control" required><option value="fkretk">فكرتك | FKRETK</option><option value="ryfaq">رفاق | Ryfaq</option></select></div>
-                  <div class="form-field"><label for="catalog-offer-type">نوع العرض</label><select id="catalog-offer-type" name="offerType" class="field-control" required><option value="prospective">عميل محتمل</option><option value="visits">عميل زيارات</option><option value="delivery">عميل توصيل</option></select></div>
+              <div class="catalog-editor-layout">
+                <div class="catalog-editor-main">
+                  <section class="catalog-editor-section catalog-identity-section" aria-labelledby="catalog-identity-heading">
+                    <div class="catalog-section-heading"><div><h3 id="catalog-identity-heading">الجهة ونوع العرض</h3><p>اختر الهوية ونوع الصفحة؛ يمكنك تغييرهما دون فقد البيانات.</p></div></div>
+                    <input type="hidden" id="catalog-brand-id" name="brandId" value="fkretk">
+                    <input type="hidden" id="catalog-offer-type" name="offerType" value="prospective">
+                    <div class="catalog-choice-group" role="group" aria-labelledby="catalog-brand-heading">
+                      <h4 id="catalog-brand-heading">الجهة</h4>
+                      <div class="catalog-brand-cards" aria-label="اختر الجهة">
+                        <button type="button" class="catalog-choice-card selected" data-catalog-brand="fkretk" aria-pressed="true">
+                          <img src="/assets/fikratak-digital-logo.png" alt=""><strong>فكرتك</strong><span>الهوية البصرية لفكرتك</span>
+                        </button>
+                        <button type="button" class="catalog-choice-card" data-catalog-brand="ryfaq" aria-pressed="false">
+                          <img src="/assets/ryfaq-logo.png" alt=""><strong>رفاق</strong><span>الهوية البصرية لرفاق</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="catalog-choice-group" role="group" aria-labelledby="catalog-type-heading">
+                      <h4 id="catalog-type-heading">نوع العرض</h4>
+                      <div class="catalog-brand-cards catalog-type-cards" aria-label="اختر نوع العرض">
+                        <button type="button" class="catalog-choice-card selected" data-catalog-type="prospective" aria-pressed="true"><strong>عميل محتمل</strong><span>اختيار معلنين مع قرار قبول أو رفض</span></button>
+                        <button type="button" class="catalog-choice-card" data-catalog-type="visits" aria-pressed="false"><strong>عميل زيارات</strong><span>مواعيد الزيارة لكل معلن</span></button>
+                        <button type="button" class="catalog-choice-card" data-catalog-type="delivery" aria-pressed="false"><strong>عميل توصيل</strong><span>بيانات العنوان والهدية</span></button>
+                      </div>
+                    </div>
+                  </section>
+                  <section class="catalog-editor-section" aria-labelledby="catalog-details-heading">
+                    <div class="catalog-section-heading"><div><h3 id="catalog-details-heading">بيانات العرض</h3><p>اسم البراند هو عنوان صفحة العميل والاسم الافتراضي لمكان الزيارة.</p></div></div>
+                    <div class="catalog-form-fields">
+                      <div class="form-field"><label for="catalog-company-name">اسم البراند <span aria-hidden="true">*</span></label><input id="catalog-company-name" name="companyName" maxlength="150" placeholder="مثال: مطعم أو متجر" required></div>
+                      <input id="catalog-offer-name" name="offerName" type="hidden">
+                      <div class="form-field"><label for="catalog-client-name">اسم العميل (اختياري)</label><input id="catalog-client-name" name="clientName" maxlength="100"></div>
+                      <div class="form-field"><label for="catalog-expires-at">تاريخ انتهاء الرابط (اختياري)</label><input id="catalog-expires-at" name="expiresAt" type="date" aria-describedby="catalog-expires-help"></div>
+                      <div class="form-field"><label for="catalog-offer-status">حالة العرض</label><select id="catalog-offer-status" name="offerStatus" class="field-control"><option value="draft">مسودة</option><option value="published">منشور</option></select></div>
+                      <div class="form-field catalog-prospective-only"><label for="catalog-display-mode">ما يراه العميل</label><select id="catalog-display-mode" name="displayMode" class="field-control"><option value="normal">عرض عادي (الاسم والحسابات والمدينة)</option><option value="full">كامل التفصيل</option></select></div>
+                      <div class="form-field"><label for="catalog-campaign-id">ربط العرض بحملة (اختياري)</label><select id="catalog-campaign-id" name="campaignId" class="field-control"><option value="">بدون حملة</option></select></div>
+                      <input type="checkbox" name="showCity" checked hidden>
+                      <input type="checkbox" name="showCategory" checked hidden>
+                      <label class="form-field catalog-legacy-option" hidden>عرض تفاصيل إضافية<input type="checkbox" name="showDetails"></label>
+                    </div>
+                    <p class="form-help" id="catalog-expires-help">يظل الرابط صالحًا حتى نهاية التاريخ المحدد بتوقيت UTC. اتركه فارغًا بلا انتهاء.</p>
+                  </section>
+                  <section class="catalog-editor-section" aria-labelledby="catalog-influencers-heading">
+                    <div class="catalog-section-heading"><div><h3 id="catalog-influencers-heading">المعلنون</h3><p>اختر يدويًا من قاعدة البيانات أو ارفع الشيت الموحد. المعاينة لا تنشئ معلنًا ولا تعدّل سجله.</p></div></div>
+                    <div class="catalog-picker">
+                      <input class="field-control" id="catalog-search" type="search" placeholder="ابحث عن معلن بالاسم أو الحساب" aria-label="البحث عن معلن">
+                      <div class="catalog-form-fields">
+                        <label class="form-field">المنصة الرئيسية<select id="catalog-platform-filter" class="field-control"><option value="">كل المنصات</option><option>Instagram</option><option>TikTok</option><option>Snapchat</option></select></label>
+                        <label class="form-field">المدينة<select id="catalog-city-filter" class="field-control"><option value="">كل المدن</option></select></label>
+                        <label class="form-field">الاهتمامات<select id="catalog-classification-filter" class="field-control"><option value="">كل الاهتمامات</option></select></label>
+                      </div>
+                      <div class="catalog-picker-meta"><span id="catalog-selection-count">لم يتم اختيار معلنين</span><button class="button button-quiet" id="catalog-candidate-count" type="button" aria-controls="catalog-candidates"></button></div>
+                      <div class="catalog-selected" id="catalog-selected" aria-label="المعلنون المضافون للعرض" aria-live="polite"></div>
+                      <div class="catalog-selection-tools">
+                        <button class="button button-secondary" id="catalog-select-page" type="button">إضافة نتائج هذه الصفحة</button>
+                        <button class="button button-secondary" id="catalog-clear-selection" type="button">مسح الاختيار</button>
+                        <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل قالب الشيت الموحد</button>
+                        <button class="button button-secondary" id="catalog-excel-button" type="button">رفع XLSX أو CSV</button>
+                        <input id="catalog-excel-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+                      </div>
+                      <section id="catalog-import-preview" class="notice hidden" aria-live="polite"></section>
+                      <div class="catalog-pagination" id="catalog-pagination" aria-label="صفحات نتائج المعلنين"></div>
+                      <div class="catalog-manual-select">
+                        <input class="field-control" id="catalog-manual-name" type="text" placeholder="أو ابحث عن اسم/حساب لإضافته">
+                        <button class="button button-secondary" id="catalog-manual-add" type="button">إضافة</button>
+                      </div>
+                      <div class="catalog-candidates" id="catalog-candidates" tabindex="0" aria-label="نتائج المعلنين"></div>
+                    </div>
+                  </section>
+                  <section class="catalog-editor-section" aria-labelledby="catalog-type-details-heading">
+                    <div class="catalog-section-heading"><div><h3 id="catalog-type-details-heading">تفاصيل العرض حسب النوع</h3><p>تتغير الحقول هنا حسب نوع العرض، وتبقى بيانات الأنواع الأخرى محفوظة أثناء التبديل.</p></div></div>
+                    <p class="catalog-no-type-details" id="catalog-no-type-details">لا توجد تفاصيل إضافية لهذا النوع.</p>
+                    <section class="catalog-type-details" id="catalog-visit-details" aria-labelledby="catalog-visit-details-heading" hidden>
+                      <h4 id="catalog-visit-details-heading">مواعيد الزيارات</h4>
+                      <div class="catalog-bulk-tools"><label><input id="catalog-visit-select-all" type="checkbox"> تحديد الكل</label><input id="catalog-bulk-visit-date" type="date" class="field-control" aria-label="تاريخ موحد"><input id="catalog-bulk-visit-time" type="time" class="field-control" aria-label="موعد موحد"><button class="button button-secondary" id="catalog-apply-visits" type="button">طبّق على المحددين</button></div>
+                      <div id="catalog-visit-rows"></div>
+                    </section>
+                    <section class="catalog-type-details" id="catalog-delivery-details" aria-labelledby="catalog-delivery-details-heading" hidden>
+                      <h4 id="catalog-delivery-details-heading">بيانات التوصيل والهدية</h4>
+                      <div id="catalog-delivery-rows"></div>
+                    </section>
+                  </section>
+                  <section class="catalog-editor-section" aria-labelledby="catalog-work-heading">
+                    <div class="catalog-section-heading"><div><h3 id="catalog-work-heading">مكتبة الأعمال (اختياري)</h3><p>اختر أعمالًا من المكتبة لتظهر أسفل صفحة العميل.</p></div></div>
+                    <section class="catalog-work-selection" id="catalog-work-selection">
+                      <label class="catalog-work-toggle"><input type="checkbox" name="showCompanyWork"> عرض أمثلة من أعمال فكرتك الرقمية</label>
+                      <div id="catalog-work-video-options" class="catalog-work-video-options" hidden></div>
+                      <div id="catalog-work-video-preview" class="selected-video-preview-list" aria-label="معاينة الفيديوهات المحددة" hidden></div>
+                      <button class="button button-secondary" id="catalog-work-save" type="button" hidden>حفظ اختيارات الأعمال</button>
+                      <button class="button button-secondary catalog-work-library-link" id="catalog-work-library-link" type="button">فتح مكتبة الأعمال</button>
+                    </section>
+                  </section>
+                  <div id="catalog-created-link" hidden></div>
                 </div>
-                <div class="catalog-brand-cards" aria-label="اختر الجهة">
-                  <button type="button" class="catalog-choice-card" data-catalog-brand="fkretk"><strong>فكرتك</strong><span>هوية الشركة الأساسية</span></button>
-                  <button type="button" class="catalog-choice-card" data-catalog-brand="ryfaq"><strong>رفاق</strong><span>هوية رفاق — بالشعار النصي حتى توفره بصريًا</span></button>
-                </div>
-                <div class="catalog-brand-cards" aria-label="اختر نوع العرض">
-                  <button type="button" class="catalog-choice-card" data-catalog-type="prospective"><strong>عميل محتمل</strong><span>قائمة بطاقات مع قبول ورفض وتراجع</span></button>
-                  <button type="button" class="catalog-choice-card" data-catalog-type="visits"><strong>عميل زيارات</strong><span>جدول أيام ومواعيد المعلنين</span></button>
-                  <button type="button" class="catalog-choice-card" data-catalog-type="delivery"><strong>عميل توصيل</strong><span>عنوان الهدية والتوصيل لكل معلن</span></button>
-                </div>
-              </section>
-              <section class="catalog-wizard-panel" data-catalog-panel="2" aria-label="اختيار المعلنين">
-                <div class="catalog-picker">
-                <input class="field-control" id="catalog-search" type="search" placeholder="ابحث عن معلن بالاسم أو الحساب">
-                <div class="catalog-form-fields">
-                  <label class="form-field">المنصة الرئيسية<select id="catalog-platform-filter" class="field-control"><option value="">كل المنصات</option><option>Instagram</option><option>TikTok</option><option>Snapchat</option></select></label>
-                  <label class="form-field">المدينة<select id="catalog-city-filter" class="field-control"><option value="">كل المدن</option></select></label>
-                  <label class="form-field">الاهتمامات<select id="catalog-classification-filter" class="field-control"><option value="">كل الاهتمامات</option></select></label>
-                </div>
-                <div class="catalog-picker-meta"><span id="catalog-selection-count">لم يتم اختيار معلنين</span><button class="button button-quiet" id="catalog-candidate-count" type="button" aria-controls="catalog-candidates"></button></div>
-                <div class="catalog-selected" id="catalog-selected" aria-label="المعلنون المضافون للعرض" aria-live="polite"></div>
-                <div class="catalog-selection-tools">
-                  <button class="button button-secondary" id="catalog-select-page" type="button">إضافة نتائج هذه الصفحة</button>
-                  <button class="button button-secondary" id="catalog-clear-selection" type="button">مسح الاختيار</button>
-                  <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل نموذج شيت اليوزرات</button>
-                  <button class="button button-secondary" id="catalog-excel-button" type="button">إضافة يوزرات من Excel أو CSV</button>
-                  <input id="catalog-excel-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
-                </div>
-                <section id="catalog-import-preview" class="notice hidden" aria-live="polite"></section>
-                <div class="catalog-pagination" id="catalog-pagination" aria-label="صفحات نتائج المعلنين"></div>
-                  <div class="catalog-manual-select">
-                    <input class="field-control" id="catalog-manual-name" type="text" placeholder="أو أضف اسم/حساب يدويًا ثم اضغط إضافة">
-                    <button class="button button-secondary" id="catalog-manual-add" type="button">إضافة</button>
-                  </div>
-                  <div class="catalog-candidates" id="catalog-candidates" tabindex="0"></div>
-                </div>
-              </section>
-              <section class="catalog-wizard-panel" data-catalog-panel="3" aria-label="تفاصيل العرض">
-                <div class="catalog-form-fields">
-                  <div class="form-field"><label for="catalog-offer-name">اسم العرض</label><input id="catalog-offer-name" name="offerName" maxlength="150" placeholder="مثال: مرشحو الحملة"></div>
-                  <div class="form-field"><label for="catalog-client-name">اسم العميل (اختياري)</label><input id="catalog-client-name" name="clientName" maxlength="100"></div>
-                  <div class="form-field"><label for="catalog-company-name">اسم الشركة</label><input id="catalog-company-name" name="companyName" maxlength="150" required></div>
-                  <div class="form-field"><label for="catalog-display-mode">ما يراه العميل</label><select id="catalog-display-mode" name="displayMode" class="field-control"><option value="normal">عرض عادي</option><option value="full">تفاصيل كاملة</option></select></div>
-                  <div class="form-field"><label for="catalog-campaign-id">ربط العرض بحملة (اختياري)</label><select id="catalog-campaign-id" name="campaignId" class="field-control"><option value="">بدون حملة</option></select></div>
-                  <label class="form-field">عرض تفاصيل إضافية<input type="checkbox" name="showDetails"></label>
-                </div>
-                <section class="catalog-type-details" id="catalog-visit-details" aria-labelledby="catalog-visit-details-heading" hidden>
-                  <h3 id="catalog-visit-details-heading">مواعيد الزيارات</h3>
-                  <div id="catalog-visit-rows"></div>
-                </section>
-                <section class="catalog-type-details" id="catalog-delivery-details" aria-labelledby="catalog-delivery-details-heading" hidden>
-                  <h3 id="catalog-delivery-details-heading">بيانات التوصيل والهدية</h3>
-                  <div id="catalog-delivery-rows"></div>
-                </section>
-              </section>
-              <section class="catalog-wizard-panel" data-catalog-panel="4" aria-label="اختيار أعمال فكرتك الرقمية">
-                <section class="catalog-work-selection" id="catalog-work-selection" aria-labelledby="catalog-work-heading">
-                  <h3 id="catalog-work-heading">أعمال فكرتك الرقمية</h3>
-                  <label class="catalog-work-toggle"><input type="checkbox" name="showCompanyWork"> عرض أمثلة من أعمال فكرتك الرقمية</label>
-                  <p class="form-help">اختر نماذج من مكتبة أعمال الشركة لتظهر أسفل المؤثرين في صفحة العميل. اختيارات كل عرض مستقلة.</p>
-                  <div id="catalog-work-video-options" class="catalog-work-video-options" hidden></div>
-                  <div id="catalog-work-video-preview" class="selected-video-preview-list" aria-label="معاينة الفيديوهات المحددة" hidden></div>
-                  <button class="button button-secondary" id="catalog-work-save" type="button" hidden>حفظ اختيارات أعمال فكرتك</button>
-                  <button class="button button-secondary catalog-work-library-link" id="catalog-work-library-link" type="button">فتح مكتبة أعمال فكرتك</button>
-                </section>
-              </section>
-              <section class="catalog-wizard-panel" data-catalog-panel="5" aria-label="الرابط والنشر">
-                <div class="catalog-form-fields">
-                  <div class="form-field"><label for="catalog-offer-status">حالة العرض</label><select id="catalog-offer-status" name="offerStatus"><option value="published">منشور</option><option value="draft">مسودة</option></select></div>
-                  <div class="form-field"><label for="catalog-expires-at">تاريخ انتهاء الرابط (اختياري)</label><input id="catalog-expires-at" name="expiresAt" type="date" aria-describedby="catalog-expires-help"></div>
-                </div>
-                <p class="form-help" id="catalog-expires-help">يظل الرابط صالحًا حتى نهاية التاريخ المحدد بتوقيت UTC. اتركه فارغًا بلا انتهاء.</p>
+                <aside class="catalog-summary" aria-labelledby="catalog-summary-heading">
+                  <h3 id="catalog-summary-heading">ملخص العرض</h3>
+                  <dl>
+                    <div><dt>المعلنون المختارون</dt><dd id="catalog-summary-selected">0</dd></div>
+                    <div><dt>المجدولون</dt><dd id="catalog-summary-scheduled">—</dd></div>
+                    <div><dt>غير المجدولين</dt><dd id="catalog-summary-unscheduled">—</dd></div>
+                    <div><dt>الناقص قبل النشر</dt><dd id="catalog-summary-missing">اسم البراند، معلن واحد على الأقل</dd></div>
+                  </dl>
+                </aside>
+              </div>
+              <div class="catalog-sticky-actions">
+                <button class="button button-secondary" id="catalog-save-draft" type="button">حفظ كمسودة</button>
+                <button class="button button-secondary" id="catalog-preview-button" type="button">معاينة كما يراه العميل</button>
+                <button class="button button-primary" id="catalog-create-button" type="submit">نشر العرض</button>
                 <button class="button button-secondary" id="catalog-expiry-save" type="button" hidden>حفظ تاريخ انتهاء الرابط</button>
-                <button class="button button-secondary" id="catalog-duplicate-button" type="button">تكرار العرض</button>
-                <button class="button button-primary" id="catalog-create-button" type="submit">إنشاء صفحة العرض</button>
-                <div id="catalog-created-link" hidden></div>
-              </section>
-              <div class="catalog-wizard-navigation">
-                <button class="button button-secondary" id="catalog-step-previous" type="button" hidden>السابق</button>
-                <button class="button button-primary" id="catalog-step-next" type="button">التالي</button>
               </div>
             </form>
           </section>
@@ -2033,6 +2052,7 @@
     state.archivedIds = new Set();
     state.noteCounts = new Map();
     state.notePreviews = new Map();
+    state.catalogVisitSelectedIds = new Set();
     state.statusPreviews = new Map();
     state.pendingArchiveRecord = null;
     state.pendingArchiveIds = null;
@@ -5422,7 +5442,7 @@
           row.className = 'catalog-type-detail-row';
           row.dataset.influencerId = record.id;
           const schedule = state.clientVisitSchedules.get(record.id) || {};
-          row.innerHTML = `<div class="catalog-visit-influencer"><strong>${escapeHTML(record.Name || '@' + String(fieldValue(record, 'Main_Username')).replace(/^@/, ''))}</strong><small data-visit-status></small></div>
+          row.innerHTML = `<div class="catalog-visit-influencer"><label><input type="checkbox" data-visit-selected aria-label="تحديد موعد ${escapeHTML(record.Name || fieldValue(record, 'Main_Username'))}"><strong>${escapeHTML(record.Name || '@' + String(fieldValue(record, 'Main_Username')).replace(/^@/, ''))}</strong></label><small data-visit-status></small></div>
             <label>التاريخ<input type="date" class="field-control" data-field="visitDate"></label>
             <label>الوقت<input type="time" class="field-control" data-field="startTime"></label>
             <label>وقت النهاية (اختياري)<input type="time" class="field-control" data-field="endTime"></label>
@@ -5430,15 +5450,29 @@
             <label>الفرع<input class="field-control" data-field="branch" maxlength="150"></label>
             <label>المدينة<input class="field-control" data-field="city" maxlength="100"></label>
             <label class="catalog-visit-extra">تفاصيل إضافية<textarea class="field-control" data-field="details" rows="2" maxlength="2000"></textarea></label>`;
+          const visitQr = document.createElement('a');
+          visitQr.className = 'catalog-visit-qr';
+          visitQr.href = `/api/influencers/${encodeURIComponent(record.id)}/qr.png`;
+          visitQr.target = '_blank';
+          visitQr.rel = 'noopener noreferrer';
+          visitQr.textContent = 'QR دائم للمعلن';
+          row.append(visitQr);
           row.querySelectorAll('[data-field]').forEach((input) => {
             input.value = schedule[input.dataset.field]
-              || (input.dataset.field === 'placeName' ? $('#catalog-offer-name').value.trim() || $('#catalog-company-name').value.trim() : '');
+              || (input.dataset.field === 'placeName' ? $('#catalog-company-name').value.trim() : '');
             input.addEventListener('input', () => {
               const next = Object.fromEntries([...row.querySelectorAll('[data-field]')]
                 .map((field) => [field.dataset.field, field.value]));
               state.clientVisitSchedules.set(record.id, next);
               updateVisitRowStatus(row);
+              updateCatalogSummary();
             });
+          });
+          row.querySelector('[data-visit-selected]').checked = state.catalogVisitSelectedIds.has(record.id);
+          row.querySelector('[data-visit-selected]').addEventListener('change', (event) => {
+            if (event.currentTarget.checked) state.catalogVisitSelectedIds.add(record.id);
+            else state.catalogVisitSelectedIds.delete(record.id);
+            $('#catalog-visit-select-all').checked = rows.length > 0 && rows.every((item) => state.catalogVisitSelectedIds.has(item.id));
           });
           updateVisitRowStatus(row);
           visitRows.append(row);
@@ -5464,11 +5498,13 @@
               state.clientDeliveryDetails.set(record.id, Object.fromEntries(
                 [...row.querySelectorAll('[data-field]')].map((field) => [field.dataset.field, field.value])
               ));
+              updateCatalogSummary();
             });
           });
           deliveryRows.append(row);
         });
       }
+      updateCatalogSummary();
     }
 
     function updateVisitRowStatus(row) {
@@ -5478,6 +5514,32 @@
       if (!status) return;
       status.textContent = date && time ? 'مجدول' : 'غير مجدول';
       status.classList.toggle('is-scheduled', Boolean(date && time));
+    }
+
+    function updateCatalogSummary() {
+      const type = $('#catalog-offer-type').value;
+      const schedules = [...state.clientSelectedIds].map((id) => state.clientVisitSchedules.get(id) || {});
+      const scheduledCount = schedules.filter((item) => item.visitDate && item.startTime).length;
+      let missingCount = $('#catalog-company-name').value.trim() ? 0 : 1;
+      if (!state.clientSelectedIds.size) missingCount += 1;
+      if (type === 'visits') missingCount += schedules.length - scheduledCount;
+      if (type === 'delivery') {
+        missingCount += [...state.clientSelectedIds].filter((id) => {
+          const item = state.clientDeliveryDetails.get(id) || {};
+          return ![item.mapUrl, item.nationalAddress, item.street, item.city, item.gift]
+            .some((value) => String(value || '').trim());
+        }).length;
+      }
+      $('#catalog-summary-selected').textContent = String(state.clientSelectedIds.size);
+      $('#catalog-summary-scheduled').textContent = type === 'visits' ? String(scheduledCount) : '—';
+      $('#catalog-summary-unscheduled').textContent = type === 'visits'
+        ? String(schedules.length - scheduledCount) : '—';
+      $('#catalog-summary-missing').textContent = missingCount
+        ? `${missingCount} ${missingCount === 1 ? 'عنصر' : 'عناصر'}` : 'لا يوجد';
+      $('#catalog-no-type-details').hidden = type !== 'prospective';
+      document.querySelectorAll('.catalog-prospective-only').forEach((field) => {
+        field.hidden = type !== 'prospective';
+      });
     }
 
     async function renderClientCandidates() {
@@ -5510,7 +5572,7 @@
       $('#catalog-selection-count').textContent = selectedCount
         ? `${new Intl.NumberFormat(state.language === 'en' ? 'en' : 'ar').format(selectedCount)} ${text('معلن محدد')}`
         : text('لم يتم اختيار معلنين');
-      $('#catalog-create-button').disabled = selectedCount === 0;
+      $('#catalog-create-button').disabled = selectedCount === 0 && !state.editingCatalogId;
       const selectedRows = await recordsByIds([...state.clientSelectedIds]);
       if (requestId !== state.clientRequestId) return;
       const selectedById = new Map(selectedRows.map((record) => [record.id, record]));
@@ -5627,6 +5689,7 @@
       }
       void renderOfferTypeDetails();
       renderPager('#catalog-pagination', 'catalog', response.page, response.pageCount);
+      updateCatalogSummary();
     }
 
     function renderCatalogEditorOptions() {
@@ -5685,6 +5748,7 @@
           state.clientSelectedIds = new Set(result.influencerIds);
           state.clientAccountVisibility = new Map(Object.entries(result.accountVisibility || {}));
           state.clientVisitSchedules = new Map(Object.entries(result.visitSchedules || {}));
+          state.clientDeliveryDetails = new Map(Object.entries(result.deliveryDetails || {}));
         } catch (error) {
           showToast(error.message);
           return;
@@ -5693,7 +5757,7 @@
         form.reset();
         form.elements.brandId.value = 'fkretk';
         form.elements.offerType.value = 'prospective';
-        form.elements.offerStatus.value = 'published';
+        form.elements.offerStatus.value = 'draft';
         form.elements.expiresAt.value = '';
         renderCatalogCampaignOptions('');
         form.elements.showCity.checked = true;
@@ -5701,7 +5765,7 @@
         form.elements.showCompanyWork.checked = false;
         renderCatalogWorkVideoSelection([]);
       }
-      for (const name of ['brandId', 'offerType', 'offerName', 'clientName', 'companyName', 'offerStatus', 'showCity', 'showCategory', 'showDetails']) {
+      for (const name of ['brandId', 'offerType']) {
         form.elements[name].disabled = Boolean(catalog);
       }
       $('#catalog-work-selection').hidden = form.elements.brandId.value === 'ryfaq';
@@ -5712,7 +5776,19 @@
       $('#catalog-work-save').hidden = !catalog;
       $('#catalog-expiry-save').hidden = !catalog;
       $('#catalog-work-video-options').hidden = !form.elements.showCompanyWork.checked;
+      document.querySelectorAll('[data-catalog-brand]').forEach((button) => {
+        const selected = button.dataset.catalogBrand === form.elements.brandId.value;
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+      document.querySelectorAll('[data-catalog-type]').forEach((button) => {
+        const selected = button.dataset.catalogType === form.elements.offerType.value;
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
       void renderClientCandidates();
+      void renderOfferTypeDetails();
+      updateCatalogSummary();
       $('#catalog-builder-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
@@ -5817,10 +5893,7 @@
         binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
       }
       const fileBase64 = btoa(binary);
-      const unified = /\.xlsx$/i.test(file.name);
-      const result = await api(unified
-        ? '/api/client-catalogs/import-preview'
-        : '/api/client-catalogs/usernames-preview', {
+      const result = await api('/api/client-catalogs/import-preview', {
         method: 'POST', body: { fileName: file.name, fileBase64, catalogId: state.editingCatalogId || '' }
       });
       state.catalogImportPreview = {
@@ -5880,14 +5953,12 @@
     }
 
     function downloadCatalogImportTemplate() {
-      const offerType = $('#catalog-offer-type').value;
-      const headers = ['Username'];
-      if (offerType === 'visits') headers.push('تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان');
-      if (offerType === 'delivery') headers.push('رقم التواصل', 'اللوكيشن', 'العنوان الوطني', 'الشارع', 'المدينة', 'الهدية');
+      const headers = ['Username', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان',
+        'رقم التواصل', 'اللوكيشن', 'العنوان الوطني', 'الشارع', 'المدينة', 'الهدية'];
       const blob = createXlsxBlob(
         headers,
         [headers.map((header, index) => index === 0 ? 'example_username' : '')],
-        [['Username إلزامي. الأعمدة الاختيارية تُطبق فقط لنوع العرض الحالي ولا تُنشئ أو تعدل أي معلن.']]
+        [['Username إلزامي. بقية الأعمدة اختيارية، ويقرأ النظام أعمدة نوع العرض الحالي فقط. لا تُنشأ أو تُعدّل سجلات المعلنين.']]
       );
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
@@ -6183,6 +6254,10 @@
           manualName: $('#catalog-manual-name').value
         },
         selectedIds: [...state.clientSelectedIds],
+        visitSchedules: Object.fromEntries(state.clientVisitSchedules),
+        deliveryDetails: Object.fromEntries(state.clientDeliveryDetails),
+        unifiedSheetDetails: Object.fromEntries(state.unifiedSheetDetails),
+        visitSelectedIds: [...state.catalogVisitSelectedIds],
         accountVisibility: Object.fromEntries(state.clientAccountVisibility),
         editingCatalogId: state.editingCatalogId || '',
         candidatePage: state.clientCandidatePage,
@@ -6256,6 +6331,13 @@
       state.clientAccountVisibility = new Map(Object.entries(snapshot.accountVisibility || {})
         .filter(([id, value]) => /^[a-f0-9]{32}$/i.test(id) && value && typeof value === 'object'
           && !Array.isArray(value) && Object.values(value).every((visible) => typeof visible === 'boolean')));
+      const validDetailMap = (value) => value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.entries(value).filter(([id]) => /^[a-f0-9]{32}$/i.test(id)) : [];
+      state.clientVisitSchedules = new Map(validDetailMap(snapshot.visitSchedules));
+      state.clientDeliveryDetails = new Map(validDetailMap(snapshot.deliveryDetails));
+      state.unifiedSheetDetails = new Map(validDetailMap(snapshot.unifiedSheetDetails));
+      state.catalogVisitSelectedIds = new Set(Array.isArray(snapshot.visitSelectedIds)
+        ? snapshot.visitSelectedIds.filter((id) => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id)) : []);
       const formValues = snapshot.formValues && typeof snapshot.formValues === 'object' ? snapshot.formValues : {};
       for (const [name, value] of Object.entries(formValues)) {
         const controls = [...$('#catalog-create-form').elements].filter((element) => element.name === name);
@@ -6268,8 +6350,19 @@
       }
       $('#catalog-work-selection').hidden = $('#catalog-brand-id').value === 'ryfaq';
       $('#catalog-work-video-options').hidden = !$('#catalog-create-form').elements.showCompanyWork.checked;
+      document.querySelectorAll('[data-catalog-brand]').forEach((button) => {
+        const selected = button.dataset.catalogBrand === $('#catalog-brand-id').value;
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+      document.querySelectorAll('[data-catalog-type]').forEach((button) => {
+        const selected = button.dataset.catalogType === $('#catalog-offer-type').value;
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
       renderCatalogWorkVideoSelection([...$('#catalog-create-form').querySelectorAll('input[name="workVideoIds"]:checked')]
         .map((checkbox) => checkbox.value));
+      await renderOfferTypeDetails();
       await renderClientCandidates();
       renderClientCatalogs();
       window.scrollTo({ top: Math.max(0, Number(snapshot.scrollY) || 0), behavior: 'auto' });
@@ -9770,8 +9863,7 @@
       });
     });
     $('#catalog-edit-target').addEventListener('change', (event) => {
-      selectCatalogForEditing(event.currentTarget.value);
-      if (event.currentTarget.value) setCatalogWizardStep(2, false);
+      void selectCatalogForEditing(event.currentTarget.value);
     });
     $('#catalog-template-button').addEventListener('click', downloadCatalogImportTemplate);
     $('#catalog-excel-button').addEventListener('click', () => {
@@ -9836,14 +9928,22 @@
       button.addEventListener('click', () => {
         $('#catalog-brand-id').value = button.dataset.catalogBrand;
         $('#catalog-brand-id').dispatchEvent(new Event('change', { bubbles: true }));
-        document.querySelectorAll('[data-catalog-brand]').forEach((item) => item.classList.toggle('selected', item === button));
+        document.querySelectorAll('[data-catalog-brand]').forEach((item) => {
+          const selected = item === button;
+          item.classList.toggle('selected', selected);
+          item.setAttribute('aria-pressed', String(selected));
+        });
       });
     });
     document.querySelectorAll('[data-catalog-type]').forEach((button) => {
       button.addEventListener('click', () => {
         $('#catalog-offer-type').value = button.dataset.catalogType;
         $('#catalog-offer-type').dispatchEvent(new Event('change', { bubbles: true }));
-        document.querySelectorAll('[data-catalog-type]').forEach((item) => item.classList.toggle('selected', item === button));
+        document.querySelectorAll('[data-catalog-type]').forEach((item) => {
+          const selected = item === button;
+          item.classList.toggle('selected', selected);
+          item.setAttribute('aria-pressed', String(selected));
+        });
       });
     });
     $('#catalog-brand-id').addEventListener('change', (event) => {
@@ -9854,9 +9954,68 @@
         renderCatalogWorkVideoSelection([]);
       }
     });
+    let catalogSubmitIntent = 'publish';
+    $('#catalog-create-form').addEventListener('input', (event) => {
+      if (event.target.id === 'catalog-company-name') {
+        $('#catalog-offer-name').value = event.target.value;
+        const placeInputs = $('#catalog-visit-rows').querySelectorAll('[data-field="placeName"]');
+        placeInputs.forEach((input) => {
+          if (!input.value.trim()) input.value = event.target.value;
+        });
+      }
+      updateCatalogSummary();
+    });
+    $('#catalog-create-form').addEventListener('change', () => {
+      updateCatalogSummary();
+    });
+    $('#catalog-offer-type').addEventListener('change', () => {
+      void renderOfferTypeDetails();
+      updateCatalogSummary();
+    });
+    $('#catalog-visit-select-all').addEventListener('change', (event) => {
+      const selected = event.currentTarget.checked;
+      $('#catalog-visit-rows').querySelectorAll('[data-visit-selected]').forEach((checkbox) => {
+        checkbox.checked = selected;
+        const id = checkbox.closest('[data-influencer-id]')?.dataset.influencerId;
+        if (!id) return;
+        if (selected) state.catalogVisitSelectedIds.add(id);
+        else state.catalogVisitSelectedIds.delete(id);
+      });
+    });
+    $('#catalog-apply-visits').addEventListener('click', () => {
+      const visitDate = $('#catalog-bulk-visit-date').value;
+      const startTime = $('#catalog-bulk-visit-time').value;
+      for (const id of state.catalogVisitSelectedIds) {
+        const row = $('#catalog-visit-rows').querySelector(`[data-influencer-id="${CSS.escape(id)}"]`);
+        if (!row) continue;
+        if (visitDate) row.querySelector('[data-field="visitDate"]').value = visitDate;
+        if (startTime) row.querySelector('[data-field="startTime"]').value = startTime;
+        const next = Object.fromEntries([...row.querySelectorAll('[data-field]')]
+          .map((field) => [field.dataset.field, field.value]));
+        state.clientVisitSchedules.set(id, next);
+        updateVisitRowStatus(row);
+      }
+      updateCatalogSummary();
+    });
+    $('#catalog-save-draft').addEventListener('click', () => {
+      catalogSubmitIntent = 'draft';
+      $('#catalog-offer-status').value = 'draft';
+      $('#catalog-create-form').requestSubmit();
+    });
+    $('#catalog-create-button').addEventListener('click', () => {
+      catalogSubmitIntent = 'publish';
+      $('#catalog-offer-status').value = 'published';
+    });
+    $('#catalog-preview-button').addEventListener('click', () => {
+      catalogSubmitIntent = 'preview';
+      if (!state.editingCatalogId) $('#catalog-offer-status').value = 'draft';
+      $('#catalog-create-form').requestSubmit();
+    });
     $('#catalog-create-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!canManageApp()) return;
+      const submitIntent = catalogSubmitIntent;
+      catalogSubmitIntent = 'publish';
       if (!state.clientSelectedIds.size && !state.editingCatalogId) {
         showToast(text('اختر مؤثرًا واحدًا على الأقل.'));
         return;
@@ -9883,13 +10042,15 @@
       }
       try {
         if (state.editingCatalogId) {
+          const editingId = state.editingCatalogId;
           await api(`/api/client-catalogs/${encodeURIComponent(state.editingCatalogId)}`, {
             method: 'PATCH',
             body: {
               offerName: form.get('offerName') || form.get('companyName'),
               clientName: form.get('clientName') || '',
               companyName: form.get('companyName'),
-              offerStatus: form.get('offerStatus') || 'draft',
+              offerStatus: submitIntent === 'draft' ? 'draft' : submitIntent === 'publish'
+                ? (form.get('offerStatus') || 'published') : (form.get('offerStatus') || 'draft'),
               expiresAt: form.get('expiresAt') || null,
               showDetails: $('#catalog-display-mode').value === 'full',
               showCompanyWork: form.get('showCompanyWork') === 'on',
@@ -9907,6 +10068,11 @@
               accountVisibility: catalogVisibilityPayload()
             }
           });
+          if (submitIntent === 'preview') {
+            if (!saveClientPreparationReturnState()) return;
+            location.href = `/client-preview?catalog=${encodeURIComponent(editingId)}`;
+            return;
+          }
           state.clientSelectedIds.clear();
           await loadClientPreparation();
           selectCatalogForEditing('');
@@ -9921,7 +10087,8 @@
             clientName: form.get('clientName') || '',
             companyName: form.get('companyName'),
             offerName: form.get('offerName') || form.get('companyName'),
-            offerStatus: form.get('offerStatus') || 'published',
+            offerStatus: submitIntent === 'preview' || submitIntent === 'draft'
+              ? 'draft' : (form.get('offerStatus') || 'published'),
             expiresAt: form.get('expiresAt') || null,
             showCity: true,
             showCategory: true,
@@ -9934,6 +10101,28 @@
             accountVisibility: catalogVisibilityPayload()
           }
         });
+        if (submitIntent === 'preview') {
+          let catalogId = result.id || result.catalogId || result.catalog?.id;
+          if (!/^[a-f0-9]{32}$/i.test(catalogId || '')) {
+            const refreshed = await api('/api/client-catalogs');
+            const candidates = (refreshed.catalogs || []).filter((catalog) =>
+              catalog.brandId === form.get('brandId')
+              && catalog.offerType === offerType
+              && catalog.companyName === form.get('companyName')
+              && catalog.offerStatus === 'draft')
+              .sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')));
+            catalogId = candidates[0]?.id;
+          }
+          if (!/^[a-f0-9]{32}$/i.test(catalogId || '')) {
+            throw new Error('تم حفظ العرض كمسودة، لكن تعذر تحديد معرّفه للمعاينة.');
+          }
+          state.editingCatalogId = catalogId;
+          state.clientExistingIds = new Set(state.clientSelectedIds);
+          $('#catalog-edit-target').value = catalogId;
+          if (!saveClientPreparationReturnState()) return;
+          location.href = `/client-preview?catalog=${encodeURIComponent(catalogId)}`;
+          return;
+        }
         state.clientSelectedIds.clear();
         state.latestClientLink = '';
         $('#catalog-created-link').hidden = true;
@@ -9943,7 +10132,8 @@
         if (result.url) showGeneratedClientLink(result.url);
         await loadClientPreparation();
         showToast(result.url ? text('تم إنشاء العرض الخاص بالعميل.')
-          : 'تم إنشاء العرض كمسودة. لن يصدر رابط حتى نشره بعد ضبط مفتاح الروابط.');
+          : submitIntent === 'draft' ? 'تم حفظ العرض كمسودة.'
+            : 'تم إنشاء العرض كمسودة. لن يصدر رابط حتى نشره بعد ضبط مفتاح الروابط.');
       } catch (error) { showToast(error.message); }
     });
     $('#catalog-expiry-save').addEventListener('click', async () => {
@@ -9965,7 +10155,6 @@
         button.disabled = false;
       }
     });
-    $('#catalog-offer-type').addEventListener('change', () => { void renderOfferTypeDetails(); });
     $('#catalog-duplicate-button').addEventListener('click', () => {
       if (!state.editingCatalogId) {
         showToast(text('اختر عرضًا موجودًا أولاً.'));
@@ -9975,45 +10164,11 @@
       form.elements.offerName.value = `${form.elements.offerName.value || form.elements.companyName.value} — نسخة`;
       form.elements.offerStatus.value = 'draft';
       state.editingCatalogId = '';
+      state.clientExistingIds.clear();
       $('#catalog-edit-target').value = '';
       $('#catalog-create-button').textContent = 'إنشاء نسخة مسودة';
       showToast(text('تم تجهيز نسخة مسودة؛ راجع البيانات وانشرها.'));
-      setCatalogWizardStep(1, false);
     });
-    let activeCatalogStep = 1;
-    function setCatalogWizardStep(nextStep, focus = true) {
-      const step = Math.max(1, Math.min(5, Number(nextStep) || 1));
-      if (step >= 3 && !state.editingCatalogId && !state.clientSelectedIds.size) {
-        showToast(text('اختر مؤثرًا واحدًا على الأقل.'));
-        nextStep = 2;
-      } else if (step >= 4 && !$('#catalog-company-name').value.trim()) {
-        showToast(text('اكتب اسم الشركة قبل متابعة تجهيز العرض.'));
-        nextStep = 3;
-      }
-      activeCatalogStep = Math.max(1, Math.min(5, Number(nextStep) || 1));
-      document.querySelectorAll('[data-catalog-panel]').forEach((panel) => {
-        panel.hidden = Number(panel.dataset.catalogPanel) !== activeCatalogStep;
-      });
-      document.querySelectorAll('[data-catalog-step]').forEach((button) => {
-        const selected = Number(button.dataset.catalogStep) === activeCatalogStep;
-        button.classList.toggle('active', selected);
-        button.setAttribute('aria-current', selected ? 'step' : 'false');
-      });
-      $('#catalog-step-previous').hidden = activeCatalogStep === 1;
-      $('#catalog-step-next').hidden = activeCatalogStep === 5;
-      if (focus) {
-        const panel = document.querySelector(`[data-catalog-panel="${activeCatalogStep}"]`);
-        const target = panel?.querySelector('input:not([type="hidden"]),select,button:not([hidden])');
-        target?.focus({ preventScroll: true });
-        panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }
-    document.querySelectorAll('[data-catalog-step]').forEach((button) => {
-      button.addEventListener('click', () => setCatalogWizardStep(button.dataset.catalogStep));
-    });
-    $('#catalog-step-previous').addEventListener('click', () => setCatalogWizardStep(activeCatalogStep - 1));
-    $('#catalog-step-next').addEventListener('click', () => setCatalogWizardStep(activeCatalogStep + 1));
-    setCatalogWizardStep(1, false);
     $('#catalog-create-form').elements.showCompanyWork.addEventListener('change', (event) => {
       const selectedIds = [...$('#catalog-work-video-options').querySelectorAll('input[name="workVideoIds"]:checked')]
         .map((input) => input.value);

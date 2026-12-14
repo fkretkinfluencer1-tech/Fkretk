@@ -178,7 +178,10 @@ async function createFixtures() {
 }
 
 function watchPage(page, label) {
-  const diagnostics = { label, consoleErrors: [], pageErrors: [], failedRequests: [], failedResources: [], httpErrors: [] };
+  const diagnostics = {
+    label, consoleErrors: [], pageErrors: [], failedRequests: [], failedResources: [], httpErrors: [],
+    internalApi404s: []
+  };
   page.on('console', (message) => {
     const location = JSON.stringify(message.location());
     const removedLegacyConsole = /410 \(Gone\)|410/.test(message.text())
@@ -196,9 +199,13 @@ function watchPage(page, label) {
     diagnostics.failedRequests.push(`${request.method()} ${request.url()}: ${errorText}`);
   });
   page.on('response', (response) => {
+    const url = new URL(response.url());
     const removedLegacyPage = response.status() === 410
-      && new URL(response.url()).pathname.match(/^\/(?:portal(?:\.html)?|client-accounts(?:\.html)?)$/);
+      && url.pathname.match(/^\/(?:portal(?:\.html)?|client-accounts(?:\.html)?)$/);
     if (response.status() >= 400 && !removedLegacyPage) diagnostics.httpErrors.push(`${response.status()} ${response.url()}`);
+    if (response.status() === 404 && url.pathname.startsWith('/api/')) {
+      diagnostics.internalApi404s.push(`${response.status()} ${url.pathname}`);
+    }
     if (response.status() >= 400 && !response.url().includes('/api/') && !removedLegacyPage) {
       diagnostics.failedResources.push(`${response.status()} ${response.url()}`);
     }
@@ -621,6 +628,7 @@ test('all browser engines render public and internal pages with 3000 synthetic i
             failedResources: diagnostics.failedResources
           });
           assert.deepEqual(diagnostics.httpErrors, [], `${diagnostics.label} HTTP errors`);
+          assert.deepEqual(diagnostics.internalApi404s, [], `${diagnostics.label} internal API 404s`);
           assert.deepEqual(diagnostics.consoleErrors, [], `${diagnostics.label} console errors`);
           assert.deepEqual(diagnostics.pageErrors, [], `${diagnostics.label} page errors`);
           assert.deepEqual(diagnostics.failedRequests, [], `${diagnostics.label} failed requests`);
@@ -739,6 +747,7 @@ test('all browser engines render public and internal pages with 3000 synthetic i
             await page.locator('h1', { hasText: 'هذه الصفحة لم تعد متاحة' }).waitFor({ state: 'visible' });
             await page.waitForLoadState('networkidle');
             assert.deepEqual(diagnostics.httpErrors, [], `${diagnostics.label} HTTP errors`);
+            assert.deepEqual(diagnostics.internalApi404s, [], `${diagnostics.label} internal API 404s`);
             assert.deepEqual(diagnostics.consoleErrors, [], `${diagnostics.label} console errors`);
             assert.deepEqual(diagnostics.pageErrors, [], `${diagnostics.label} page errors`);
             assert.deepEqual(diagnostics.failedRequests, [], `${diagnostics.label} failed requests`);
