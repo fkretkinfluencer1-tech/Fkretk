@@ -684,7 +684,8 @@ try {
     assert.equal(publicOffer.response.status, 200);
     assert.equal(publicOffer.body.offerType, offerType.type);
     assert.equal(publicOffer.body.influencers[0].name, 'Synthetic Creator 0001');
-    assert.deepEqual(publicOffer.body.companyWorkVideos.map((video) => video.id), [libraryVideos[index].id]);
+    assert.deepEqual(publicOffer.body.companyWorkVideos.map((video) => video.videoId),
+      [libraryVideos[index].videoId]);
     if (offerType.type === 'visits') {
       assert.equal(publicOffer.body.influencers[0].visits[0].placeName, 'Synthetic Release Visit Location');
     }
