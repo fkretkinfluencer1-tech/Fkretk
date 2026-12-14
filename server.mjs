@@ -11581,6 +11581,8 @@ async function handleApi(request, response, url) {
         row: importIssueRow(row, index), reason: 'missing-stable-identity'
       }))
     };
+    const { issues: integrityIssues, ...integritySummary } = preview.integrity;
+    Object.assign(preview, integritySummary, { integrityIssues });
     preview.unknownColumns = normalized.unknownColumns;
     preview.alignmentWarnings = alignmentWarnings;
     preview.importBlocked = false;
