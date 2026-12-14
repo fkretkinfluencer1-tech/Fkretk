@@ -14,14 +14,12 @@ const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const releaseDir = process.argv[2] ? resolve(projectDir, process.argv[2]) : join(projectDir, 'production-release');
 const requiredFiles = [
   'server.mjs',
-  'campaign-presentation.html',
-  'client.html',
+  'offer.html',
   'start-production.sh',
   'start-production.cmd',
-  'visit-schedule.html',
+  'CLIENT-PAGES-SPEC.md',
   'visit-checkin.html',
   'assets/fikratak-favicon.svg',
-  'assets/presentation.css',
   'assets/visit-checkin.css',
   'assets/visit-checkin.js',
   'scripts/create-first-admin.mjs',

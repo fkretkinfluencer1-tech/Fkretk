@@ -31,8 +31,6 @@ check('رقم إصدار الحزمة', Boolean(packageVersion), packageVersion)
 for (const relative of [
   'offer.html',
   'index.html',
-  'campaign-presentation.html',
-  'visit-schedule.html',
   'visit-checkin.html',
   'assets/fikratak-digital-logo.png',
   'assets/fikratak-favicon.svg',

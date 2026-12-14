@@ -3,11 +3,40 @@
 (() => {
   const dictionaries = new Map();
   let locale = document.documentElement.lang === 'en' ? 'en' : 'ar';
+  const cityAliases = new Map([
+    ['geda', 'Jeddah'],
+    ['gedda', 'Jeddah'],
+    ['jiddah', 'Jeddah'],
+    ['jidda', 'Jeddah']
+  ]);
   const displayValues = new Map(Object.entries({
     'Saudi Arabia': 'السعودية',
+    Instagram: 'إنستجرام',
+    TikTok: 'تيك توك',
+    Snapchat: 'سناب شات',
     Riyadh: 'الرياض',
     Jeddah: 'جدة',
+    Geda: 'جدة',
+    Gedda: 'جدة',
+    Jiddah: 'جدة',
+    Jidda: 'جدة',
     Makkah: 'مكة المكرمة',
+    Madinah: 'المدينة المنورة',
+    Medina: 'المدينة المنورة',
+    Dammam: 'الدمام',
+    Abha: 'أبها',
+    Tabuk: 'تبوك',
+    Taif: 'الطائف',
+    Hail: 'حائل',
+    Jubail: 'الجبيل',
+    Yanbu: 'ينبع',
+    Najran: 'نجران',
+    Jazan: 'جازان',
+    Qassim: 'القصيم',
+    Arar: 'عرعر',
+    Sakaka: 'سكاكا',
+    Dhahran: 'الظهران',
+    'Al Ahsa': 'الأحساء',
     Qatif: 'القطيف',
     Khobar: 'الخبر',
     Nano: 'نانو',
@@ -17,9 +46,27 @@
     'Semi Mega': 'سيمي ميجا',
     Mega: 'ميجا',
     'السعودية': 'Saudi Arabia',
+    'إنستجرام': 'Instagram',
+    'تيك توك': 'TikTok',
+    'سناب شات': 'Snapchat',
     'الرياض': 'Riyadh',
     'جدة': 'Jeddah',
     'مكة المكرمة': 'Makkah',
+    'المدينة المنورة': 'Madinah',
+    'الدمام': 'Dammam',
+    'أبها': 'Abha',
+    'تبوك': 'Tabuk',
+    'الطائف': 'Taif',
+    'حائل': 'Hail',
+    'الجبيل': 'Jubail',
+    'ينبع': 'Yanbu',
+    'نجران': 'Najran',
+    'جازان': 'Jazan',
+    'القصيم': 'Qassim',
+    'عرعر': 'Arar',
+    'سكاكا': 'Sakaka',
+    'الظهران': 'Dhahran',
+    'الأحساء': 'Al Ahsa',
     'القطيف': 'Qatif',
     'الخبر': 'Khobar',
     'نانو': 'Nano',
@@ -41,6 +88,20 @@
     Health: 'الصحة',
     Comedy: 'الكوميديا',
     Education: 'التعليم',
+    'Beauty, Lifestyle': 'جمال وأسلوب حياة',
+    'Beauty, Fashion': 'جمال وأزياء',
+    'Food, Travel': 'طعام وسفر',
+    'Fashion, Lifestyle': 'أزياء وأسلوب حياة',
+    'Technology, Gaming': 'تقنية وألعاب',
+    'Restaurants & Coverage': 'مطاعم وتغطيات',
+    'Restaurants, Coverage': 'مطاعم وتغطيات',
+    'Restaurants and Coverage': 'مطاعم وتغطيات',
+    'مطاعم وتغطيات': 'Restaurants & Coverage',
+    'الجمال، نمط الحياة': 'جمال وأسلوب حياة',
+    'الجمال، الأزياء': 'جمال وأزياء',
+    'الطعام، السفر': 'طعام وسفر',
+    'الأزياء، نمط الحياة': 'أزياء وأسلوب حياة',
+    'التقنية، الألعاب': 'تقنية وألعاب',
     'الأزياء': 'Fashion',
     'الجمال': 'Beauty',
     'الطعام': 'Food',
@@ -53,7 +114,12 @@
     'الأمومة والأبوة': 'Parenting',
     'الصحة': 'Health',
     'الكوميديا': 'Comedy',
-    'التعليم': 'Education'
+    'التعليم': 'Education',
+    'جمال وأسلوب حياة': 'Beauty, Lifestyle',
+    'جمال وأزياء': 'Beauty, Fashion',
+    'طعام وسفر': 'Food, Travel',
+    'أزياء وأسلوب حياة': 'Fashion, Lifestyle',
+    'تقنية وألعاب': 'Technology, Gaming'
   }));
 
   function register(namespace, translations) {
@@ -85,10 +151,29 @@
 
   function displayValue(value, nextLocale = locale) {
     const text = String(value ?? '');
-    const translation = displayValues.get(text.trim());
-    if (!translation) return text;
-    const sourceIsEnglish = /^[\x00-\x7F]*$/.test(text.trim());
-    return (nextLocale === 'en') === sourceIsEnglish ? text : translation;
+    const trimmed = text.trim();
+    const canonicalCity = cityAliases.get(trimmed.toLocaleLowerCase('en'));
+    if (canonicalCity) {
+      return nextLocale === 'en' ? canonicalCity : displayValues.get(canonicalCity);
+    }
+    const originalParts = trimmed.split(/[,،]/).map((part) => part.trim());
+    const cityParts = originalParts.map((part) => cityAliases.get(part.toLocaleLowerCase('en')) || part);
+    if (cityParts.some((part, index) => part !== originalParts[index])) {
+      return cityParts.map((part) => displayValue(part, nextLocale)).join(nextLocale === 'en' ? ', ' : '، ');
+    }
+    const translation = displayValues.get(trimmed);
+    if (translation) {
+      const sourceIsEnglish = /^[\x00-\x7F]*$/.test(trimmed);
+      return (nextLocale === 'en') === sourceIsEnglish ? text : translation;
+    }
+    const parts = trimmed.split(/[,،]/).map((part) => part.trim());
+    if (parts.length > 1 && parts.every((part) => displayValues.has(part))) {
+      const sourceIsEnglish = /^[\x00-\x7F]*$/.test(trimmed);
+      if ((nextLocale === 'en') !== sourceIsEnglish) {
+        return parts.map((part) => displayValue(part, nextLocale)).join(nextLocale === 'en' ? ', ' : '، ');
+      }
+    }
+    return text;
   }
 
   function apply(root = document) {

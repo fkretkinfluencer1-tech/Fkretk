@@ -311,7 +311,7 @@ test('database export, filtering, details, imports, and campaign linking work be
 test('dashboard Mawthouq and platform verification metrics use separate unique-influencer counts', { concurrency: false }, async () => {
   const dashboardMarkup = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(dashboardMarkup, /<span>شهادة موثوق<\/span>[\s\S]*?<strong id="dashboard-mawthouq">[\s\S]*?<span class="dashboard-metric-note">مؤثرون حاصلون على شهادة موثوق<\/span>/);
-  assert.match(dashboardMarkup, /<span>حسابات موثّقة<\/span>[\s\S]*?<strong id="dashboard-verified">[\s\S]*?<span class="dashboard-metric-note">مؤثرون بشارة التوثيق على المنصة<\/span>/);
+  assert.match(dashboardMarkup, /<span>حسابات موثّقة<\/span>[\s\S]*?<strong id="dashboard-verified">[\s\S]*?<span class="dashboard-metric-note">حسابات تحمل شارة التوثيق على المنصة<\/span>/);
 
   const initial = (await request('/api/influencers/meta')).body.stats;
   assert.equal(initial.total, 11001);

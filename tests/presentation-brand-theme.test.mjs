@@ -7,9 +7,9 @@ test('m1 keeps a unified offer wizard and all public offer types', async () => {
   assert.match(html, /id="catalog-offer-type"/);
   assert.match(html, /id="catalog-visit-details"/);
   assert.match(html, /id="catalog-delivery-details"/);
-  assert.match(html, /value="prospective">عميل محتمل/);
-  assert.match(html, /value="visits">عميل زيارات/);
-  assert.match(html, /value="delivery">عميل توصيل/);
+  assert.match(html, /data-catalog-type="prospective"[^>]*>.*عميل محتمل/s);
+  assert.match(html, /data-catalog-type="visits"[^>]*>.*عميل زيارات/s);
+  assert.match(html, /data-catalog-type="delivery"[^>]*>.*عميل توصيل/s);
   assert.match(html, /offerType: form\.get\('offerType'\)/);
 });
 

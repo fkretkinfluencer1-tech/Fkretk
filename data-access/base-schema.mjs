@@ -158,6 +158,7 @@ export function ensureBaseSchema(database) {
       influencer_id TEXT NOT NULL REFERENCES influencers(id) ON DELETE CASCADE,
       decision TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected')),
       created_at TEXT NOT NULL,
+      updated_at TEXT,
       UNIQUE (catalog_id, influencer_id)
     );
     CREATE TABLE IF NOT EXISTS campaigns (

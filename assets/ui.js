@@ -140,6 +140,7 @@
     menu.className = 'fk-action-menu';
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', label);
+    let suppressNextClick = false;
 
     groups.forEach((group, groupIndex) => {
       if (groupIndex) {
@@ -247,10 +248,22 @@
     }
 
     trigger.addEventListener('click', () => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
       if (trigger.getAttribute('aria-expanded') === 'true') closeMenu();
       else openMenu();
     });
     trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressNextClick = true;
+        if (trigger.getAttribute('aria-expanded') === 'true') closeMenu();
+        else openMenu();
+        return;
+      }
       if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -259,6 +272,9 @@
         const items = menu.querySelectorAll('[role="menuitem"]:not(:disabled)');
         items[items.length - 1]?.focus();
       }
+    });
+    trigger.addEventListener('keyup', (event) => {
+      if (event.key === 'Enter') setTimeout(() => { suppressNextClick = false; }, 0);
     });
 
     return { trigger, close: closeMenu };
