@@ -5893,7 +5893,10 @@
         binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
       }
       const fileBase64 = btoa(binary);
-      const result = await api('/api/client-catalogs/import-preview', {
+      const endpoint = file.name.toLocaleLowerCase().endsWith('.csv')
+        ? '/api/client-catalogs/usernames-preview'
+        : '/api/client-catalogs/import-preview';
+      const result = await api(endpoint, {
         method: 'POST', body: { fileName: file.name, fileBase64, catalogId: state.editingCatalogId || '' }
       });
       state.catalogImportPreview = {

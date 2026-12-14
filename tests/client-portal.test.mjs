@@ -2234,6 +2234,13 @@ test('username sheets preview read-only matches across profile fields and safely
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const previewResponses = [];
+    page.on('response', (response) => {
+      const pathname = new URL(response.url()).pathname;
+      if (['/api/client-catalogs/usernames-preview', '/api/client-catalogs/import-preview'].includes(pathname)) {
+        previewResponses.push({ pathname, status: response.status() });
+      }
+    });
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
     await page.locator('#login-username').fill('portal-admin');
     await page.locator('#login-password').fill('Portal-admin-pass-2026!');
@@ -2247,6 +2254,7 @@ test('username sheets preview read-only matches across profile fields and safely
       buffer: Buffer.from('Username\nmissing_from_ui', 'utf8')
     });
     await page.locator('#catalog-import-preview').getByText(/1 غير موجود/).waitFor();
+    assert.deepEqual(previewResponses, [{ pathname: '/api/client-catalogs/usernames-preview', status: 200 }]);
     await page.locator('.catalog-import-unmatched').getByText('missing_from_ui').waitFor();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /تنزيل اليوزرات غير الموجودة \(1\)/ }).click();
