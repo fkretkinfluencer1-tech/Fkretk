@@ -12224,8 +12224,11 @@ async function handleApi(request, response, url) {
           } else {
             database.prepare(`UPDATE influencers SET record_json = ?, phone_key = ?, archived_at = ?, archived_by = ?,
               archive_previous_status = ?, archive_previous_workflow = ? WHERE id = ?`)
-              .run(entry.beforeRecord, entry.beforePhoneKey, entry.beforeArchivedAt, entry.beforeArchivedBy,
-                entry.beforeArchivePreviousStatus || 'Active', entry.beforeArchivePreviousWorkflow || 'new', entry.id);
+              .run(entry.beforeRecord, entry.beforePhoneKey ?? null,
+                entry.beforeArchivedAt ?? current.archived_at ?? null,
+                entry.beforeArchivedBy ?? current.archived_by ?? null,
+                entry.beforeArchivePreviousStatus || current.archive_previous_status || 'Active',
+                entry.beforeArchivePreviousWorkflow || current.archive_previous_workflow || 'new', entry.id);
             const beforeRecord = JSON.parse(entry.beforeRecord || '{}');
             const afterRecord = JSON.parse(entry.afterRecord || '{}');
             const addUndoHistory = database.prepare(`INSERT INTO influencer_follower_history

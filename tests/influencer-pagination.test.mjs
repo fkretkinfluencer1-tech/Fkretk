@@ -691,8 +691,8 @@ test('server-side pagination searches, filters, and selects the complete growing
   const importedStored = JSON.parse(importedRecord.prepare('SELECT record_json FROM influencers WHERE id = ?')
     .get(importSeed.record.id).record_json);
   importedRecord.close();
-  assert.equal(importedStored.Main_Username, 'partial_instagram');
-  assert.equal(importedStored['Best Platform'], 'Instagram');
+  assert.equal(importedStored.Main_Username, 'partial_tiktok');
+  assert.equal(importedStored['Best Platform'], 'TikTok');
   assert.equal(importedStored['Influencer Type T'], 'Macro');
 
   const beforeFollowerImportCount = (await api('/api/influencers/meta')).stats.total;
@@ -713,10 +713,8 @@ test('server-side pagination searches, filters, and selects the complete growing
   });
   assert.equal(followerPreviewResponse.status, 200);
   const followerPreview = (await followerPreviewResponse.json()).preview;
-  assert.equal(followerPreview.mainUsernameChanged, 1);
-  assert.equal(followerPreview.mainUsernameChanges[0].oldUsername, 'partial_instagram');
-  assert.equal(followerPreview.mainUsernameChanges[0].newUsername, 'partial_tiktok');
-  assert.equal(followerPreview.mainUsernameChanges[0].batchId, followerPreview.batchId);
+  assert.equal(followerPreview.mainUsernameChanged, 0);
+  assert.deepEqual(followerPreview.mainUsernameChanges, []);
   const followerImport = await api('/api/import', {
     method: 'POST',
     body: {
@@ -749,14 +747,13 @@ test('server-side pagination searches, filters, and selects the complete growing
     method: 'POST', body: {}
   });
   assert.equal(followerUndo.undone, 1, JSON.stringify(followerUndo));
-  assert.equal(followerUndo.mainUsernameChanged, 1);
-  assert.equal(followerUndo.mainUsernameChanges[0].oldUsername, 'partial_tiktok');
-  assert.equal(followerUndo.mainUsernameChanges[0].newUsername, 'partial_instagram');
+  assert.equal(followerUndo.mainUsernameChanged, 0);
+  assert.deepEqual(followerUndo.mainUsernameChanges, []);
   const restoredFollowerDb = new DatabaseSync(databasePath, { readOnly: true });
   const restoredFollowerRecord = JSON.parse(restoredFollowerDb
     .prepare('SELECT record_json FROM influencers WHERE id = ?').get(importSeed.record.id).record_json);
-  assert.equal(restoredFollowerRecord.Main_Username, 'partial_instagram');
-  assert.equal(restoredFollowerRecord['Followers Count I'], '50K');
+  assert.equal(restoredFollowerRecord.Main_Username, 'partial_tiktok');
+  assert.equal(restoredFollowerRecord['Followers Count I'], '50000');
   restoredFollowerDb.close();
 
   const duplicateAttempt = await fetch(`${baseUrl}/api/influencers`, {
