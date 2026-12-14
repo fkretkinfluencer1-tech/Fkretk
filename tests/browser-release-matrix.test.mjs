@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const projectDir = new URL('..', import.meta.url);
 const tempDir = await mkdtemp(join(tmpdir(), 'fikratak-browser-matrix-'));
@@ -36,7 +36,7 @@ server.stderr.on('data', (chunk) => { serverErrors += chunk.toString(); });
 
 test('login, dashboard, database, and client link render across mobile/desktop, Arabic/English, light/dark', {
   concurrency: false,
-  timeout: 120000
+  timeout: 300000
 }, async (t) => {
   t.after(async () => {
     if (server.exitCode === null) {
@@ -269,6 +269,68 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           assert.deepEqual(internal404s, [], `${width}px/${language}/${theme}: internal 404s`);
           await context.close();
         }
+      }
+    }
+
+    for (const [browserName, browserType] of [['Firefox', firefox], ['WebKit', webkit]]) {
+      const engineBrowser = await browserType.launch({ headless: true });
+      try {
+        for (const width of [390, 1440]) {
+          for (const language of ['ar', 'en']) {
+            for (const theme of ['light', 'dark']) {
+              const context = await engineBrowser.newContext({
+                viewport: { width, height: width < 500 ? 844 : 1000 }
+              });
+              const page = await context.newPage();
+              const pageErrors = [];
+              const internal404s = [];
+              page.on('pageerror', (error) => pageErrors.push(error.message));
+              page.on('response', (response) => {
+                const url = new URL(response.url());
+                if (url.origin === baseUrl && response.status() === 404) {
+                  internal404s.push(`${response.status()} ${url.pathname}`);
+                }
+              });
+              await page.addInitScript(({ appLanguage, appTheme, clientLanguage, clientTheme }) => {
+                localStorage.setItem('fikratak.language', appLanguage);
+                localStorage.setItem('fikratak.theme', appTheme);
+                localStorage.setItem('fikratak.client.language', clientLanguage);
+                localStorage.setItem('fikratak.client.theme', clientTheme);
+              }, {
+                appLanguage: language, appTheme: theme,
+                clientLanguage: language, clientTheme: theme
+              });
+              await page.goto(baseUrl);
+              await page.locator('#login-form').waitFor({ state: 'visible' });
+              await page.locator('#login-username').fill('matrix-admin');
+              await page.locator('#login-password').fill('Matrix-admin-pass-2026!');
+              await page.locator('#login-form button[type="submit"]').click();
+              await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+              assert.equal(await page.locator('html').getAttribute('lang'), language,
+                `${browserName} ${width}px admin language`);
+              assert.equal(await page.locator('html').getAttribute('dir'), language === 'en' ? 'ltr' : 'rtl',
+                `${browserName} ${width}px admin direction`);
+              assert.equal(await page.locator('html').getAttribute('data-theme'), theme,
+                `${browserName} ${width}px admin theme`);
+              if (width <= 850) await page.locator('.mobile-drawer-trigger').click();
+              await page.locator('#database-tab').click();
+              await page.locator('#database-section').waitFor({ state: 'visible' });
+              await page.goto(`${baseUrl}/client/${token}`);
+              await page.locator('.offer-card').first().waitFor();
+              assert.equal(await page.locator('html').getAttribute('lang'), language,
+                `${browserName} ${width}px client language`);
+              assert.equal(await page.locator('html').getAttribute('dir'), language === 'en' ? 'ltr' : 'rtl',
+                `${browserName} ${width}px client direction`);
+              assert.deepEqual(pageErrors, [],
+                `${browserName} ${width}px/${language}/${theme}: ${pageErrors.join('; ')}`);
+              assert.deepEqual(internal404s, [],
+                `${browserName} ${width}px/${language}/${theme}: internal 404s`);
+              await context.close();
+            }
+          }
+        }
+      } finally {
+        await engineBrowser.close();
       }
     }
 
