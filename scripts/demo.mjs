@@ -99,7 +99,7 @@ const databasePath = resolve(dataDir, 'fikratak.sqlite');
 const protectedDatabasePath = resolve(projectDir, 'data', 'fikratak.sqlite');
 if (databasePath === protectedDatabasePath) throw new Error('Refusing to use the normal application database.');
 
-const adminPassword = `${randomBytes(18).toString('base64url')}!A7`;
+const adminPassword = randomBytes(24).toString('base64url');
 const linkKey = randomBytes(32).toString('base64url');
 let app;
 let appExit;
@@ -691,6 +691,7 @@ async function main() {
   const env = {
     ...process.env,
     NODE_ENV: 'development',
+    FIKRATAK_DEMO_MODE: '1',
     PORT: String(settings.port),
     FIKRATAK_HOST: bindHost,
     FIKRATAK_DATA_DIR: dataDir,

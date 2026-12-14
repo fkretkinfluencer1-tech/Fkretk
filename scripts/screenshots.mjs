@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
+import { createXlsxWorkbook } from '../data-access/xlsx-workbook.mjs';
 
 const projectDirArgument = process.argv.find((argument) => argument.startsWith('--project-dir='));
 const outputDirArgument = process.argv.find((argument) => argument.startsWith('--output-dir='));
@@ -348,7 +349,7 @@ async function capture(page, name, width, theme, language, targetSelector = '') 
   const fileName = `${name}-${width}-${language}-${theme}.png`;
   await page.screenshot({
     path: join(outputDir, fileName),
-    fullPage: false,
+    fullPage: true,
     animations: 'disabled'
   });
   return fileName;
@@ -577,6 +578,37 @@ try {
         ['about-tab', 'about-section', 'about']
       ]) {
         await captureAdminSection(adminPage, screenshots, tabId, sectionId, name, width, theme, language);
+        if (tabId === 'client-prep-tab') {
+          for (const [brand, brandLabel] of [['fkretk', 'فكرتك'], ['ryfaq', 'رفاق']]) {
+            for (const [offerType, typeLabel] of [
+              ['prospective', 'محتمل'], ['visits', 'زيارات'], ['delivery', 'توصيل']
+            ]) {
+              await adminPage.locator(`[data-catalog-brand="${brand}"]`).click();
+              await adminPage.locator(`[data-catalog-type="${offerType}"]`).click();
+              await adminPage.locator('#catalog-company-name').fill(`لقطة ${brandLabel} ${typeLabel}`);
+              const file = await capture(adminPage, `offer-create-${brand}-${offerType}`, width, theme, language);
+              screenshots.push({ file, title: `إنشاء عرض ${typeLabel} · ${brandLabel} · ${width}px · ${language} · ${theme}` });
+            }
+          }
+          await adminPage.locator('[data-catalog-brand="fkretk"]').click();
+          await adminPage.locator('[data-catalog-type="visits"]').click();
+          await adminPage.locator('#catalog-company-name').fill('معاينة نتيجة الشيت');
+          await adminPage.locator('#catalog-excel-file').setInputFiles({
+            name: 'offer-sheet-preview.xlsx',
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            buffer: createXlsxWorkbook(
+              ['Username', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان'],
+              [['reem.inspires', '2026-12-20', '14:30', '15:00', 'علامة تجريبية']]
+            )
+          });
+          await adminPage.locator('#catalog-import-preview').getByText(/1 مطابق/).waitFor({ timeout: 15000 });
+          const previewFile = await capture(adminPage, 'offer-sheet-preview', width, theme, language);
+          screenshots.push({ file: previewFile, title: `معاينة رفع الشيت الموحد · ${width}px · ${language} · ${theme}` });
+          await adminPage.locator('#catalog-import-preview').getByRole('button', { name: /إلغاء المعاينة/ }).click();
+          await adminPage.locator('#catalog-company-name').fill('');
+          await adminPage.locator('[data-catalog-brand="fkretk"]').click();
+          await adminPage.locator('[data-catalog-type="prospective"]').click();
+        }
         if (tabId === 'database-tab' && width <= 850) await verifyDatabasePolish(adminPage, width);
       }
       if (width <= 850) await adminPage.locator('.mobile-drawer-trigger').click();
@@ -664,6 +696,31 @@ try {
         file: await capture(clientPage, 'client-offer', width, theme, language),
         title: `عرض المؤثرين للعميل · ${width}px · ${language} · ${theme}`
       });
+      const decisionCards = clientPage.locator('.offer-card');
+      if (await decisionCards.count() >= 2) {
+        const firstDecision = decisionCards.nth(0);
+        const secondDecision = decisionCards.nth(1);
+        await firstDecision.locator('[data-action="accept"]').click();
+        await firstDecision.locator('.offer-decision-state.accepted').waitFor();
+        screenshots.push({
+          file: await capture(clientPage, 'client-offer-after-accept', width, theme, language),
+          title: `المحتمل بعد القبول · ${width}px · ${language} · ${theme}`
+        });
+        await secondDecision.locator('[data-action="reject"]').click();
+        await secondDecision.locator('.offer-decision-state.rejected').waitFor();
+        screenshots.push({
+          file: await capture(clientPage, 'client-offer-after-reject', width, theme, language),
+          title: `المحتمل بعد الرفض · ${width}px · ${language} · ${theme}`
+        });
+        await firstDecision.locator('[data-action="revert"]').click();
+        await firstDecision.locator('[data-action="accept"]').waitFor();
+        screenshots.push({
+          file: await capture(clientPage, 'client-offer-after-revert', width, theme, language),
+          title: `المحتمل بعد التراجع · ${width}px · ${language} · ${theme}`
+        });
+        await secondDecision.locator('[data-action="revert"]').click();
+        await secondDecision.locator('[data-action="reject"]').waitFor();
+      }
       const portfolioCount = await clientPage.locator('.offer-company-work .offer-portfolio-card').count();
       if (portfolioCount !== 8
         || await clientPage.locator('.offer-company-work .offer-portfolio-arrow').count() !== 2

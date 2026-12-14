@@ -103,12 +103,12 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           const context = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 1000 } });
           const page = await context.newPage();
           const pageErrors = [];
-          const internalApi404s = [];
+          const internal404s = [];
           page.on('pageerror', (error) => pageErrors.push(error.message));
           page.on('response', (response) => {
             const url = new URL(response.url());
-            if (url.origin === baseUrl && url.pathname.startsWith('/api/') && response.status() === 404) {
-              internalApi404s.push(`${response.status()} ${url.pathname}`);
+            if (url.origin === baseUrl && response.status() === 404) {
+              internal404s.push(`${response.status()} ${url.pathname}`);
             }
           });
           await page.addInitScript(({ appLanguage, appTheme, clientLanguage, clientTheme }) => {
@@ -266,7 +266,7 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
           }));
           assert.ok(dimensions.content <= dimensions.viewport + 1, JSON.stringify({ width, language, theme, dimensions }));
           assert.deepEqual(pageErrors, [], `${width}px/${language}/${theme}: ${pageErrors.join('; ')}`);
-          assert.deepEqual(internalApi404s, [], `${width}px/${language}/${theme}: internal API 404s`);
+          assert.deepEqual(internal404s, [], `${width}px/${language}/${theme}: internal 404s`);
           await context.close();
         }
       }
