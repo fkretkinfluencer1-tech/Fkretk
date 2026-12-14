@@ -13,6 +13,7 @@ backups/
 /influencer-data-collector/
 /follower-sync-lab/
 /production-release.zip
+/SHA256SUMS.txt
 node_modules/
 **/node_modules/
 *.sqlite-shm
