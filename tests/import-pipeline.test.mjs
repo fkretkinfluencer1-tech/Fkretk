@@ -253,13 +253,14 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
   assert.equal(phoneMatchedRecord['Username I'], 'phone_match_new');
   assert.equal(phoneMatchedRecord.Number, '555010789');
   assert.equal(phoneMatchedRecord['Country Code'], '+966');
-  assert.equal(phoneMatchedRecord.Interests, 'Food, Travel');
+  assert.deepEqual(phoneMatchedRecord.Interests, ['Travel']);
+  assert.deepEqual(phoneMatchedRecord['Unmapped Interests'], ['Food']);
 
   const addedEleventh = await importFile(importBody([{
     Name: 'Synthetic Eleventh Creator', 'Username TikTok': 'eleventh_creator'
   }], 'eleventh.csv'), { confirmAllNew: true });
   assert.equal(addedEleventh.body.created, 1);
-  assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 11);
+  assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 12);
 
   const sharedNumber = importBody([
     { Name: 'Shared Number One', Number: '0555010123', 'Username Instagram': 'shared_number_one' },
@@ -298,7 +299,7 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
     'Username Instagram': 'PHONE_ADDED_LATER', Number: '0555010456'
   }], 'phone-later-added.csv'));
   assert.equal(phoneAdded.body.updated, 1);
-  assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 15);
+  assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 16);
   assert.equal(query('SELECT phone_key FROM influencers WHERE id = ?', phoneLaterId).phone_key, '+966555010456');
 
   const adjacentRows = importBody([

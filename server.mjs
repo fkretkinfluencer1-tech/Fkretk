@@ -3250,8 +3250,7 @@ function planLegacyAccountAliasNormalization(rows) {
 function hasImportIdentity(record) {
   return Boolean(normalizePhone(record || {})
     || influencerImportAccountFields.some((field) =>
-      influencerImportAccountValues(record, field).length)
-    || normalizedImportUsername(record?.Main_Username));
+      influencerImportAccountValues(record, field).length));
 }
 
 function normalizedImportRecord(input) {
@@ -3337,9 +3336,9 @@ database.exec(`
 const influencerImportIdHeaders = new Set(['id', 'influencerid', 'recordid', 'معرفالمؤثر', 'المعرف', 'معرف', 'معرفالسجل']);
 const influencerImportReviewReasons = new Set([
   'account-match-needs-review', 'identity-conflict', 'ambiguous-existing-account', 'ambiguous-phone-match',
-  'ambiguous-main-username', 'phone-match-needs-review', 'phone-account-mismatch',
+  'phone-match-needs-review', 'phone-account-mismatch',
   'phone-number-changed-needs-review', 'archived-match-needs-restore',
-  'duplicate-account-in-file', 'duplicate-main-username-in-file', 'duplicate-phone-in-file'
+  'duplicate-account-in-file', 'duplicate-phone-in-file'
 ]);
 
 function findDuplicateImportRows(rows) {
@@ -3361,12 +3360,6 @@ function findDuplicateImportRows(rows) {
         username: String(record[field.username]).trim().replace(/^@+/, '')
       });
     }
-    const mainUsername = normalizedImportUsername(record.Main_Username);
-    if (mainUsername) keys.push({
-      key: `main\u0000${mainUsername}`,
-      kind: 'main-username',
-      username: String(record.Main_Username).trim().replace(/^@+/, '')
-    });
     for (const item of keys) {
       const group = identityRows.get(item.key) || { rows: new Set(), item };
       group.rows.add(index);
@@ -4895,7 +4888,7 @@ function comparePhoneImportCandidate(incoming, savedRecord) {
 }
 
 function resolveImportedIdentity(record, phoneKey, {
-  accountOwners, mainUsernameOwners, recordsById, recordsByPhone, duplicatePhoneInFile = false
+  accountOwners, recordsById, recordsByPhone, duplicatePhoneInFile = false
 }) {
   const socialOwnerIds = new Set();
   for (const field of influencerImportAccountFields) {
@@ -4904,23 +4897,19 @@ function resolveImportedIdentity(record, phoneKey, {
     if (!username) continue;
     for (const ownerId of accountOwners.get(`${field.platform}\0${username}`) || []) socialOwnerIds.add(ownerId);
   }
-  const mainUsername = normalizedImportUsername(record.Main_Username);
-  const mainOwnerIds = new Set(mainUsername ? mainUsernameOwners.get(mainUsername) || [] : []);
-  if (mainOwnerIds.size > 1) return { reason: 'ambiguous-main-username' };
-  const ownerIds = new Set([...socialOwnerIds, ...mainOwnerIds]);
-  if (ownerIds.size > 1) return { reason: 'identity-conflict' };
-  if (ownerIds.size === 1) {
-    const id = [...ownerIds][0];
+  if (socialOwnerIds.size > 1) return { reason: 'identity-conflict' };
+  if (socialOwnerIds.size === 1) {
+    const id = [...socialOwnerIds][0];
     return {
       existing: recordsById.get(String(id).toLowerCase()) || null,
-      method: socialOwnerIds.size ? 'account' : 'main-username'
+      method: 'account'
     };
   }
 
   if (!phoneKey) return { existing: null, method: '' };
   const phoneCandidates = [...(recordsByPhone.get(phoneKey) || [])];
   if (!phoneCandidates.length) return { existing: null, method: '' };
-  if (duplicatePhoneInFile || phoneCandidates.length > 1) return { reason: 'ambiguous-phone-match' };
+  if (duplicatePhoneInFile || phoneCandidates.length > 1) return { existing: null, method: '' };
   const candidate = phoneCandidates[0];
   const comparison = comparePhoneImportCandidate(record, candidate.record);
   if (!comparison.accepted) {
@@ -4938,7 +4927,6 @@ function previewInfluencerImport(rows, {
   const byId = new Map(savedRecords.map((record) => [record.id.toLowerCase(), record]));
   const recordsByPhone = new Map();
   const accountOwners = new Map();
-  const mainUsernameOwners = new Map();
   const accountsFor = (record) => influencerImportAccountFields.flatMap((field) =>
     influencerImportAccountValues(record, field).flatMap((value) => {
       const handle = normalizedImportUsername(value);
@@ -4956,12 +4944,6 @@ function previewInfluencerImport(rows, {
       const owners = accountOwners.get(key) || new Set();
       owners.add(saved.id);
       accountOwners.set(key, owners);
-    }
-    const mainUsername = normalizedImportUsername(saved.record.Main_Username);
-    if (mainUsername) {
-      const owners = mainUsernameOwners.get(mainUsername) || new Set();
-      owners.add(saved.id);
-      mainUsernameOwners.set(mainUsername, owners);
     }
   }
   const duplicateRows = findDuplicateImportRows(rows);
@@ -4986,15 +4968,6 @@ function previewInfluencerImport(rows, {
     const owners = recordsByPhone.get(phoneKey);
     owners?.delete(ownerId);
     if (!owners?.size) recordsByPhone.delete(phoneKey);
-  };
-  const registerMainUsername = (record, id, remove = false) => {
-    const username = normalizedImportUsername(record.Main_Username);
-    if (!username) return;
-    const owners = mainUsernameOwners.get(username) || new Set();
-    if (remove) owners.delete(id);
-    else owners.add(id);
-    if (owners.size) mainUsernameOwners.set(username, owners);
-    else mainUsernameOwners.delete(username);
   };
   for (const [index, input] of rows.entries()) {
     const row = importIssueRow(input, index);
@@ -5033,7 +5006,7 @@ function previewInfluencerImport(rows, {
       const phoneKey = normalizePhone(incoming);
       const rowAccounts = accountsFor(incoming);
       const identity = resolveImportedIdentity(incoming, phoneKey, {
-        accountOwners, mainUsernameOwners, recordsById: byId, recordsByPhone,
+        accountOwners, recordsById: byId, recordsByPhone,
         duplicatePhoneInFile: duplicatePhones.has(index)
       });
       if (identity.reason) {
@@ -5090,7 +5063,6 @@ function previewInfluencerImport(rows, {
         byId.set(created.id, created);
         addPhoneOwner(phoneKey, created);
         registerAccountOwners(incoming, created.id);
-        registerMainUsername(incoming, created.id);
         continue;
       }
 
@@ -5129,7 +5101,6 @@ function previewInfluencerImport(rows, {
       const nextPhoneKey = phoneKey || existingPhoneKey;
       result.valid += 1;
       if (identity.method === 'phone') result.matchedByPhone += 1;
-      else if (identity.method === 'main-username') result.matchedByMainUsername += 1;
       else result.matchedByAccount += 1;
       if (!existing.archivedAt
         && !hasSuppliedImportChanges(existing.record, mergeInput, incoming)
@@ -5141,13 +5112,11 @@ function previewInfluencerImport(rows, {
       }
       result.updates += 1;
       registerAccountOwners(existing.record, existing.id, true);
-      registerMainUsername(existing.record, existing.id, true);
       removePhoneOwner(existingPhoneKey, existing.id);
       existing.record = updatedRecord;
       existing.phoneKey = nextPhoneKey;
       addPhoneOwner(nextPhoneKey, existing);
       registerAccountOwners(updatedRecord, existing.id);
-      registerMainUsername(updatedRecord, existing.id);
     } catch (error) {
       const reason = ['invalid-username', 'invalid-phone', 'invalid-follower-count'].includes(error.message)
         ? error.message : 'invalid-row';
@@ -11925,7 +11894,6 @@ async function handleApi(request, response, url) {
         if (!owners?.size) existingByPhone.delete(phoneKey);
       };
       const accountIndex = new Map();
-      const mainUsernameIndex = new Map();
       const accountKeys = (record) => influencerImportAccountFields.flatMap((field) => {
         return influencerImportAccountValues(record, field).flatMap((value) => {
           const handle = normalizedImportUsername(value);
@@ -11945,16 +11913,6 @@ async function handleApi(request, response, url) {
         }
       };
       for (const item of records) registerAccountKeys(item.record, item.id);
-      const registerMainUsername = (record, influencerId, remove = false) => {
-        const username = normalizedImportUsername(record.Main_Username);
-        if (!username) return;
-        const owners = mainUsernameIndex.get(username) || new Set();
-        if (remove) owners.delete(influencerId);
-        else owners.add(influencerId);
-        if (owners.size) mainUsernameIndex.set(username, owners);
-        else mainUsernameIndex.delete(username);
-      };
-      for (const item of records) registerMainUsername(item.record, item.id);
       const assertAccountOwnership = (record, id) => {
         for (const [key] of accountKeys(record)) {
           const owners = accountIndex.get(key);
@@ -11972,8 +11930,7 @@ async function handleApi(request, response, url) {
         try {
           if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('invalid-row');
           const duplicate = duplicateRows.get(index);
-          if (duplicate) throw new Error(duplicate.mainUsernames.length
-            ? 'duplicate-main-username-in-file' : 'duplicate-account-in-file');
+          if (duplicate) throw new Error('duplicate-account-in-file');
           const canonicalInput = { ...input };
           const idEntries = Object.entries(canonicalInput).filter(([key]) => influencerImportIdHeaders.has(normalizeImportHeader(key)));
           for (const [key] of idEntries) delete canonicalInput[key];
@@ -11995,7 +11952,6 @@ async function handleApi(request, response, url) {
           const phoneKey = normalizePhone(incoming);
           const identity = resolveImportedIdentity(incoming, phoneKey, {
             accountOwners: accountIndex,
-            mainUsernameOwners: mainUsernameIndex,
             recordsById,
             recordsByPhone: existingByPhone,
             duplicatePhoneInFile: duplicatePhones.has(index)
@@ -12021,7 +11977,6 @@ async function handleApi(request, response, url) {
               || [...(existingByPhone.get(phoneKey) || [])].some((owner) => owner.id !== existing?.id)));
           if (sharedPhone) incoming['Phone Shared'] = 'رقم مشترك';
           if (existing && identity.method === 'phone') matchedByPhone += 1;
-          else if (existing && identity.method === 'main-username') matchedByMainUsername += 1;
           else if (existing) matchedByAccount += 1;
           if (!existing) {
             const derivation = deriveMainAccountFields(incoming, null, { includeChange: true });
@@ -12050,7 +12005,6 @@ async function handleApi(request, response, url) {
             const createdRecord = { id, record: incoming, phoneKey };
             recordsById.set(id.toLowerCase(), createdRecord);
             addPhoneOwner(phoneKey, createdRecord);
-            registerMainUsername(incoming, id);
             expectedAccountDelta += accountKeys(incoming).length;
             rowTargetIds[index] = id;
             created += 1;
@@ -12139,11 +12093,9 @@ async function handleApi(request, response, url) {
             }
           }
           registerAccountKeys(previous, existing.id, true);
-          registerMainUsername(previous, existing.id, true);
           update.run(recordJson, nextPhoneKey, existing.id);
           validatePersistedRecord(existing.id, updatedRecord, nextPhoneKey);
           registerAccountKeys(updatedRecord, existing.id);
-          registerMainUsername(updatedRecord, existing.id);
           const previousPhoneKey = existingPhoneKey;
           const beforePhoneKey = existing.phoneKey;
           const beforeArchivedAt = existing.archivedAt;
