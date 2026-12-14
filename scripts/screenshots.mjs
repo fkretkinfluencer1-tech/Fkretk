@@ -601,7 +601,7 @@ try {
               [['reem.inspires', '2026-12-20', '14:30', '15:00', 'علامة تجريبية']]
             )
           });
-          await adminPage.locator('#catalog-import-preview').getByText(/1 مطابق/).waitFor({ timeout: 15000 });
+          await adminPage.locator('#catalog-import-preview').getByText(/المطابق:\s*1/).waitFor({ timeout: 15000 });
           const previewFile = await capture(adminPage, 'offer-sheet-preview', width, theme, language);
           screenshots.push({ file: previewFile, title: `معاينة رفع الشيت الموحد · ${width}px · ${language} · ${theme}` });
           await adminPage.locator('#catalog-import-preview').getByRole('button', { name: /إلغاء المعاينة/ }).click();
@@ -762,7 +762,7 @@ try {
             const rows = [...document.querySelectorAll('.offer-detail-row')];
             const text = rows.map((row) => row.innerText).join('\n');
             return {
-              fullRows: ['الاسم', 'رقم التواصل عبر شركة الشحن', 'اللوكيشن', 'العنوان الوطني', 'الشارع', 'مدينة التوصيل']
+              fullRows: ['اسم المستلم', 'رقم هاتف المستلم', 'الموقع', 'العنوان الوطني', 'الشارع', 'مدينة التوصيل']
                 .every((label) => text.includes(label)),
               gift: Boolean(document.querySelector('.offer-gift-block h3')?.textContent.trim()),
               copyButton: Boolean(document.querySelector('.offer-copy-block .offer-copy'))
@@ -802,7 +802,7 @@ try {
           throw new Error(`Check-in ${state} status/logo did not match at ${width}px ${theme}: ${JSON.stringify(checkinChecks)}.`);
         }
         if (state === 'confirmed'
-          && (!checkinChecks.name || !checkinChecks.place || !/التاريخ/.test(checkinChecks.details) || !/الموعد/.test(checkinChecks.details))) {
+          && (!checkinChecks.name || !checkinChecks.place || !/التاريخ/.test(checkinChecks.details) || !/وقت الزيارة/.test(checkinChecks.details))) {
           throw new Error(`Confirmed check-in is missing creator, place, date, or time at ${width}px ${theme}: ${JSON.stringify(checkinChecks)}.`);
         }
         const checkinLogoContrast = await visitCheckinPage.evaluate(() => {
