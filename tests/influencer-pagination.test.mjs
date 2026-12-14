@@ -555,6 +555,12 @@ test('server-side pagination searches, filters, and selects the complete growing
   assert.equal(mainAccountUpdated.record['Best Platform'], 'Instagram');
   assert.equal(mainAccountUpdated.record.Main_Username, 'main_instagram_fixture');
 
+  const renamedMainAccount = await api(`/api/influencers/${mainAccountCreator.record.id}`, {
+    method: 'PUT',
+    body: { ...mainAccountUpdated.record, 'Username I': 'main_instagram_renamed' }
+  });
+  assert.equal(renamedMainAccount.record.Main_Username, 'main_instagram_renamed');
+
   const mainAccountFollowerUpdate = await api(`/api/influencers/${mainAccountCreator.record.id}/follower-updates`, {
     method: 'POST',
     body: { platform: 'Snapchat', followersCount: '500000' }
@@ -571,7 +577,7 @@ test('server-side pagination searches, filters, and selects the complete growing
     }
   });
   assert.equal(deletedMainAccount.record['Best Platform'], 'Instagram');
-  assert.equal(deletedMainAccount.record.Main_Username, 'main_instagram_fixture');
+  assert.equal(deletedMainAccount.record.Main_Username, 'main_instagram_renamed');
 
   const retainedMainAccount = await api(`/api/influencers/${mainAccountCreator.record.id}`, {
     method: 'PUT',
@@ -584,7 +590,7 @@ test('server-side pagination searches, filters, and selects the complete growing
     }
   });
   assert.equal(retainedMainAccount.record['Best Platform'], 'Instagram');
-  assert.equal(retainedMainAccount.record.Main_Username, 'main_instagram_fixture');
+  assert.equal(retainedMainAccount.record.Main_Username, 'main_instagram_renamed');
 
   const unrelatedMainAccount = await api('/api/influencers', {
     method: 'POST',
@@ -690,17 +696,34 @@ test('server-side pagination searches, filters, and selects the complete growing
   assert.equal(importedStored['Influencer Type T'], 'Macro');
 
   const beforeFollowerImportCount = (await api('/api/influencers/meta')).stats.total;
+  const followerImportBody = {
+    followersOnly: true,
+    updateExisting: true,
+    rows: [
+      { 'Influencer ID': importSeed.record.id, 'Username I': 'partial_instagram', 'Country Code': '+966', Number: '555444333', 'Followers Count I': '75,000', 'Update Date': '2026-11-05', Name: 'Must remain unchanged' },
+      { 'Influencer ID': importSeed.record.id, 'Username T': 'partial_tiktok', 'Followers Count T': '120000', 'Update Date': '2026-11-05', Name: 'Ignored metadata' },
+      { Number: '500000000', 'Country Code': '+966', 'Followers Count I': '1000', 'Update Date': '2026-11-05' },
+      { 'Influencer ID': importSeed.record.id, 'Country Code': '+966', Number: '555444333', 'Followers Count S': '-1', 'Update Date': '2026-11-05' }
+    ]
+  };
+  const followerPreviewResponse = await fetch(`${baseUrl}/api/import/preview`, {
+    method: 'POST',
+    headers: { cookie: sessionCookie, 'content-type': 'application/json' },
+    body: JSON.stringify(followerImportBody)
+  });
+  assert.equal(followerPreviewResponse.status, 200);
+  const followerPreview = (await followerPreviewResponse.json()).preview;
+  assert.equal(followerPreview.mainUsernameChanged, 1);
+  assert.equal(followerPreview.mainUsernameChanges[0].oldUsername, 'partial_instagram');
+  assert.equal(followerPreview.mainUsernameChanges[0].newUsername, 'partial_tiktok');
+  assert.equal(followerPreview.mainUsernameChanges[0].batchId, followerPreview.batchId);
   const followerImport = await api('/api/import', {
     method: 'POST',
     body: {
-      followersOnly: true,
-      updateExisting: true,
-      rows: [
-        { 'Influencer ID': importSeed.record.id, 'Username I': 'partial_instagram', 'Country Code': '+966', Number: '555444333', 'Followers Count I': '75,000', 'Update Date': '2026-11-05', Name: 'Must remain unchanged' },
-        { 'Influencer ID': importSeed.record.id, 'Username T': 'partial_tiktok', 'Followers Count T': '120000', 'Update Date': '2026-11-05', Name: 'Ignored metadata' },
-        { Number: '500000000', 'Country Code': '+966', 'Followers Count I': '1000', 'Update Date': '2026-11-05' },
-        { 'Influencer ID': importSeed.record.id, 'Country Code': '+966', Number: '555444333', 'Followers Count S': '-1', 'Update Date': '2026-11-05' }
-      ]
+      ...followerImportBody,
+      previewId: followerPreview.previewId,
+      acknowledgeUnknownColumns: true,
+      confirmAllNew: true
     }
   });
   const importedMainAccount = (await api(`/api/influencers?q=partial_instagram`)).rows[0];
@@ -719,7 +742,22 @@ test('server-side pagination searches, filters, and selects the complete growing
   assert.equal((await api('/api/influencers/meta')).stats.total, beforeFollowerImportCount);
   const followerHistoryDb = new DatabaseSync(databasePath, { readOnly: true });
   assert.equal(followerHistoryDb.prepare("SELECT COUNT(*) AS count FROM influencer_follower_history WHERE source = 'import'").get().count, 3);
+  assert.equal(followerHistoryDb.prepare('SELECT updated_count FROM import_batches WHERE id = ?')
+    .get(followerImport.batchId).updated_count, 1);
   followerHistoryDb.close();
+  const followerUndo = await api(`/api/import/batches/${followerImport.batchId}/undo`, {
+    method: 'POST', body: {}
+  });
+  assert.equal(followerUndo.undone, 1, JSON.stringify(followerUndo));
+  assert.equal(followerUndo.mainUsernameChanged, 1);
+  assert.equal(followerUndo.mainUsernameChanges[0].oldUsername, 'partial_tiktok');
+  assert.equal(followerUndo.mainUsernameChanges[0].newUsername, 'partial_instagram');
+  const restoredFollowerDb = new DatabaseSync(databasePath, { readOnly: true });
+  const restoredFollowerRecord = JSON.parse(restoredFollowerDb
+    .prepare('SELECT record_json FROM influencers WHERE id = ?').get(importSeed.record.id).record_json);
+  assert.equal(restoredFollowerRecord.Main_Username, 'partial_instagram');
+  assert.equal(restoredFollowerRecord['Followers Count I'], '50K');
+  restoredFollowerDb.close();
 
   const duplicateAttempt = await fetch(`${baseUrl}/api/influencers`, {
     method: 'POST',
