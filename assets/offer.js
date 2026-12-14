@@ -22,9 +22,7 @@ const copy = {
     creator: 'المؤثر',
     city: 'المدينة',
     country: 'الدولة',
-    category: 'التخصص',
     notSpecified: 'غير محددة',
-    general: 'عام / متنوعة',
     verified: 'موثّق من المنصة',
     mawthouq: 'شهادة موثوق',
     followers: 'متابع',
@@ -37,8 +35,8 @@ const copy = {
     pending: 'قيد المراجعة',
     pendingStatus: 'بانتظار المراجعة',
     approvalRate: 'نسبة القبول',
-    approve: 'قبول',
-    reject: 'رفض',
+    approve: 'موافق',
+    reject: 'ارفض',
     visits: 'الزيارات',
     days: 'الأيام',
     confirmed: 'المؤكدة',
@@ -98,9 +96,7 @@ const copy = {
     creator: 'Influencer',
     city: 'City',
     country: 'Country',
-    category: 'Category',
     notSpecified: 'Not specified',
-    general: 'General',
     verified: 'Platform verified',
     mawthouq: 'Mawthouq certificate',
     followers: 'followers',
@@ -403,13 +399,6 @@ function addCreatorDetails(parent, item) {
     value.textContent = localizedValue(country);
     countryChip.append(label, value);
     chips.append(countryChip);
-  }
-  const categories = [...new Set([
-    getValue(details, ['Full Classification', 'Classification']),
-    ...['Categories 1', 'Categories 2', 'Categories 3', 'Categories 4'].map((key) => getValue(details, [key]))
-  ].filter(Boolean))];
-  for (const category of categories.length ? categories : [t('general')]) {
-    addChip(chips, t('category'), category);
   }
   if (isYes(details, 'Verified') || isYes(details, 'Mawthouq')) {
     const badges = document.createElement('span');

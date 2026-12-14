@@ -3,7 +3,7 @@
 (() => {
   const allowedIcons = new Set([
     'shield-check', 'badge-check', 'female', 'male', 'users', 'at-sign', 'share',
-    'map-pin', 'search', 'eye', 'eye-off', 'sun', 'moon', 'globe', 'star', 'grid', 'list', 'close', 'heart', 'external-link', 'arrow-left', 'arrow-right', 'download', 'play', 'instagram', 'tiktok', 'snapchat'
+    'map-pin', 'search', 'eye', 'eye-off', 'sun', 'moon', 'globe', 'star', 'grid', 'list', 'package', 'close', 'heart', 'external-link', 'arrow-left', 'arrow-right', 'download', 'play', 'instagram', 'tiktok', 'snapchat'
   ]);
   const escape = (value) => String(value).replace(/[&<>"']/g, (character) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'

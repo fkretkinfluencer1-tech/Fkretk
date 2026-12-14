@@ -64,14 +64,15 @@ insertInfluencer.run(influencerIds[0], JSON.stringify({
   Full_Mobile_Number: '+966555123456', 'Phone Shared': 'رقم مشترك',
   Price: '1000', Note: 'staff-only note',
   'Internal Notes': 'confidential staff note', 'Paid or Voucher': 'Paid',
-  City: 'Riyadh', Area: 'Olaya', Gender: 'Female', Hijab: 'Yes',
+  City: 'Riyadh', Area: 'Olaya', Country: 'Saudi Arabia', Gender: 'Female', Hijab: 'Yes',
   'Categories 1': 'Health', 'Categories 2': 'Beauty',
   Verified: 'Yes', Mawthouq: 'Yes'
 }));
 insertInfluencer.run(influencerIds[1], JSON.stringify({
   Name: 'Delivery Creator', Main_Username: 'delivery_creator', 'Best Platform': 'TikTok',
   'Username T': 'delivery_creator', 'Followers Count T': '20000', Number: '555999999',
-  Full_Mobile_Number: '+966555999999', Price: '2000', Note: 'another private note', Gender: 'Male'
+  Full_Mobile_Number: '+966555999999', Price: '2000', Note: 'another private note', Gender: 'Male',
+  'Categories 1': 'Food', 'Categories 2': 'Travel'
 }));
 insertInfluencer.run('c'.repeat(32), JSON.stringify({
   Name: 'Manual Visit Creator', Main_Username: 'manual_main_name', 'Best Platform': 'Snapchat',
@@ -895,6 +896,7 @@ test('visit-only presentations hide incomplete appointments and count only compl
   const publicData = await publicResponse.json();
   assert.equal(publicData.presentation.mode, 'visits');
   assert.doesNotMatch(JSON.stringify(publicData), /Phone Shared|رقم مشترك/);
+  assert.doesNotMatch(JSON.stringify(publicData), /categories|Full Classification|Health|Beauty/iu);
   assert.equal(publicData.presentation.title, 'Synthetic visit schedule');
   assert.equal(publicData.presentation.tagline, 'Synthetic client tagline');
   assert.equal(publicData.presentation.packageVisitsCount, 4);
@@ -984,7 +986,7 @@ test('visit-only presentations hide incomplete appointments and count only compl
     assert.match(await page.locator('.offer-time-row').first().innerText(), /12:|AM|ص|م|:00/);
     assert.ok(!(await page.locator('.date-group h3').allTextContents()).includes('الوقت يُحدد لاحقًا'));
     assert.equal(await page.locator('.visit-card').count(), 1);
-    assert.equal(await page.locator('button').filter({ hasText: /قبول|رفض|تأكيد الاختيارات|Accept|Reject/ }).count(), 0);
+    assert.equal(await page.locator('button').filter({ hasText: /موافق|ارفض|قبول|رفض|تأكيد الاختيارات|Accept|Reject/ }).count(), 0);
     assert.doesNotMatch(await page.locator('body').innerText(), /SYNTHETIC_AMOUNT_NEVER_CLIENT|التكلفة|Cost/);
     assert.equal(await page.locator('.offer-timeline').count(), 1);
     const mobileSize = await page.evaluate(() => ({ document: document.documentElement.scrollWidth, viewport: window.innerWidth }));
@@ -1141,6 +1143,10 @@ test('delivery campaign client presentations are available and render delivery d
     assert.equal(publicData.offerType, 'delivery');
     const deliveryItem = publicData.influencers.find((item) => item.influencerId === influencerIds[1]);
     assert.ok(deliveryItem);
+    assert.doesNotMatch(JSON.stringify(publicData), /categories|Full Classification|Categories [1-4]|Food|Travel/iu);
+    const deliveryViewText = await page.locator('#offer-app').innerText();
+    assert.match(deliveryViewText, /Delivery Creator/);
+    assert.doesNotMatch(deliveryViewText, /التخصص|Food|Travel/);
     assert.equal(deliveryItem.name, 'Delivery Creator');
     assert.equal(deliveryItem.delivery.recipientName, 'Test Recipient');
     assert.equal(deliveryItem.delivery.city, 'Riyadh');
@@ -1522,6 +1528,8 @@ test('visit offers keep unscheduled creators private and support live schedule m
   const initialPublic = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
   assert.equal(initialPublic.offerType, 'visits');
   assert.equal(initialPublic.decisionsEnabled, false);
+  assert.equal(initialPublic.showCategory, false);
+  assert.doesNotMatch(JSON.stringify(initialPublic), /التخصص|Full Classification|Categories [1-4]|Health|Beauty/);
   assert.deepEqual(initialPublic.influencers.map((item) => item.influencerId).sort(), creatorIds.slice(0, 3).sort());
   assert.equal(initialPublic.influencers[0].visits[0].branch.startsWith('Branch '), true);
   for (const endpoint of ['decisions', 'decision']) {
@@ -1591,6 +1599,7 @@ test('visit offers keep unscheduled creators private and support live schedule m
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     await page.goto(`${baseUrl}/client/${token}`);
     await page.locator('.visit-card').first().waitFor();
+    assert.doesNotMatch(await page.locator('.visit-card').first().innerText(), /التخصص|Health|Beauty/);
     assert.equal(await page.locator('.actions, .decision-row').count(), 0);
     assert.equal(await page.locator('#send-decisions').isVisible(), false);
     const dayTabs = page.locator('.visit-day-tab');
@@ -1632,6 +1641,9 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     }
   });
   const token = offer.url.split('/').at(-1);
+  const publicOffer = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+  assert.equal(publicOffer.showCategory, false);
+  assert.doesNotMatch(JSON.stringify(publicOffer), /التخصص|Full Classification|Categories [1-4]|Health|Beauty/);
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -1643,6 +1655,7 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     assert.match(await page.locator('#decision-progress-label').textContent(), /٪|%/);
     assert.equal(await page.locator('.decision-progress').getAttribute('aria-valuenow'), '0');
     assert.equal(await page.locator('.card').count(), 3);
+    assert.doesNotMatch(await page.locator('.card').first().innerText(), /التخصص|Health|Beauty/);
 
     const assertNoHorizontalOverflow = async () => {
       const dimensions = await page.evaluate(() => ({
@@ -1658,16 +1671,55 @@ test('client showcase stays readable across languages, themes, and screen sizes 
 
     const firstCard = page.locator(`.card[data-influencer-id="${influencerIds[0]}"]`);
     const secondCard = page.locator(`.card[data-influencer-id="${influencerIds[1]}"]`);
-    await firstCard.locator('[data-action="accept"]').click();
+    const creatorDetailsRow = firstCard.locator('.offer-chip-row');
+    assert.match(await creatorDetailsRow.innerText(), /المدينة/);
+    assert.match(await creatorDetailsRow.innerText(), /الدولة/);
+    assert.equal(await creatorDetailsRow.evaluate((element) => getComputedStyle(element).alignItems), 'center');
+    const digitValue = (text) => Number(text.replace(/[٠-٩]/g,
+      (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit))));
+    const assertDecisionSummary = async (accepted, rejected, pending, rate) => {
+      assert.equal(digitValue(await page.locator('.offer-summary-count.accepted strong').textContent()), accepted);
+      assert.equal(digitValue(await page.locator('.offer-summary-count.rejected strong').textContent()), rejected);
+      assert.equal(digitValue(await page.locator('.offer-summary-count.pending strong').textContent()), pending);
+      assert.equal(await page.locator('.decision-progress').getAttribute('aria-valuenow'), String(rate));
+    };
+    const submitDecision = async (card, action) => {
+      const saved = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/public/offers/${token}/decisions`)
+        && response.request().method() === 'POST');
+      await card.locator(`[data-action="${action}"]`).click();
+      assert.equal((await saved).status(), 200);
+    };
+    await assertDecisionSummary(0, 0, 3, 0);
+    assert.equal((await firstCard.locator('[data-action="accept"]').textContent()).trim(), 'موافق');
+    assert.equal((await firstCard.locator('[data-action="reject"]').textContent()).trim(), 'ارفض');
+    assert.equal(await firstCard.locator('[data-action="revert"]').count(), 0);
+    await submitDecision(firstCard, 'accept');
+    assert.equal(await firstCard.locator('[data-action="accept"]').count(), 0);
+    assert.equal(await firstCard.locator('[data-action="reject"]').count(), 0);
+    assert.equal((await firstCard.locator('.offer-decision-state').textContent()).trim(), 'تمت الموافقة');
     assert.match(await page.locator('#hero-approval-count').textContent(), /٣٣|33/);
     assert.equal((await firstCard.locator('[data-action="revert"]').textContent()).trim(), 'التراجع عن القرار');
-    await firstCard.locator('[data-action="revert"]').click();
-    assert.match(await page.locator('#hero-approval-count').textContent(), /٠|0/);
+    await assertDecisionSummary(1, 0, 2, 33);
+    await submitDecision(firstCard, 'revert');
+    assert.equal(await firstCard.locator('[data-action="revert"]').count(), 0);
+    assert.equal(await firstCard.locator('[data-action="reject"]').count(), 1);
     assert.equal(await firstCard.locator('[data-action="accept"]').count(), 1);
-    await secondCard.locator('[data-action="reject"]').click();
+    assert.match(await page.locator('#hero-approval-count').textContent(), /٠|0/);
+    await assertDecisionSummary(0, 0, 3, 0);
+    assert.equal((await mustCall(`/api/client-catalog/${token}`, { cookie: '' })).influencers[0].decision, 'pending');
+    await submitDecision(secondCard, 'reject');
+    assert.equal(await secondCard.locator('[data-action="accept"]').count(), 0);
+    assert.equal(await secondCard.locator('[data-action="reject"]').count(), 0);
+    assert.equal((await secondCard.locator('.offer-decision-state').textContent()).trim(), 'تم الرفض');
     assert.equal((await secondCard.locator('[data-action="revert"]').textContent()).trim(), 'التراجع عن القرار');
-    await secondCard.locator('[data-action="revert"]').click();
+    await assertDecisionSummary(0, 1, 2, 0);
+    await submitDecision(secondCard, 'revert');
+    assert.equal(await secondCard.locator('[data-action="revert"]').count(), 0);
     assert.equal(await secondCard.locator('[data-action="reject"]').count(), 1);
+    assert.equal(await secondCard.locator('[data-action="accept"]').count(), 1);
+    await assertDecisionSummary(0, 0, 3, 0);
+    assert.equal((await mustCall(`/api/client-catalog/${token}`, { cookie: '' })).influencers[1].decision, 'pending');
 
     await page.locator('#offer-theme-toggle').click();
     assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
@@ -1688,10 +1740,21 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     assert.equal(await page.locator('html').getAttribute('lang'), 'ar');
     await assertNoHorizontalOverflow();
 
-    await firstCard.locator('[data-action="accept"]').click();
-    await secondCard.locator('[data-action="reject"]').click();
+    await submitDecision(firstCard, 'accept');
+    await submitDecision(secondCard, 'reject');
     const savedCatalog = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
     assert.deepEqual(savedCatalog.influencers.map((item) => item.decision), ['accepted', 'rejected', 'pending']);
+    await page.reload();
+    await page.locator('.card').first().waitFor();
+    const savedFirstCard = page.locator(`.card[data-influencer-id="${influencerIds[0]}"]`);
+    const savedSecondCard = page.locator(`.card[data-influencer-id="${influencerIds[1]}"]`);
+    for (const [card, status] of [[savedFirstCard, 'تمت الموافقة'], [savedSecondCard, 'تم الرفض']]) {
+      assert.equal(await card.locator('[data-action="accept"]').count(), 0);
+      assert.equal(await card.locator('[data-action="reject"]').count(), 0);
+      assert.equal(await card.locator('[data-action="revert"]').count(), 1);
+      assert.equal((await card.locator('.offer-decision-state').textContent()).trim(), status);
+    }
+    await assertDecisionSummary(1, 1, 1, 33);
     const historyDb = new DatabaseSync(databasePath, { readOnly: true });
     const history = historyDb.prepare(`SELECT decision, created_at FROM client_catalog_decision_history
       WHERE catalog_id = ? ORDER BY rowid`).all(offer.catalog.id);

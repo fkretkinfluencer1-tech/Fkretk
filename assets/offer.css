@@ -116,7 +116,7 @@ body::before {
 .offer-identity { min-width:0; }
 .offer-name { margin:0; color:var(--fk-ink); font-size:20px; overflow-wrap:anywhere; }
 .offer-account { margin:5px 0 0; color:var(--brand-primary-hover); direction:ltr; font-size:13px; font-weight:700; overflow-wrap:anywhere; text-align:start; unicode-bidi:isolate; }
-.offer-chip-row { display:flex; flex-wrap:wrap; gap:7px; margin-top:14px; }
+.offer-chip-row { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-top:14px; }
 .offer-chip { display:inline-flex; min-width:0; align-items:center; gap:6px; padding:6px 9px; border:1px solid var(--fk-line); border-radius:999px; color:var(--fk-ink); background:var(--fk-surface-2); font-size:12px; overflow-wrap:anywhere; }
 .offer-chip strong { color:inherit; }
 .offer-chip-icon { display:grid; color:var(--brand-primary); place-items:center; }

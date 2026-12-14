@@ -5962,7 +5962,7 @@ function publicVisitSchedule(token) {
       instagramUsername: instagram.username, instagramFollowers: instagram.followers,
       tiktokUsername: tiktok.username, tiktokFollowers: tiktok.followers,
       snapchatUsername: snapchat.username, snapchatFollowers: snapchat.followers,
-      details: sanitizeClientRecord(record, { showCity: true, showCategory: true, showDetails: false }),
+      details: sanitizeClientRecord(record, { showCity: true, showDetails: false }),
       date: row.visitDate, startTime: row.startTime,
       endTime: row.endTime || '', status: publicVisitState({
         visit_date: row.visitDate, start_time: row.startTime, end_time: row.endTime,
@@ -6577,10 +6577,6 @@ function readPresentation(token) {
       creatorDetails: displayOptions.showInfluencerDetails ? {
         city: String(record.City || record.Area || ''),
         country: String(record.Country || ''),
-        categories: [...new Set([
-          record['Full Classification'], record.Classification,
-          record['Categories 1'], record['Categories 2'], record['Categories 3'], record['Categories 4']
-        ].map((value) => String(value || '').trim()).filter(Boolean))],
         verified: isYes(record.Verified),
         mawthouq: isYes(record.Mawthouq)
       } : null,
@@ -6723,14 +6719,12 @@ function accountLinkForRecord(record) {
   return host ? `https://${host}${encodeURIComponent(username)}` : '';
 }
 
-function sanitizeClientRecord(record, { showCity, showCategory, showDetails }) {
+function sanitizeClientRecord(record, { showCity, showDetails }) {
   const publicDetailKeys = new Set([
     'gender', 'verified', 'mawthouq', 'speak', 'language', 'face appearance', 'hijab'
   ]);
   const basicDetailKeys = new Set([
-    'city', 'area', 'country',
-    'full classification', 'classification',
-    'categories 1', 'categories 2', 'categories 3', 'categories 4'
+    'city', 'area', 'country'
   ]);
   const output = {};
   for (const [key, value] of Object.entries(record || {})) {
@@ -6740,7 +6734,6 @@ function sanitizeClientRecord(record, { showCity, showCategory, showDetails }) {
     if (value === null || value === undefined || String(value).trim() === '') continue;
     if (['Nano', 'Micro', 'Macro', 'Semi Mega', 'Mega'].includes(String(value).trim())) continue;
     if (!showCity && ['city', 'area', 'country'].includes(normalized)) continue;
-    if (!showCategory && (normalized.includes('categor') || normalized.includes('classif') || normalized.includes('influencer type'))) continue;
     if (!showDetails && !basicDetailKeys.has(normalized) && !['verified', 'mawthouq'].includes(normalized)) continue;
     output[key] = value;
   }
@@ -6919,7 +6912,7 @@ function catalogClientPresentation(catalog) {
     decisionsEnabled: offerType === 'prospective',
     brand: getBrandSnapshot(catalog),
     showCity: Boolean(catalog.show_city !== 0),
-    showCategory: Boolean(catalog.show_category !== 0),
+    showCategory: false,
     showDetails: Boolean(catalog.show_details !== 0),
     showCompanyWork: catalog.brandId !== 'ryfaq' && Boolean(catalog.show_company_work),
     companyWorkVideos,
@@ -6967,7 +6960,6 @@ function catalogClientPresentation(catalog) {
         snapchatFollowers: accountVisibility.Snapchat === false ? '' : snapchat.followers,
         details: sanitizeClientRecord(record, {
           showCity: true,
-          showCategory: true,
           showDetails: Boolean(catalog.show_details !== 0)
         })
       };
@@ -8060,7 +8052,6 @@ async function handleApi(request, response, url) {
               details: {
                 Country: details.country || '',
                 City: details.city || '',
-                'Full Classification': (details.categories || []).join(', '),
                 Verified: details.verified ? 'Yes' : 'No',
                 Mawthouq: details.mawthouq ? 'Yes' : 'No'
               },

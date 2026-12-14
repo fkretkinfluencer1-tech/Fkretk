@@ -27,7 +27,7 @@ const addInfluencer = fixture.prepare('INSERT INTO influencers (id, record_json)
 addInfluencer.run('a'.repeat(32), JSON.stringify({
   Name: 'Synthetic Creator Alpha', Main_Username: 'main_alpha', 'Username I': 'ig_alpha',
   'Username T': 'tt_alpha', Username: 'snap_alpha', 'Best Platform': 'Instagram',
-  Number: 'synthetic-only'
+  Number: 'synthetic-only', 'Categories 1': 'Fitness', 'Categories 2': 'Travel'
 }));
 addInfluencer.run('b'.repeat(32), JSON.stringify({
   Name: 'Synthetic Creator Beta', Main_Username: 'main_beta', 'Username I': 'shared_handle',
@@ -452,6 +452,7 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
     'startTime', 'status', 'tiktokFollowers', 'tiktokUsername', 'username'
   ]);
   const publicJson = JSON.stringify(publicResponse.body);
+  assert.doesNotMatch(publicJson, /categories|classification|Fitness|Travel|التخصص/iu);
   for (const privateField of [
     'synthetic-only', 'Price', 'Internal Notes', 'Phone', 'clientNote', 'subtitle',
     'location', 'device', 'scanAttempts', 'manualReason', 'rescheduleHistory'
@@ -751,6 +752,8 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
               });
               await privatePage.goto(`${baseUrl}/visit-schedule/${currentToken}`);
               await privatePage.locator('.offer-timeline .visit-card').first().waitFor();
+              assert.doesNotMatch(await privatePage.locator('.visit-card').first().innerText(),
+                /التخصص|Fitness|Travel/);
               assert.equal(await privatePage.locator('.visit-status-note, .visit-note, .visit-subtitle').count(), 0);
               const confirmedCount = checkinBrowserConfirmed ? 3 : 2;
               assert.match(await privatePage.locator('.visit-summary').textContent(),
