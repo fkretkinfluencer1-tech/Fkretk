@@ -1,26 +1,37 @@
-# Production release verification
+# تقرير التحقق من الإصدار
 
-Date: 2026-12-08
+التاريخ: 2026-12-14  
+الإصدار: `0.3.3`  
+الحالة: مكتمل محليًا، ولم يُرفع.
 
-## Release identity
+## الحزمة
 
-- Version: `0.2.8`
-- Source commit: `68e197bed71973a561d8b3703b9f1176cbf56a75`
-- Archive: `production-release.zip`
-- Archive SHA-256: `8ec6f96f3e3a10981f4433ecbc5de79d4ddf31fde3a7a11d25f6ef853f47c3ea`
-- ZIP members: 74, matching `.production-release-manifest.json`
-- SHA-256 entries: 75 (the 74 packaged files plus the ZIP)
+- الأرشيف: `production-release.zip`
+- ملفات manifest: 82 ملفًا؛ يطابق محتوى الحزمة.
+- manifest يسجل commit المصدر الذي بُنيت منه الحزمة، ويتحقق السكربت من مطابقته لـ`HEAD`.
+- يُنشأ `SHA256SUMS.txt` محليًا عند البناء، وهو ملف مولّد غير متعقّب في Git.
+- الحزمة لا تحتوي قاعدة بيانات أو نسخًا احتياطية أو اختبارات أو أدوات تحقق أو اعتماديات.
 
-## Verification
+## التحقق
 
-- Extracted the ZIP and ran the production-release verifier against the extracted files: **PASS**.
-- The verifier started the packaged server in production mode with isolated temporary data and a generated test-only `FIKRATAK_LINK_KEY`.
-- Created and opened public links for `prospective`, `visits`, and `delivery`; confirmed visit/delivery details and a separate content-library selection for each offer.
-- Retrieved each saved link through the authenticated link-copy API, exercising decryption with the configured environment key.
-- Production import rehearsal: 3,000 synthetic rows created; repeat import unchanged; 100 updates successfully undone; unknown-column and duplicate-row checks passed.
-- Secret scan: 0 private-key blocks and 0 credential literals. No database or backup files are in the archive.
-- Ran the extracted Windows `start-production.cmd`; `/health` returned HTTP 200.
-- Ran `bash -n` on the extracted Linux `start-production.sh`: **PASS**. A Linux runtime was not available on this Windows host, so the Linux launcher was syntax-checked rather than started.
-- Independently compared ZIP entries with the manifest, checked the manifest commit against `git HEAD`, checked release version against the packaged `package.json`, and verified every SHA-256 entry: **PASS**.
+- `node scripts/verify-production-release.mjs`: **PASS**؛ اجتاز بدء الخادم الإنتاجي والإعداد والمصادقة وقفل الدخول وروابط العروض والاستيراد والتراجع.
+- فحص الأسرار داخل الحزمة: 0 كتل مفاتيح خاصة و0 بيانات اعتماد ثابتة.
+- مجموعة الاختبارات الكاملة: **134/134** مرتين متتاليتين.
+- مصفوفة العرض: Chromium وFirefox وWebKit على الهاتف وسطح المكتب، بالعربية والإنجليزية، والثيمين؛ لا أخطاء صفحة أو استجابات 404 داخلية.
+- اللقطات: 154 لقطة `fullPage` في `screenshots/2026-12-14T09-19-48-438Z-release-0-3-3`.
+- `node scripts/preflight.mjs`: **17/17** مع مفتاح روابط عشوائي مؤقت للاختبار.
 
-The test key and all test data were temporary. No user link key or user database was read, changed, or included in the release.
+## مراجعة الاستيراد على نسخة مؤقتة
+
+أُجريت المراجعة السابقة على نسخة معزولة من قاعدة البيانات، ولم تُشغّل الخدمة على القاعدة الأصلية. لم تُعرض أرقام اتصال في التقرير.
+
+| السيناريو | المتوقع | الفعلي | النتيجة |
+|---|---|---|---|
+| مؤثر جديد برقم محلي ورمز دولة | إنشاء سجل واحد وتطبيع الرقم | أُنشئ سجل واحد وطُبّع رمز الدولة مرة واحدة | تم |
+| تحديث متابعين لحساب قائم | تحديث الحساب والسجل نفسه | تم تحديث السجل المطابق وحُفظ سجل النمو | تم |
+| تغيير اليوزر مع ثبات الهاتف | تحديث السجل نفسه دون إنشاء مكرر | بقي معرّف السجل ثابتًا وتغيّر اليوزر | تم |
+| معلنان يشتركان في رقم | إبقاء سجلين مستقلين ووَسم الرقم مشتركًا | لم يحدث دمج؛ حُفظ السجلان بعلامة مشاركة الرقم | تم |
+
+## ملاحظات التراجع
+
+كان سبب خطأ SQLite `Provided value cannot be bound to SQLite parameter 3` نقص حقول الأرشفة الاختيارية في بيانات تراجع استيراد المتابعين، بينما كان مسار التراجع العام يمررها إلى SQLite مباشرة. صار يستخدم لقطة الحالة الحالية عند غياب الحقول القديمة، مع الإبقاء على قيم `null` صريحة. يغطي اختبار الترقيم/الاستيراد/التراجع هذا المسار، واجتاز مع اختبارات الاستيراد ذات الصلة.
