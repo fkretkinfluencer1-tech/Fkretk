@@ -123,7 +123,9 @@ for (const requiredEnginePart of [
   'phone-number-changed-needs-review',
   'identity-conflict',
   'duplicate-account-in-file',
-  'importBlocked: true',
+  'usernameChangeLimitPercent',
+  'ambiguousImportDateWarnings',
+  'importInfluencerReference',
   'import_batches',
   'undo_data_json',
   'importUndoMatch'
@@ -134,7 +136,8 @@ const baseSchemaSource = await readFile(join(releaseDir, 'data-access/base-schem
 assert.ok(baseSchemaSource.includes('UNIQUE (platform, normalized_username)'),
   'Release base schema is missing the normalized-username uniqueness constraint.');
 const managementHtml = await readFile(join(releaseDir, 'index.html'), 'utf8');
-assert.match(managementHtml, /توقف الاستيراد: أعمدة غير معروفة/);
+assert.match(managementHtml, /Unrecognized columns \(preserved, not used for matching\)|أعمدة غير معروفة \(محفوظة ولا تُستخدم للمطابقة\)/);
+assert.doesNotMatch(managementHtml, /import-followers-only|import-all-new-confirm/);
 assert.doesNotMatch(managementHtml, /import-account-match-approve|import-account-matches-panel/,
   'The obsolete account-match approval UI must not be reintroduced.');
 
@@ -439,14 +442,20 @@ try {
   const unknownPreview = await call('/api/import/preview', unknownColumnPayload);
   assert.equal(unknownPreview.status, 200, JSON.stringify(unknownPreview.body));
   assert.deepEqual(unknownPreview.body.preview.unknownColumns, ['Launch QA Unknown']);
-  assert.equal(unknownPreview.body.preview.importBlocked, true);
-  const blockedUnknownCommit = await call('/api/import', {
+  assert.equal(unknownPreview.body.preview.importBlocked, false);
+  const ignoredUnknownCommit = await call('/api/import', {
     ...unknownColumnPayload,
     previewId: unknownPreview.body.preview.previewId
   });
-  assert.equal(blockedUnknownCommit.status, 400);
+  assert.equal(ignoredUnknownCommit.status, 200, JSON.stringify(ignoredUnknownCommit.body));
+  assert.equal(ignoredUnknownCommit.body.created, 1);
   const emptyDb = new DatabaseSync(join(dataDir, 'fikratak.sqlite'), { readOnly: true });
-  try { assert.equal(emptyDb.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, 0); }
+  try {
+    assert.equal(emptyDb.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, 1);
+    const savedUnknown = JSON.parse(emptyDb.prepare(`SELECT record_json FROM influencers
+      WHERE json_extract(record_json, '$.Name') = 'Synthetic Unknown Column Check'`).get().record_json);
+    assert.equal(savedUnknown['Launch QA Unknown'], 'must-block');
+  }
   finally { emptyDb.close(); }
 
   const duplicateRows = [
@@ -508,7 +517,7 @@ try {
   assert.equal(repeated.created, 0);
   assert.equal(repeated.updated, 0);
   assert.equal(repeated.unchanged, 3000);
-  assert.equal(repeated.matchedByAccount, 3000);
+  assert.equal(repeated.duplicateFile, true);
   assert.equal(repeated.failed, 0);
 
   const changedAccountRows = sourceRows.slice(0, 100).map((row) => ({ ...row, City: 'Synthetic Account Update City' }));
@@ -735,7 +744,7 @@ try {
     clientOffers: { types: clientOffers.map((offer) => offer.type), independentLibrarySelections: true },
     imports: { default: 'disabled', editor: editorImportResult.body.created, viewer: 'HTTP 403' },
     templates: '36 canonical headers accepted from XLSX and CSV',
-    unknownColumns: 'preview blocked and commit rejected without writes',
+    unknownColumns: 'preview labels unknown fields; values preserved without affecting matching',
     firstImport: { created: first.created, updated: first.updated, failed: first.failed },
     repeatedImport: { created: repeated.created, unchanged: repeated.unchanged, matchedByAccount: repeated.matchedByAccount },
     directDryRunMatches: { created: accountUpdate.created, updated: accountUpdate.updated, undone: accountUndo.body.undone },

@@ -108,6 +108,10 @@ function positiveIntegerEnvironmentVariable(name, defaultValue) {
 const loginMaxAttempts = positiveIntegerEnvironmentVariable('FIKRATAK_LOGIN_MAX_ATTEMPTS', 6);
 const loginLockoutMinutes = positiveIntegerEnvironmentVariable('FIKRATAK_LOGIN_LOCKOUT_MINUTES', 10);
 const productionImportEnabled = process.env.FIKRATAK_IMPORT_ENABLED === '1';
+const usernameChangeLimitPercent = (() => {
+  const value = Number(process.env.FIKRATAK_USERNAME_CHANGE_LIMIT_PERCENT);
+  return Number.isFinite(value) && value >= 0 && value <= 100 ? value : 5;
+})();
 const allowedOrigins = new Set((process.env.FIKRATAK_ALLOWED_ORIGINS || '')
   .split(',')
   .map((value) => value.trim())
@@ -2463,7 +2467,7 @@ function xlsxColumnIndex(reference) {
 
 const xlsxSourceRowNumber = Symbol('xlsxSourceRowNumber');
 
-function readXlsxWorksheet(base64) {
+function readXlsxWorksheet(base64, { firstNonEmpty = false } = {}) {
   if (typeof base64 !== 'string' || base64.length > 4_500_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
     throw Object.assign(new Error('ملف Excel فارغ أو يتجاوز الحجم المسموح.'), { status: 400 });
   }
@@ -2475,41 +2479,46 @@ function readXlsxWorksheet(base64) {
   const workbook = entries.get('xl/workbook.xml');
   const relationships = entries.get('xl/_rels/workbook.xml.rels');
   if (!workbook || !relationships) throw Object.assign(new Error('تعذر العثور على ورقة Excel داخل الملف.'), { status: 400 });
-  const firstSheet = workbook.match(/<sheet\b([^>]*)\/?>/i)?.[1] || '';
-  const relationshipId = firstSheet.match(/\br:id=["']([^"']+)["']/i)?.[1];
-  const relationship = [...relationships.matchAll(/<Relationship\b([^>]*)\/?>/gi)]
-    .map((match) => match[1])
-    .find((attributes) => attributes.match(/\bId=["']([^"']+)["']/i)?.[1] === relationshipId);
-  const target = relationship?.match(/\bTarget=["']([^"']+)["']/i)?.[1];
-  if (!target) throw Object.assign(new Error('تعذر تحديد ورقة Excel الأولى.'), { status: 400 });
-  const sheetPath = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
-  const sheet = entries.get(sheetPath);
-  if (!sheet) throw Object.assign(new Error('ورقة Excel الأولى غير متاحة.'), { status: 400 });
+  const relationshipEntries = [...relationships.matchAll(/<Relationship\b([^>]*)\/?>/gi)]
+    .map((match) => match[1]);
+  const sheets = [...workbook.matchAll(/<sheet\b([^>]*)\/?>/gi)].map((match) => {
+    const relationshipId = match[1].match(/\br:id=["']([^"']+)["']/i)?.[1];
+    const target = relationshipEntries.find((attributes) =>
+      attributes.match(/\bId=["']([^"']+)["']/i)?.[1] === relationshipId)
+      ?.match(/\bTarget=["']([^"']+)["']/i)?.[1];
+    if (!target) return null;
+    const sheetPath = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
+    return { path: sheetPath, xml: entries.get(sheetPath) };
+  }).filter((sheet) => sheet?.xml);
+  if (!sheets.length) throw Object.assign(new Error('تعذر تحديد ورقة Excel الأولى.'), { status: 400 });
   const sharedStrings = [...(entries.get('xl/sharedStrings.xml') || '').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/gi)]
     .map((match) => [...match[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)].map((text) => xmlText(text[1])).join(''));
-  const rows = [];
-  const rowNumbers = [];
-  for (const rowMatch of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)) {
-    const rowNumber = Number(rowMatch[0].match(/\br=["'](\d+)["']/i)?.[1]) || rows.length + 1;
-    const row = [];
-    for (const cellMatch of rowMatch[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi)) {
-      const reference = cellMatch[1].match(/\br=["']([^"']+)["']/i)?.[1];
-      const column = xlsxColumnIndex(reference);
-      if (column < 0 || column > 100) continue;
-      const type = cellMatch[1].match(/\bt=["']([^"']+)["']/i)?.[1] || '';
-      const value = cellMatch[2] || '';
-      const raw = type === 'inlineStr'
-        ? [...value.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)].map((match) => xmlText(match[1])).join('')
-        : xmlText(value.match(/<v\b[^>]*>([\s\S]*?)<\/v>/i)?.[1] || '');
-      row[column] = type === 's' ? sharedStrings[Number(raw)] || '' : raw;
+  for (const sheet of sheets) {
+    const rows = [];
+    const rowNumbers = [];
+    for (const rowMatch of sheet.xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)) {
+      const rowNumber = Number(rowMatch[0].match(/\br=["'](\d+)["']/i)?.[1]) || rows.length + 1;
+      const row = [];
+      for (const cellMatch of rowMatch[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/gi)) {
+        const reference = cellMatch[1].match(/\br=["']([^"']+)["']/i)?.[1];
+        const column = xlsxColumnIndex(reference);
+        if (column < 0 || column > 100) continue;
+        const type = cellMatch[1].match(/\bt=["']([^"']+)["']/i)?.[1] || '';
+        const value = cellMatch[2] || '';
+        const raw = type === 'inlineStr'
+          ? [...value.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi)].map((match) => xmlText(match[1])).join('')
+          : xmlText(value.match(/<v\b[^>]*>([\s\S]*?)<\/v>/i)?.[1] || '');
+        row[column] = type === 's' ? sharedStrings[Number(raw)] || '' : raw;
+      }
+      if (row.some((value) => String(value || '').trim())) {
+        rows.push(row.map((value) => String(value || '').trim()));
+        rowNumbers.push(rowNumber);
+      }
     }
-    if (row.some((value) => String(value || '').trim())) {
-      rows.push(row.map((value) => String(value || '').trim()));
-      rowNumbers.push(rowNumber);
-    }
+    if (rows.length) return { rows, rowNumbers, sheetName: sheet.path };
+    if (!firstNonEmpty) break;
   }
-  if (rows.length < 2) throw Object.assign(new Error('يجب أن يحتوي الملف على صف عناوين وصف مؤثر واحد على الأقل.'), { status: 400 });
-  return { rows, rowNumbers };
+  throw Object.assign(new Error('يجب أن يحتوي الملف على صف عناوين وصف مؤثر واحد على الأقل.'), { status: 400 });
 }
 
 function xlsxPhotoArchive(base64) {
@@ -2780,7 +2789,26 @@ function readXlsxRows(base64) {
   return readXlsxWorksheet(base64).rows;
 }
 
-function parseCsvRows(content) {
+function detectCsvDelimiter(content) {
+  let commas = 0;
+  let semicolons = 0;
+  let tabs = 0;
+  let quoted = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+    if (character === '"') {
+      if (quoted && content[index + 1] === '"') index += 1;
+      else quoted = !quoted;
+    } else if (!quoted && (character === '\n' || character === '\r')) {
+      if (commas || semicolons || tabs) break;
+    } else if (!quoted && character === ',') commas += 1;
+    else if (!quoted && character === ';') semicolons += 1;
+    else if (!quoted && character === '\t') tabs += 1;
+  }
+  return tabs > Math.max(commas, semicolons) ? '\t' : semicolons > commas ? ';' : ',';
+}
+
+function parseCsvRows(content, delimiter = detectCsvDelimiter(content)) {
   const rows = [];
   let row = [];
   let cell = '';
@@ -2802,7 +2830,7 @@ function parseCsvRows(content) {
       }
       continue;
     }
-    if (character === ',') {
+    if (character === delimiter) {
       row.push(cell);
       cell = '';
       quoteClosed = false;
@@ -2864,28 +2892,204 @@ function normalizeImportCellValue(value) {
 
 const offerImportHeaderAliases = {
   id: ['id', 'influencerid', 'recordid', 'معرفالمؤثر', 'المعرف', 'معرف', 'معرفالسجل'],
-  username: ['username', 'user', 'userhandle', 'mainusername', 'اسمالمستخدم', 'اسمحساب', 'اليوزر', 'يوزر'],
+  mainUsername: ['mainusername', 'primaryusername', 'اسمالمستخدمالرئيسي'],
+  instagramUsername: ['usernamei', 'userinstagram', 'usernameinstagram', 'instagramusername', 'instagramusernamei'],
+  tiktokUsername: ['usernamet', 'usertiktok', 'usernametiktok', 'tiktokusername', 'tiktokusename'],
+  snapchatUsername: ['usernames', 'usernamesnapchat', 'snapchatusername', 'snapchat'],
+  username: ['username', 'user', 'handle', 'userhandle', 'mainusername', 'usernamei', 'usernamet',
+    'usernames', 'usernamehandle', 'account', 'accountname', 'socialaccount', 'instagram', 'tiktok',
+    'snapchat', 'اسمالمستخدم', 'اسمالحساب', 'الحساب', 'حساب', 'اليوزر', 'اليوزرنيم', 'يوزر'],
   platform: ['platform', 'socialplatform', 'المنصة', 'منصة', 'التطبيق'],
+  appointment: ['appointment', 'appointmentdatetime', 'visitdatetime', 'scheduledatetime', 'المعاد', 'موعدالزيارة', 'تاريخووقتالموعد'],
   visitDate: ['تاريخالزيارة', 'visitdate', 'date'],
-  visitTime: ['الموعد', 'starttime', 'visittime', 'الوقت'],
+  visitTime: ['الموعد', 'starttime', 'visittime', 'time', 'الوقت'],
   visitEndTime: ['وقتالنهاية', 'endtime', 'visitendtime'],
   placeName: ['المكان', 'placename', 'locationname', 'اسمالمكان'],
   contactPhone: ['رقمالتواصل', 'contactphone', 'couriercontact'],
   mapUrl: ['اللوكيشن', 'mapurl', 'location', 'مكانالخريطة'],
+  address: ['العنوان', 'address', 'deliveryaddress'],
   nationalAddress: ['العنوانالوطني', 'nationaladdress'],
   street: ['الشارع', 'street', 'district'],
   city: ['المدينة', 'city'],
   gift: ['الهدية', 'gift', 'giftdetails']
 };
+const offerImportKnownHeaders = new Set(
+  Object.values(offerImportHeaderAliases).flat().map(normalizeImportHeader)
+);
+const offerImportUsernameHeaders = new Set(
+  offerImportHeaderAliases.username.map(normalizeImportHeader)
+);
+const offerSheetTemplateUsernames = new Set([
+  'example_username', 'exampleusername', 'your_username', 'yourusername',
+  'sample_username', 'sampleusername', 'username_here', 'usernamehere',
+  'enter_username', 'enterusername', 'test_username', 'testusername'
+]);
+
+function isOfferSheetTemplateUsername(value) {
+  const raw = offerSheetCell(value);
+  return /^example/i.test(raw) || offerSheetTemplateUsernames.has(normalizedImportUsername(raw));
+}
+
+function hasOfferSheetDetails(details) {
+  return Object.values(details).some((value) => String(value ?? '').trim());
+}
+
+function offerSheetCell(value) {
+  const text = String(value ?? '').replace(/[\u00a0\u200b\u202f\u2060\ufeff]/gu, '').trim();
+  return ['-', '–', '—'].includes(text) ? '' : text;
+}
+
+function isOfferSheetUsernameCandidate(value) {
+  const candidate = offerSheetCell(value);
+  if (!candidate || isOfferSheetTemplateUsername(candidate)
+    || offerImportKnownHeaders.has(normalizeImportHeader(candidate))) return false;
+  const isProfileUrl = /^(?:https?:\/\/)?(?:www\.)?(?:instagram\.com|tiktok\.com|snapchat\.com)\//i.test(candidate);
+  return isProfileUrl
+    ? Boolean(normalizedImportUsername(candidate)) && !/\s/u.test(candidate)
+    : /^@?[\p{L}\p{N}._-]{1,64}$/u.test(candidate);
+}
+
+function offerSheetUsernameFromRow(values, headers, usernameIndexes) {
+  const primaryIndex = usernameIndexes[0];
+  const primaryUsername = offerSheetCell(values[primaryIndex]);
+  if (primaryUsername) return { username: primaryUsername, recovered: false };
+
+  for (const index of usernameIndexes.slice(1)) {
+    const candidate = offerSheetCell(values[index]);
+    if (isOfferSheetUsernameCandidate(candidate)) return { username: candidate, recovered: true };
+  }
+  for (let index = 0; index < Math.min(headers.length, values.length); index += 1) {
+    if (offerImportKnownHeaders.has(normalizeImportHeader(headers[index]))) continue;
+    const candidate = offerSheetCell(values[index]);
+    if (isOfferSheetUsernameCandidate(candidate)) return { username: candidate, recovered: true };
+  }
+  return { username: '', recovered: false };
+}
+
+function offerSheetProfiles(record, indexedProfiles = []) {
+  const profiles = [];
+  const seen = new Set();
+  const add = (value, platform, source) => {
+    const username = normalizedImportUsername(value);
+    if (!username) return;
+    const key = `${platform}\0${username}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    profiles.push({ username, platform, source });
+  };
+  for (const field of influencerImportAccountFields) {
+    add(record[field.username], field.platform, 'canonical');
+    if (!indexedProfiles.length) {
+      for (const alias of field.aliases) add(record[alias], field.platform, 'legacy');
+    }
+  }
+  for (const profile of indexedProfiles) add(profile.normalizedUsername, profile.platform, 'indexed');
+  add(record.Main_Username, 'اليوزر الرئيسي', 'main');
+  return profiles;
+}
+
+function catalogUsernameCandidates(byUsername, username, platform = '') {
+  const allCandidates = [...(byUsername.get(username)?.values() || [])];
+  const candidatesForSource = (sources) => allCandidates.map((candidate) => ({
+    ...candidate,
+    profiles: candidate.profiles.filter((profile) =>
+      sources.includes(profile.source)
+      && profile.platform !== 'اليوزر الرئيسي'
+      && (!platform || profile.platform === platform))
+  })).filter((candidate) => candidate.profiles.length);
+  const structuredCandidates = candidatesForSource(['canonical', 'indexed']);
+  if (structuredCandidates.length) return structuredCandidates;
+  const legacyCandidates = candidatesForSource(['legacy']);
+  if (legacyCandidates.length) return legacyCandidates;
+  if (platform) return [];
+  return allCandidates.map((candidate) => ({
+    ...candidate,
+    profiles: candidate.profiles.filter((profile) => profile.source === 'main')
+  })).filter((candidate) => candidate.profiles.length);
+}
+
+function catalogImportInfluencers() {
+  const rows = database.prepare('SELECT id, record_json FROM influencers').all();
+  const profilesByInfluencer = new Map();
+  for (const profile of database.prepare(`SELECT influencer_id AS influencerId, platform,
+    normalized_username AS normalizedUsername FROM influencer_accounts`).all()) {
+    const profiles = profilesByInfluencer.get(profile.influencerId) || [];
+    profiles.push(profile);
+    profilesByInfluencer.set(profile.influencerId, profiles);
+  }
+  return rows.map((row) => {
+    const record = JSON.parse(row.record_json);
+    return {
+      id: row.id,
+      record,
+      profiles: offerSheetProfiles(record, profilesByInfluencer.get(row.id) || [])
+    };
+  });
+}
 
 function importColumnIndexes(headerRow) {
   const normalized = headerRow.map(normalizeImportHeader);
-  return Object.fromEntries(Object.entries(offerImportHeaderAliases).map(([key, aliases]) => [
+  const indexes = Object.fromEntries(Object.entries(offerImportHeaderAliases).map(([key, aliases]) => [
     key, normalized.findIndex((header) => aliases.includes(header))
   ]));
+  indexes.usernameIndexes = normalized
+    .map((header, index) => offerImportUsernameHeaders.has(header) ? index : -1)
+    .filter((index) => index >= 0);
+  return indexes;
 }
 
-function readUsernameSheetRows(fileName, fileBase64) {
+function parseCatalogAppointment(value) {
+  const input = String(value ?? '').trim();
+  const serial = input.match(/^(\d{1,5})\.(\d+)$/);
+  if (serial) {
+    const visitDate = parseImportDate(serial[1]);
+    const startTime = parseImportTime(`0.${serial[2]}`);
+    return { visitDate, startTime, valid: Boolean(visitDate && startTime) };
+  }
+  const match = input.match(/^(.+?)[ T]+(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)$/i);
+  if (!match) return { visitDate: '', startTime: '', valid: false };
+  const visitDate = parseImportDate(match[1].trim());
+  const startTime = parseImportTime(match[2].trim());
+  return { visitDate, startTime, valid: Boolean(visitDate && startTime) };
+}
+
+function catalogImportDetails(valueAt) {
+  const rawAppointment = valueAt('appointment');
+  const appointment = rawAppointment ? parseCatalogAppointment(rawAppointment) : null;
+  const rawVisitDate = valueAt('visitDate');
+  const rawStartTime = valueAt('visitTime');
+  const rawEndTime = valueAt('visitEndTime');
+  const visitDateInput = rawVisitDate || appointment?.visitDate || '';
+  const startTimeInput = rawStartTime || appointment?.startTime || '';
+  const visitDate = visitDateInput ? parseImportDate(visitDateInput) : '';
+  const startTime = startTimeInput ? parseImportTime(startTimeInput) : '';
+  const endTime = rawEndTime ? parseImportTime(rawEndTime) : '';
+  let error = '';
+  if (rawAppointment && !appointment.valid) error = 'صيغة المعاد غير صالحة؛ أدخل التاريخ والوقت معًا.';
+  else if (rawVisitDate && !parseImportDate(rawVisitDate)) error = 'تاريخ الزيارة غير صالح.';
+  else if (rawStartTime && !parseImportTime(rawStartTime)) error = 'وقت الزيارة غير صالح.';
+  else if (rawEndTime && !endTime) error = 'وقت النهاية غير صالح.';
+  else if (Boolean(visitDate) !== Boolean(startTime) || (endTime && !startTime)) {
+    error = 'أدخل التاريخ ووقت البداية معًا، أو اتركهما فارغين لإكمالهما لاحقًا.';
+  } else if (endTime && endTime <= startTime) error = 'يجب أن يكون وقت النهاية بعد وقت البداية.';
+  return {
+    error,
+    details: {
+      visitDate,
+      startTime,
+      endTime,
+      placeName: valueAt('placeName'),
+      contactPhone: valueAt('contactPhone'),
+      mapUrl: valueAt('mapUrl'),
+      nationalAddress: valueAt('address') || valueAt('nationalAddress'),
+      street: valueAt('street'),
+      city: valueAt('city'),
+      gift: valueAt('gift')
+    }
+  };
+}
+
+function readUsernameSheetRowsLegacy(fileName, fileBase64) {
   const extension = String(fileName || '').toLocaleLowerCase().split('.').pop();
   if (!['xlsx', 'csv'].includes(extension)) {
     throw Object.assign(new Error('صيغة الملف غير مدعومة؛ ارفع ملف Excel أو CSV.'), { status: 400 });
@@ -2916,24 +3120,217 @@ function readUsernameSheetRows(fileName, fileBase64) {
   }
   rows = rows.filter((row) => row.some((value) => String(value ?? '').trim()));
   if (!rows.length) throw Object.assign(new Error('ملف اليوزرات فارغ.'), { status: 400 });
-  if (rows.some((row) => row.slice(1).some((value) => String(value ?? '').trim()))) {
-    throw Object.assign(new Error('يجب أن يحتوي ملف اليوزرات على عمود واحد فقط.'), { status: 400 });
+  const headers = rows[0];
+  const normalizedHeaders = headers.map(normalizeImportHeader);
+  const recognizedHeaders = new Set(Object.values(offerImportHeaderAliases).flat().map(normalizeImportHeader));
+  const hasHeader = normalizedHeaders.some((header) => recognizedHeaders.has(header)
+    || ['usernamei', 'usernamet', 'usernames', 'instagram', 'tiktok', 'snapchat'].includes(header));
+  let indexes = null;
+  if (hasHeader) {
+    indexes = {};
+    for (const [field, aliases] of Object.entries(offerImportHeaderAliases)) {
+      const aliasSet = new Set(aliases.map(normalizeImportHeader));
+      const matches = normalizedHeaders.map((header, index) => aliasSet.has(header) ? index : -1)
+        .filter((index) => index >= 0);
+      if (matches.length > 1 && field !== 'username') {
+        throw Object.assign(new Error('يحتوي الملف على أعمدة متكررة.'), { status: 400 });
+      }
+      indexes[field] = matches[0] ?? -1;
+      if (field === 'username') indexes.usernameIndexes = matches;
+    }
+    if (indexes.username < 0) {
+      throw Object.assign(new Error('يجب أن يحتوي الملف على عمود Username أو اليوزر.'), { status: 400 });
+    }
+    rows.shift();
+  } else if (rows.some((row) => row.slice(1).some((value) => String(value ?? '').trim()))) {
+    throw Object.assign(new Error('أضف صف عناوين يتضمن Username قبل الأعمدة الإضافية.'), { status: 400 });
   }
-  const firstHeader = normalizeImportHeader(rows[0][0]);
-  const usernameHeaders = new Set([
-    ...offerImportHeaderAliases.username, 'usernamei', 'usernamet', 'usernames',
-    'instagram', 'tiktok', 'snapchat', 'mainusername'
-  ].map(normalizeImportHeader));
-  if (usernameHeaders.has(firstHeader)) rows.shift();
-  const usernames = rows.map((row) => String(row[0] ?? '').trim()).filter(Boolean);
-  if (!usernames.length) throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
-  if (usernames.length > 5000) {
+  const sheetRows = rows.map((row, index) => {
+    const valueAt = (key) => indexes && indexes[key] >= 0
+      ? offerSheetCell(row[indexes[key]])
+      : '';
+    const parsed = catalogImportDetails(valueAt);
+    const selectedUsername = indexes
+      ? offerSheetUsernameFromRow(row, headers, indexes.usernameIndexes)
+      : { username: offerSheetCell(row[0]), recovered: false };
+    return {
+      username: selectedUsername.username,
+      usernameRecovered: selectedUsername.recovered,
+      platform: valueAt('platform'),
+      details: parsed.details,
+      detailsError: parsed.error,
+      rowNumber: index + (indexes ? 2 : 1)
+    };
+  }).filter((row) => {
+    if (isOfferSheetTemplateUsername(row.username) && !hasOfferSheetDetails(row.details)
+      && !row.detailsError) return false;
+    return row.username || hasOfferSheetDetails(row.details) || row.detailsError;
+  });
+  if (!sheetRows.length) throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+  if (sheetRows.length > 5000) {
     throw Object.assign(new Error('الحد الأقصى لملف اليوزرات هو 5000 صف.'), { status: 400 });
   }
-  return usernames;
+  return sheetRows;
 }
 
-function readPublicVisitScheduleSheet(fileName, fileBase64) {
+const offerSheetIdentityKinds = [
+  ['main', new Set(offerImportHeaderAliases.mainUsername.map(normalizeImportHeader))],
+  ['Instagram', new Set([...offerImportHeaderAliases.instagramUsername, 'instagram'].map(normalizeImportHeader))],
+  ['TikTok', new Set([...offerImportHeaderAliases.tiktokUsername, 'tiktok'].map(normalizeImportHeader))],
+  ['Snapchat', new Set([...offerImportHeaderAliases.snapchatUsername, 'snapchat'].map(normalizeImportHeader))]
+];
+const offerSheetUsernameHeaders = new Set([
+  ...offerImportHeaderAliases.username,
+  ...offerImportHeaderAliases.mainUsername,
+  ...offerImportHeaderAliases.instagramUsername,
+  ...offerImportHeaderAliases.tiktokUsername,
+  ...offerImportHeaderAliases.snapchatUsername
+].map(normalizeImportHeader));
+const offerSheetHeaderNames = new Set([
+  ...offerSheetUsernameHeaders,
+  ...offerImportHeaderAliases.id
+].map(normalizeImportHeader));
+
+function excelColumnLabel(index) {
+  let number = index + 1;
+  let label = '';
+  while (number > 0) {
+    number -= 1;
+    label = String.fromCharCode(65 + (number % 26)) + label;
+    number = Math.floor(number / 26);
+  }
+  return label;
+}
+
+function usernameKindForHeader(header) {
+  const normalized = normalizeImportHeader(header);
+  return offerSheetIdentityKinds.find(([, aliases]) => aliases.has(normalized))?.[0] || '';
+}
+
+function readUsernameSheetRows(fileName, fileBase64) {
+  const extension = String(fileName || '').toLocaleLowerCase().split('.').pop();
+  if (!['xlsx', 'csv'].includes(extension)) {
+    throw Object.assign(new Error('صيغة الملف غير مدعومة؛ ارفع ملف Excel أو CSV.'), { status: 400 });
+  }
+  if (typeof fileBase64 !== 'string' || !fileBase64 || fileBase64.length > 4_500_000
+    || !/^[A-Za-z0-9+/]*={0,2}$/.test(fileBase64)) {
+    throw Object.assign(new Error('ملف اليوزرات فارغ أو يتجاوز الحجم المسموح.'), { status: 400 });
+  }
+  const bytes = Buffer.from(fileBase64, 'base64');
+  if (!bytes.length) throw Object.assign(new Error('ملف اليوزرات فارغ.'), { status: 400 });
+  if (bytes.length > 3 * 1024 * 1024) {
+    throw Object.assign(new Error('الحد الأقصى لحجم ملف اليوزرات هو 3 ميجابايت.'), { status: 400 });
+  }
+  let rows;
+  let rowNumbers;
+  if (extension === 'xlsx') {
+    try {
+      const worksheet = readXlsxWorksheet(fileBase64, { firstNonEmpty: true });
+      rows = worksheet.rows;
+      rowNumbers = worksheet.rowNumbers;
+    } catch (error) {
+      if (error.status === 400 && error.message === 'يجب أن يحتوي الملف على صف عناوين وصف مؤثر واحد على الأقل.') {
+        throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+      }
+      throw error;
+    }
+  } else {
+    let csv;
+    try { csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { throw Object.assign(new Error('تعذر قراءة CSV؛ احفظ الملف بترميز UTF-8.'), { status: 400 }); }
+    rows = parseCsvRows(csv.replace(/^\uFEFF/, ''));
+    rowNumbers = rows.map((_, index) => index + 1);
+  }
+  const meaningfulRows = rows.map((values, index) => ({
+    values, rowNumber: rowNumbers[index] || index + 1
+  })).filter(({ values }) => values.some((value) => String(value ?? '').trim()));
+  if (!meaningfulRows.length) throw Object.assign(new Error('ملف اليوزرات فارغ.'), { status: 400 });
+
+  let headerRowIndex = -1;
+  for (let index = 0; index < Math.min(meaningfulRows.length, 20); index += 1) {
+    if (meaningfulRows[index].values.some((value) =>
+      offerSheetHeaderNames.has(normalizeImportHeader(value)))) {
+      headerRowIndex = index;
+      break;
+    }
+  }
+  const hasHeader = headerRowIndex >= 0;
+  const headers = hasHeader ? meaningfulRows[headerRowIndex].values : [];
+  const normalizedHeaders = headers.map(normalizeImportHeader);
+  const indexes = Object.fromEntries(Object.entries(offerImportHeaderAliases).map(([field, aliases]) => [
+    field, normalizedHeaders.findIndex((header) =>
+      aliases.some((alias) => normalizeImportHeader(alias) === header))
+  ]));
+  const usernameIndexes = hasHeader
+    ? normalizedHeaders.map((header, index) => offerSheetUsernameHeaders.has(header) ? index : -1)
+      .filter((index) => index >= 0)
+    : [];
+  let usernameColumnIndex = usernameIndexes[0] ?? -1;
+  if (usernameColumnIndex < 0) {
+    const columnCount = Math.max(...meaningfulRows.map(({ values }) => values.length));
+    const scores = Array.from({ length: columnCount }, (_, column) => meaningfulRows
+      .filter(({ values }) => isOfferSheetUsernameCandidate(values[column])).length);
+    usernameColumnIndex = scores.indexOf(Math.max(...scores));
+    if (usernameColumnIndex < 0 || !scores[usernameColumnIndex]) {
+      const firstRow = meaningfulRows.find(({ values }) =>
+        values.some((value) => String(value ?? '').trim()))?.values || [];
+      usernameColumnIndex = firstRow.findIndex((value) => String(value ?? '').trim());
+    }
+  }
+  const ignoredColumns = hasHeader
+    ? headers.map((header, index) => ({
+      header: offerSheetCell(header),
+      recognized: Object.values(offerImportHeaderAliases).some((aliases) =>
+        aliases.some((alias) => normalizeImportHeader(alias) === normalizedHeaders[index]))
+    })).filter((column) => column.header && !column.recognized).map((column) => column.header)
+    : [];
+  const sourceRows = meaningfulRows.slice(hasHeader ? headerRowIndex + 1 : 0);
+  const sheetRows = sourceRows.map(({ values, rowNumber }) => {
+    const valueAt = (key) => indexes[key] < 0 ? '' : offerSheetCell(values[indexes[key]]);
+    const parsed = catalogImportDetails(valueAt);
+    const identityValues = [];
+    if (hasHeader) {
+      for (const index of usernameIndexes) {
+        const username = offerSheetCell(values[index]);
+        if (!username) continue;
+        const kind = usernameKindForHeader(headers[index]);
+        identityValues.push({
+          username, kind, columnIndex: index,
+          platform: kind === 'main' ? '' : kind || normalizeImportPlatform(valueAt('platform'))
+        });
+      }
+    } else {
+      const username = offerSheetCell(values[usernameColumnIndex]);
+      if (username) identityValues.push({ username, kind: '', platform: '' });
+    }
+    const username = identityValues[0]?.username || '';
+    if (isOfferSheetTemplateUsername(username)) return null;
+    return {
+      sourceId: valueAt('id'),
+      username,
+      originalUsername: username,
+      identityValues,
+      usernameRecovered: identityValues.length > 1
+        || Boolean(identityValues[0] && identityValues[0].columnIndex !== usernameColumnIndex),
+      platform: valueAt('platform'),
+      details: parsed.details,
+      detailsError: parsed.error,
+      rowNumber
+    };
+  }).filter((row) => row && (row.username || row.sourceId
+    || hasOfferSheetDetails(row.details) || row.detailsError));
+  if (!sheetRows.length) throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+  if (sheetRows.length > 5000) {
+    throw Object.assign(new Error('الحد الأقصى لملف اليوزرات هو 5000 صف.'), { status: 400 });
+  }
+  return {
+    rows: sheetRows,
+    usernameColumn: excelColumnLabel(usernameColumnIndex),
+    ignoredColumns
+  };
+}
+
+function readPublicVisitScheduleSheetLegacy(fileName, fileBase64) {
   const extension = String(fileName || '').toLocaleLowerCase().split('.').pop();
   if (!['xlsx', 'csv'].includes(extension)) {
     throw Object.assign(new Error('صيغة الملف غير مدعومة؛ ارفع ملف Excel أو CSV.'), { status: 400 });
@@ -3005,6 +3402,28 @@ function readPublicVisitScheduleSheet(fileName, fileBase64) {
     else if (endTime && endTime <= startTime) error = 'يجب أن يكون وقت النهاية بعد وقت البداية.';
     return { ...row, date: date || '', startTime: startTime || '', endTime: endTime || '', error };
   });
+}
+
+function readPublicVisitScheduleSheet(fileName, fileBase64) {
+  let parsed;
+  try { parsed = readUsernameSheetRows(fileName, fileBase64); }
+  catch (error) {
+    if (error.status === 400 && /ملف اليوزرات فارغ/.test(error.message)) {
+      throw Object.assign(new Error('ملف الزيارات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+    }
+    throw error;
+  }
+  return {
+    rows: parsed.rows.map((row) => ({
+      ...row,
+      date: row.details.visitDate,
+      startTime: row.details.startTime,
+      endTime: row.details.endTime,
+      error: row.detailsError || (!row.username ? 'أدخل يوزر المؤثر.' : '')
+    })),
+    usernameColumn: parsed.usernameColumn,
+    ignoredColumns: parsed.ignoredColumns
+  };
 }
 
 function normalizeImportPlatform(value) {
@@ -3140,6 +3559,10 @@ function normalizeInfluencerImportRows(rows) {
       const value = normalizeImportCellValue(rawValue);
       const header = normalizeImportHeader(cleanHeader);
       if (header === 'campaignref') continue;
+      if (influencerImportIdHeaders.has(header)) {
+        output['Sheet Influencer ID'] = value;
+        continue;
+      }
       const canonical = influencerImportHeaderMap.get(header);
       if (canonical) output[canonical] = value;
       else {
@@ -3250,11 +3673,13 @@ function planLegacyAccountAliasNormalization(rows) {
 function hasImportIdentity(record) {
   return Boolean(normalizePhone(record || {})
     || influencerImportAccountFields.some((field) =>
-      influencerImportAccountValues(record, field).length));
+      influencerImportAccountValues(record, field).length)
+    || importInfluencerReference(record).type !== 'none');
 }
 
 function normalizedImportRecord(input) {
   const record = normalizePlatformUsernameFields(normalizeRecord({ ...input }));
+  if (String(record.Date || '').trim()) record.Date = parseInfluencerImportDate(record.Date) || String(record.Date).trim();
   for (const field of influencerImportAccountFields) {
     const rawFollowers = String(record[field.followers] ?? '').trim();
     if (rawFollowers) {
@@ -3338,7 +3763,7 @@ const influencerImportReviewReasons = new Set([
   'account-match-needs-review', 'identity-conflict', 'ambiguous-existing-account', 'ambiguous-phone-match',
   'phone-match-needs-review', 'phone-account-mismatch',
   'phone-number-changed-needs-review', 'archived-match-needs-restore',
-  'duplicate-account-in-file', 'duplicate-phone-in-file'
+  'duplicate-account-in-file', 'duplicate-phone-in-file', 'invalid-record-id', 'unknown-record-id'
 ]);
 
 function findDuplicateImportRows(rows) {
@@ -3893,6 +4318,16 @@ function importImageId(row) {
   return /^[a-f0-9]{32}$/.test(id) ? id : '';
 }
 
+function importInfluencerReference(row) {
+  const aliases = new Set(['id', 'influencerid', 'recordid', 'sheetinfluencerid', 'معرفالمؤثر', 'المعرف', 'معرف', 'معرفالسجل']);
+  const entry = Object.entries(row || {}).find(([key]) => aliases.has(normalizeImportHeader(key)));
+  const value = String(entry?.[1] ?? '').trim();
+  if (/^[a-f0-9]{32}$/i.test(value)) return { type: 'system-id', value: value.toLowerCase() };
+  if (/^\d+$/.test(value)) return { type: 'sheet-number', value };
+  if (value) return { type: 'invalid', value };
+  return { type: 'none', value: '' };
+}
+
 function importImageAccountKeys(row) {
   const entries = [];
   for (const field of influencerImportAccountFields) {
@@ -3965,6 +4400,9 @@ function previewProfileImageImport(rows, imageArchiveBase64) {
       else if (identity.platform) rowIndexes = rowKeys.get(`${identity.platform}\0${identity.username}`) || [];
       else rowIndexes = [...new Set([...rowKeys].filter(([key]) => key.endsWith(`\0${identity.username}`))
         .flatMap(([, indexes]) => indexes))];
+      if (identity.id && !rowIndexes.length) {
+        rowIndexes = rowTargetIds.map((targetId, index) => targetId === identity.id ? index : -1).filter((index) => index >= 0);
+      }
       rowIndexes = [...new Set(rowIndexes)];
       if (identity.id && !rowIndexes.some((index) => importImageId(rows[index]) === identity.id)) {
         report.issues.push({ fileName: file.fileName, reason: 'image-id-conflict' });
@@ -4017,9 +4455,23 @@ async function importProfileImages(rows, rowTargetIds, imageArchiveBase64) {
     if (url) {
       const targetId = rowTargetIds[index] || '';
       const declaredId = importImageId(row);
+      let identityError = declaredId && declaredId !== targetId ? 'image-id-conflict' : '';
+      if (declaredId && !identityError) {
+        const declaredStored = database.prepare('SELECT record_json FROM influencers WHERE id = ?').get(declaredId);
+        if (declaredStored) {
+          const targetRecord = JSON.parse(declaredStored.record_json || '{}');
+          const rowAccounts = importImageAccountKeys(row);
+          const targetUsernames = new Set(accountKeys(targetRecord)
+            .map(([key]) => normalizedImportUsername(String(key).split('\0')[1] || key)));
+          if (rowAccounts.length && !rowAccounts.some((key) =>
+            targetUsernames.has(normalizedImportUsername(key.username)))) {
+            identityError = 'image-id-conflict';
+          }
+        }
+      }
       candidates.push({
-        row: importIssueRow(row, index), targetId, url,
-        ...(declaredId && declaredId !== targetId ? { identityError: 'image-id-conflict' } : {})
+        row: importIssueRow(row, index), sourceRow: row, targetId, url, declaredId,
+        ...(identityError ? { identityError } : {})
       });
     }
   }
@@ -4054,7 +4506,10 @@ async function importProfileImages(rows, rowTargetIds, imageArchiveBase64) {
       else if (identity.platform) rowIndexes = rowKeys.get(`${identity.platform}\0${identity.username}`) || [];
       else rowIndexes = [...new Set([...rowKeys].filter(([key]) => key.endsWith(`\0${identity.username}`))
         .flatMap(([, indexes]) => indexes))];
-      const targetIds = [...new Set(rowIndexes.map((index) => rowTargetIds[index]).filter(Boolean))];
+      let targetIds = [...new Set(rowIndexes.map((index) => rowTargetIds[index]).filter(Boolean))];
+      if (identity.id && database.prepare('SELECT 1 FROM influencers WHERE id = ?').get(identity.id)) {
+        targetIds = [identity.id];
+      }
       if (identity.id && !targetIds.includes(identity.id)) {
         report.failed += 1;
         report.issues.push({ fileName: file.fileName, reason: 'image-id-conflict' });
@@ -4107,7 +4562,24 @@ async function importProfileImages(rows, rowTargetIds, imageArchiveBase64) {
   const processCandidate = async (candidate) => {
     try {
       if (candidate.identityError) throw new Error(candidate.identityError);
+      if (candidate.declaredId && !candidate.targetId) throw new Error('image-id-conflict');
       if (!candidate.targetId) throw new Error('row-not-imported');
+      if (candidate.declaredId && candidate.declaredId !== candidate.targetId) {
+        throw new Error('image-id-conflict');
+      }
+      if (candidate.declaredId) {
+        const declaredStored = database.prepare('SELECT record_json FROM influencers WHERE id = ?').get(candidate.declaredId);
+        if (declaredStored) {
+          const targetRecord = JSON.parse(declaredStored.record_json || '{}');
+          const rowAccounts = importImageAccountKeys(candidate.sourceRow || {});
+          const targetUsernames = new Set(accountKeys(targetRecord)
+            .map(([key]) => normalizedImportUsername(String(key).split('\0')[1] || key)));
+          if (rowAccounts.length && !rowAccounts.some((key) =>
+            targetUsernames.has(normalizedImportUsername(key.username)))) {
+            throw new Error('image-id-conflict');
+          }
+        }
+      }
       const image = candidate.buffer || await fetchProfileImage(candidate.url);
       const mimeType = profileImageMime(image);
       const extension = profileImageMimeTypes.get(mimeType);
@@ -4186,11 +4658,40 @@ function parseImportDate(value) {
       ? date.toISOString().slice(0, 10) : '';
   }
   match = input.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
-  if (match) {
-    // Day-first interpretation is standard for the Arabic locale.
-    return parseImportDate(`${match[3]}-${match[2]}-${match[1]}`);
-  }
+  if (match) return parseImportDate(`${match[3]}-${match[2]}-${match[1]}`);
   return '';
+}
+function parseInfluencerImportDate(value) {
+  const input = String(value ?? '').trim();
+  const match = input.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+  if (!match) return parseImportDate(input);
+  const [, month, day, year] = match;
+  const monthNumber = Number(month);
+  const dayNumber = Number(day);
+  if (monthNumber < 1 || monthNumber > 12 || dayNumber < 1 || dayNumber > 31) return '';
+  const date = new Date(Date.UTC(Number(year), monthNumber - 1, dayNumber));
+  const formatted = `${year}-${String(monthNumber).padStart(2, '0')}-${String(dayNumber).padStart(2, '0')}`;
+  return date.toISOString().slice(0, 10) === formatted ? formatted : '';
+}
+function ambiguousImportDateWarnings(rows) {
+  const warnings = [];
+  for (const [index, row] of rows.entries()) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const entry = Object.entries(row).find(([key]) => normalizeImportHeader(key) === 'date');
+    const value = String(entry?.[1] ?? '').trim();
+    const match = value.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+    if (!match || Number(match[1]) > 12 || Number(match[2]) > 12) continue;
+    const interpreted = parseInfluencerImportDate(value);
+    if (!interpreted) continue;
+    warnings.push({
+      row: importIssueRow(row, index),
+      reason: 'ambiguous-date-mm-dd',
+      field: entry[0],
+      value,
+      interpretedAs: interpreted
+    });
+  }
+  return warnings;
 }
 function followerImportUpdateDate(row) {
   const entry = Object.entries(row || {}).find(([key]) =>
@@ -4352,60 +4853,84 @@ function matchCatalogImportRows(rows, catalogId = '') {
   if (indexes.id < 0 && indexes.username < 0) {
     throw Object.assign(new Error('يجب أن يحتوي الملف على عمود «Username» أو «Influencer ID».'), { status: 400 });
   }
-  const records = database.prepare('SELECT id, record_json FROM influencers').all().map((row) => ({
-    id: row.id,
-    record: JSON.parse(row.record_json)
-  }));
+  const records = catalogImportInfluencers();
   const byId = new Map(records.map((item) => [item.id.toLowerCase(), item]));
-  const usernameField = { Instagram: 'Username I', TikTok: 'Username T', Snapchat: 'Username' };
-  const byAccount = new Map();
   const byUsername = new Map();
   for (const item of records) {
-    for (const [platform, field] of Object.entries(usernameField)) {
-      const username = normalizedImportUsername(item.record[field]);
-      if (!username) continue;
-      const key = `${platform}\0${username}`;
-      const matches = byAccount.get(key) || [];
-      matches.push({ ...item, platform, username });
-      byAccount.set(key, matches);
-      const usernameMatches = byUsername.get(username) || [];
-      usernameMatches.push({ ...item, platform, username });
-      byUsername.set(username, usernameMatches);
+    for (const profile of item.profiles) {
+      const usernameMatches = byUsername.get(profile.username) || new Map();
+      const candidate = usernameMatches.get(item.id) || { ...item, profiles: [] };
+      if (!candidate.profiles.some((existing) =>
+        existing.platform === profile.platform && existing.username === profile.username)) {
+        candidate.profiles.push(profile);
+      }
+      usernameMatches.set(item.id, candidate);
+      byUsername.set(profile.username, usernameMatches);
     }
   }
   const existingIds = new Set(catalogId
     ? database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?').all(catalogId).map((row) => row.influencer_id)
     : []);
   const seen = new Set();
-  return rows.slice(1).map((values, index) => {
-    const valueAt = (key) => indexes[key] < 0 ? '' : String(values[indexes[key]] || '').trim();
+  const mappedRows = rows.slice(1).map((values, index) => {
+    const valueAt = (key) => indexes[key] < 0 ? '' : offerSheetCell(values[indexes[key]]);
+    const parsedDetails = catalogImportDetails(valueAt);
     const sourceId = valueAt('id').toLowerCase();
-    const username = valueAt('username').replace(/^@/, '');
+    const selectedUsername = indexes.usernameIndexes.length
+      ? offerSheetUsernameFromRow(values, rows[0], indexes.usernameIndexes)
+      : { username: '', recovered: false };
+    const username = selectedUsername.username;
+    const normalizedUsername = normalizedImportUsername(username);
     const platform = normalizeImportPlatform(valueAt('platform'));
     let match = null;
+    let candidates = [];
     let status = 'unmatched';
     let reason = '';
     let candidateAccounts = [];
-    if (sourceId) {
-      match = /^[a-f0-9]{32}$/.test(sourceId) ? byId.get(sourceId) : null;
-      if (!match) reason = 'المعرّف الثابت غير مطابق لأي سجل.';
+    if (!sourceId && !parsedDetails.error && (isOfferSheetTemplateUsername(username)
+      || (!username && !hasOfferSheetDetails(parsedDetails.details)))
+      && !hasOfferSheetDetails(parsedDetails.details)) return null;
+    if (parsedDetails.error) {
+      status = 'invalid';
+      reason = parsedDetails.error;
+    } else if (sourceId) {
+      const recordMatch = /^[a-f0-9]{32}$/.test(sourceId) ? byId.get(sourceId) : null;
+      if (recordMatch) {
+        const preferredProfile = recordMatch.profiles.find((profile) => profile.platform !== 'اليوزر الرئيسي')
+          || recordMatch.profiles[0];
+        match = {
+          ...recordMatch,
+          username: preferredProfile?.username || '',
+          platform: preferredProfile?.platform || ''
+        };
+      } else reason = 'المعرّف الثابت غير مطابق لأي سجل.';
     } else if (!username) {
       status = 'invalid';
       reason = 'اسم المستخدم غير موجود.';
+    } else if (!normalizedUsername) {
+      status = 'invalid';
+      reason = 'صيغة اسم المستخدم غير صالحة.';
     } else {
-      const matches = platform
-        ? byAccount.get(`${platform}\0${normalizedImportUsername(username)}`) || []
-        : byUsername.get(normalizedImportUsername(username)) || [];
-      const uniqueMatches = [...new Map(matches.map((item) => [`${item.id}\0${item.platform}`, item])).values()];
-      match = uniqueMatches.length === 1 ? uniqueMatches[0] : null;
-      if (uniqueMatches.length > 1) {
+      candidates = catalogUsernameCandidates(byUsername, normalizedUsername, platform);
+      if (candidates.length === 1) {
+        const candidate = candidates[0];
+        const preferredProfile = candidate.profiles.find((profile) => profile.platform !== 'اليوزر الرئيسي')
+          || candidate.profiles[0];
+        match = {
+          ...candidate,
+          username: preferredProfile?.username || normalizedUsername,
+          platform: preferredProfile?.platform || ''
+        };
+      } else if (candidates.length > 1) {
         status = 'invalid';
         reason = 'اسم المستخدم مرتبط بأكثر من منصة أو سجل؛ يلزم اختياره يدويًا.';
-        candidateAccounts = uniqueMatches.map((item) => ({
-          name: String(item.record.Name || ''),
-          username: item.username,
-          platform: item.platform
-        }));
+        candidateAccounts = candidates.flatMap((candidate) => candidate.profiles
+          .filter((profile) => profile.platform !== 'اليوزر الرئيسي')
+          .map((profile) => ({
+            name: String(candidate.record.Name || ''),
+            username: profile.username,
+            platform: profile.platform
+          })));
       }
       else if (!match) reason = 'لم يُعثر على اسم المستخدم في المنصة المحددة.';
     }
@@ -4425,51 +4950,35 @@ function matchCatalogImportRows(rows, catalogId = '') {
     }
     return {
       rowNumber: index + 2, influencerId: match?.id || '', name: match?.record.Name || '',
-      username: username || match?.username || match?.record.Main_Username || '',
+      username: normalizedUsername || username || match?.username || match?.record.Main_Username || '',
+      usernameRecovered: selectedUsername.recovered,
       platform: platform || match?.platform || match?.record['Best Platform'] || '',
       candidateAccounts,
-      details: {
-        visitDate: valueAt('visitDate'),
-        startTime: valueAt('visitTime'),
-        endTime: valueAt('visitEndTime'),
-        placeName: valueAt('placeName'),
-        contactPhone: valueAt('contactPhone'),
-        mapUrl: valueAt('mapUrl'),
-        nationalAddress: valueAt('nationalAddress'),
-        street: valueAt('street'),
-        city: valueAt('city'),
-        gift: valueAt('gift')
-      },
+      details: parsedDetails.details,
       status, reason
     };
-  });
+  }).filter(Boolean);
+  if (!mappedRows.length) {
+    throw Object.assign(new Error('ملف اليوزرات فارغ؛ أضف يوزرًا واحدًا على الأقل.'), { status: 400 });
+  }
+  return mappedRows;
 }
 
 function matchCatalogUsernameRows(usernames, catalogId = '') {
-  const usernameFields = [
-    ['Main_Username', 'اليوزر الرئيسي'],
-    ['Username I', 'Instagram'],
-    ['Username T', 'TikTok'],
-    ['Username', 'Snapchat']
-  ];
-  const records = database.prepare('SELECT id, record_json FROM influencers').all().map((row) => ({
-    id: row.id,
-    record: JSON.parse(row.record_json)
-  }));
+  const records = catalogImportInfluencers();
   const byUsername = new Map();
   for (const item of records) {
-    for (const [field, platform] of usernameFields) {
-      const username = normalizedImportUsername(item.record[field]);
-      if (!username) continue;
-      const matches = byUsername.get(username) || new Map();
+    for (const profile of item.profiles) {
+      const matches = byUsername.get(profile.username) || new Map();
       const match = matches.get(item.id) || {
         id: item.id, name: String(item.record.Name || ''), profiles: []
       };
-      if (!match.profiles.some((profile) => profile.platform === platform)) {
-        match.profiles.push({ platform, username });
+      if (!match.profiles.some((existing) =>
+        existing.platform === profile.platform && existing.username === profile.username)) {
+        match.profiles.push(profile);
       }
       matches.set(item.id, match);
-      byUsername.set(username, matches);
+      byUsername.set(profile.username, matches);
     }
   }
   const existingIds = new Set(catalogId
@@ -4478,13 +4987,27 @@ function matchCatalogUsernameRows(usernames, catalogId = '') {
     : []);
   const seenUsernames = new Set();
   const seenInfluencers = new Set();
-  return usernames.map((original, index) => {
+  return usernames.map((input, index) => {
+    const sheetRow = typeof input === 'string'
+      ? { username: input, platform: '', details: {}, detailsError: '', rowNumber: index + 1 }
+      : input;
+    const original = sheetRow.username || '';
     const username = normalizedImportUsername(original);
-    const matches = [...(byUsername.get(username)?.values() || [])];
+    const platform = normalizeImportPlatform(sheetRow.platform);
+    const matches = catalogUsernameCandidates(byUsername, username, platform);
+    const parsedDetails = catalogImportDetails(() => '');
+    const details = sheetRow.details || parsedDetails.details;
+    const detailsError = sheetRow.detailsError || parsedDetails.error;
     let status = 'unmatched';
     let reason = 'لم يتم العثور على اليوزر في قاعدة البيانات.';
     let influencerId = '';
-    if (seenUsernames.has(username)) {
+    if (!username) {
+      status = 'invalid';
+      reason = 'أدخل يوزر المؤثر.';
+    } else if (detailsError) {
+      status = 'invalid';
+      reason = detailsError;
+    } else if (seenUsernames.has(username)) {
       status = 'duplicate';
       reason = 'هذا اليوزر مكرر في الملف.';
     } else if (matches.length > 1) {
@@ -4505,12 +5028,13 @@ function matchCatalogUsernameRows(usernames, catalogId = '') {
       }
       seenInfluencers.add(match.id);
     }
-    seenUsernames.add(username);
+    if (username) seenUsernames.add(username);
     const match = matches.length === 1 ? matches[0] : null;
     return {
-      rowNumber: index + 1,
+      rowNumber: sheetRow.rowNumber || index + 1,
       originalUsername: original,
       username,
+      usernameRecovered: sheetRow.usernameRecovered === true,
       influencerId: status === 'matched' ? influencerId : '',
       name: match?.name || '',
       platform: match?.profiles.map((profile) => profile.platform).join(' · ') || '',
@@ -4519,12 +5043,225 @@ function matchCatalogUsernameRows(usernames, catalogId = '') {
         username: profile.username,
         platform: profile.platform
       }))).slice(0, 20),
+      details,
       status, reason
     };
   });
 }
 
-function matchPublicVisitScheduleRows(rows, scheduleId) {
+function catalogIdentityIndexes(records) {
+  const byId = new Map(records.map((item) => [item.id.toLowerCase(), item]));
+  const byUsername = new Map();
+  for (const item of records) {
+    for (const profile of item.profiles) {
+      const matches = byUsername.get(profile.username) || new Map();
+      const candidate = matches.get(item.id) || { ...item, profiles: [] };
+      if (!candidate.profiles.some((existing) =>
+        existing.platform === profile.platform && existing.username === profile.username
+          && existing.source === profile.source)) candidate.profiles.push(profile);
+      matches.set(item.id, candidate);
+      byUsername.set(profile.username, matches);
+    }
+  }
+  return { byId, byUsername };
+}
+
+function catalogIdentityCandidates(index, identity) {
+  const username = normalizedImportUsername(identity.username);
+  if (!username) return [];
+  const candidates = [...(index.byUsername.get(username)?.values() || [])];
+  if (identity.kind === 'main') {
+    return candidates.map((candidate) => ({
+      ...candidate,
+      profiles: candidate.profiles.filter((profile) => profile.source === 'main')
+    })).filter((candidate) => candidate.profiles.length);
+  }
+  const platform = normalizeImportPlatform(identity.platform);
+  if (platform) return catalogUsernameCandidates(index.byUsername, username, platform);
+
+  const socialCandidates = catalogUsernameCandidates(index.byUsername, username);
+  const mainCandidates = candidates.map((candidate) => ({
+    ...candidate,
+    profiles: candidate.profiles.filter((profile) => profile.source === 'main')
+  })).filter((candidate) => candidate.profiles.length);
+  const merged = new Map();
+  for (const candidate of [...socialCandidates, ...mainCandidates]) {
+    const current = merged.get(candidate.id) || { ...candidate, profiles: [] };
+    for (const profile of candidate.profiles) {
+      if (!current.profiles.some((existing) => existing.platform === profile.platform
+        && existing.username === profile.username && existing.source === profile.source)) {
+        current.profiles.push(profile);
+      }
+    }
+    merged.set(candidate.id, current);
+  }
+  return [...merged.values()];
+}
+
+function resolveCatalogUploadIdentity(row, index) {
+  const identityValues = row.identityValues?.length
+    ? row.identityValues
+    : row.username ? [{ username: row.username, kind: '', platform: row.platform || '' }] : [];
+  const candidatesById = new Map();
+  let unresolvedIdentity = false;
+  for (const identity of identityValues) {
+    const candidates = catalogIdentityCandidates(index, identity);
+    if (!candidates.length) unresolvedIdentity = true;
+    for (const candidate of candidates) {
+      const current = candidatesById.get(candidate.id) || { ...candidate, profiles: [] };
+      for (const profile of candidate.profiles) {
+        if (!current.profiles.some((existing) => existing.platform === profile.platform
+          && existing.username === profile.username && existing.source === profile.source)) {
+          current.profiles.push(profile);
+        }
+      }
+      candidatesById.set(candidate.id, current);
+    }
+  }
+
+  let sourceIdMatch = null;
+  const sourceId = String(row.sourceId || '').trim().toLowerCase();
+  if (sourceId) {
+    sourceIdMatch = /^[a-f0-9]{32}$/.test(sourceId) ? index.byId.get(sourceId) || null : null;
+    if (!sourceIdMatch) unresolvedIdentity = true;
+    else candidatesById.set(sourceIdMatch.id, sourceIdMatch);
+  }
+  const candidates = [...candidatesById.values()];
+  const conflicting = candidates.length > 1 || (candidates.length === 1 && unresolvedIdentity);
+  const normalizedIdentities = new Set(identityValues
+    .map((identity) => normalizedImportUsername(identity.username))
+    .filter(Boolean));
+  const canAutoResolve = candidates.length > 1 && !unresolvedIdentity && !sourceId
+    && normalizedIdentities.size === 1;
+  return {
+    candidates,
+    conflicting,
+    canAutoResolve,
+    hasIdentity: Boolean(sourceId || identityValues.length)
+  };
+}
+
+function catalogUploadCandidateScore(candidate, identityValues) {
+  const record = candidate.record || {};
+  const usernames = new Set(identityValues
+    .map((identity) => normalizedImportUsername(identity.username))
+    .filter(Boolean));
+  const exactMainUsername = usernames.has(normalizedImportUsername(record.Main_Username));
+  const explicitPlatformMatch = candidate.profiles.some((profile) =>
+    profile.source !== 'main' && identityValues.some((identity) =>
+      normalizeImportPlatform(identity.platform) === normalizeImportPlatform(profile.platform)
+      && normalizedImportUsername(identity.username) === profile.username));
+  const socialAccountCount = influencerImportAccountFields.filter((field) =>
+    [field.username, ...field.aliases]
+      .some((key) => normalizedImportUsername(record[key]))).length;
+  const followerCount = influencerImportAccountFields.reduce((total, field) =>
+    total + (parseImportedFollowerCount(record[field.followers]) || 0), 0);
+  const bestPlatform = normalizeImportPlatform(record['Best Platform']);
+  const socialPlatformCount = new Set(candidate.profiles
+    .map((profile) => normalizeImportPlatform(profile.platform))
+    .filter(Boolean)).size;
+  const completeFieldCount = Object.entries(record).filter(([key, value]) =>
+    !/(?:photo|image|avatar|base64)/i.test(key)
+      && ['string', 'number', 'boolean'].includes(typeof value)
+      && String(value).trim()).length;
+  return [
+    Number(exactMainUsername),
+    Number(explicitPlatformMatch),
+    Number(Boolean(bestPlatform)),
+    socialAccountCount,
+    socialPlatformCount,
+    followerCount,
+    completeFieldCount
+  ];
+}
+
+function selectCatalogUploadCandidate(candidates, identityValues) {
+  return [...candidates].sort((left, right) => {
+    const leftScore = catalogUploadCandidateScore(left, identityValues);
+    const rightScore = catalogUploadCandidateScore(right, identityValues);
+    for (let index = 0; index < leftScore.length; index += 1) {
+      if (leftScore[index] !== rightScore[index]) return rightScore[index] - leftScore[index];
+    }
+    return 0;
+  })[0] || null;
+}
+
+function matchCatalogUploadRows(sheet, catalogId = '') {
+  const records = catalogImportInfluencers();
+  const indexes = catalogIdentityIndexes(records);
+  const existingIds = new Set(catalogId
+    ? database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?')
+      .all(catalogId).map((row) => row.influencer_id)
+    : []);
+  const seenInfluencerIds = new Set();
+  const rows = sheet.rows.map((row) => {
+    const details = row.details || catalogImportDetails(() => '').details;
+    const identity = resolveCatalogUploadIdentity(row, indexes);
+    const candidates = identity.candidates;
+    const autoSelected = identity.canAutoResolve
+      ? selectCatalogUploadCandidate(candidates, row.identityValues || []) : null;
+    const match = candidates.length === 1 && !identity.conflicting
+      ? candidates[0] : autoSelected;
+    let status = 'unmatched';
+    let reason = 'غير متاح في الداتا حاليًا: لم يُعثر على هذا اليوزر في قاعدة البيانات عبر Main_Username أو الحسابات الاجتماعية المسجلة؛ لم يُضف أي مؤثر جديد. تحقّق من الكتابة أو أضف المؤثر من شاشة قاعدة البيانات أولًا.';
+    if (identity.conflicting) {
+      status = 'ambiguous';
+      reason = autoSelected
+        ? `يوجد أكثر من سجل لهذا اليوزر؛ رُشّح «${autoSelected.record.Name || autoSelected.id}» تلقائيًا بحسب تطابق Main_Username والمنصة واكتمال الحسابات والمتابعين. يمكنك اختيار سجل بديل قبل الإضافة.`
+        : 'تختلف معرّفات الصف أو يطابق اليوزر أكثر من مؤثر؛ راجع الحسابات يدويًا ولا تعتمد المطابقة تلقائيًا.';
+    } else if (!identity.hasIdentity) {
+      status = 'invalid';
+      reason = 'لم يُقرأ يوزر أو رقم داخلي من الصف؛ ضع اليوزر تحت عنوان Username أو في عمود البيانات.';
+    } else if (!match) {
+      status = 'unmatched';
+    } else if (seenInfluencerIds.has(match.id)) {
+      status = 'duplicate';
+      reason = 'المؤثر نفسه مكرر في الملف؛ أُبقي أول صف مطابق فقط.';
+    } else if (existingIds.has(match.id)) {
+      status = 'already-in-offer';
+      reason = row.detailsError || 'المؤثر موجود بالفعل في هذا العرض.';
+    } else if (row.detailsError) {
+      status = 'invalid';
+      reason = row.detailsError;
+    } else {
+      status = 'matched';
+      reason = '';
+    }
+    if (match) seenInfluencerIds.add(match.id);
+    const displayUsername = row.username || row.identityValues?.[0]?.username || '';
+    const normalizedUsername = normalizedImportUsername(displayUsername);
+    return {
+      rowNumber: row.rowNumber,
+      originalUsername: displayUsername,
+      username: normalizedUsername || displayUsername,
+      usernameRecovered: row.usernameRecovered === true,
+      influencerId: match && (['matched', 'already-in-offer', 'invalid'].includes(status)
+        || (status === 'ambiguous' && autoSelected)) ? match.id : '',
+      name: match?.record?.Name || '',
+      platform: row.platform || [...new Set(candidates.flatMap((candidate) =>
+        candidate.profiles.map((profile) => profile.platform)))].join(' · ')
+        || match?.record?.['Best Platform'] || '',
+      candidateAccounts: [...candidates]
+        .sort((left, right) => left.id === autoSelected?.id ? -1 : right.id === autoSelected?.id ? 1 : 0)
+        .flatMap((candidate) => candidate.profiles.map((profile) => ({
+        candidateId: candidate.id,
+        name: String(candidate.record.Name || ''),
+        username: profile.username,
+        platform: profile.platform
+      }))).slice(0, 20),
+      resolvedInfluencerId: autoSelected?.id || '',
+      autoSelectedInfluencerId: autoSelected?.id || '',
+      resolvedInfluencerName: autoSelected?.record.Name || '',
+      resolutionSource: autoSelected ? 'automatic' : '',
+      details,
+      status,
+      reason
+    };
+  });
+  return { rows, usernameColumn: sheet.usernameColumn, ignoredColumns: sheet.ignoredColumns };
+}
+
+function matchPublicVisitScheduleRowsLegacy(rows, scheduleId) {
   const usernameFields = ['Main_Username', 'Username I', 'Username T', 'Username', ...influencerImportAccountFields.flatMap((field) => field.aliases)];
   const records = database.prepare('SELECT id, record_json AS recordJson FROM influencers WHERE archived_at IS NULL').all()
     .map((row) => ({ id: row.id, record: JSON.parse(row.recordJson || '{}') }));
@@ -4596,6 +5333,65 @@ function matchPublicVisitScheduleRows(rows, scheduleId) {
   return mappedRows;
 }
 
+function matchPublicVisitScheduleRows(rows, scheduleId) {
+  const records = database.prepare(`SELECT id, record_json AS recordJson FROM influencers
+    WHERE archived_at IS NULL`).all().map((row) => ({
+    id: row.id, record: JSON.parse(row.recordJson || '{}')
+  }));
+  const profilesByInfluencer = new Map();
+  for (const profile of database.prepare(`SELECT influencer_id AS influencerId, platform,
+    normalized_username AS normalizedUsername FROM influencer_accounts`).all()) {
+    const profiles = profilesByInfluencer.get(profile.influencerId) || [];
+    profiles.push(profile);
+    profilesByInfluencer.set(profile.influencerId, profiles);
+  }
+  const indexedRecords = records.map((item) => ({
+    ...item, profiles: offerSheetProfiles(item.record, profilesByInfluencer.get(item.id) || [])
+  }));
+  const indexes = catalogIdentityIndexes(indexedRecords);
+  const alreadyScheduled = new Set(database.prepare('SELECT influencer_id FROM public_visits WHERE schedule_id = ?')
+    .all(scheduleId).map((row) => row.influencer_id));
+  const seenInfluencerIds = new Set();
+  return rows.map((row) => {
+    const resolved = resolveCatalogUploadIdentity(row, indexes);
+    const candidates = resolved.candidates;
+    const match = candidates.length === 1 && !resolved.conflicting ? candidates[0] : null;
+    let status = row.error ? 'invalid' : 'unmatched';
+    let reason = row.error || 'لم يُعثر على تطابق. تحقق من Main_Username أو اليوزر الاجتماعي أو أضف رقم المؤثر الداخلي.';
+    if (!row.error && resolved.conflicting) {
+      status = 'ambiguous';
+      reason = 'تختلف معرّفات الصف أو تطابق أكثر من معلن؛ راجع الصف يدويًا ولا تعتمد المطابقة تلقائيًا.';
+    } else if (!row.error && match && seenInfluencerIds.has(match.id)) {
+      status = 'duplicate';
+      reason = 'المؤثر نفسه مكرر في الملف.';
+    } else if (!row.error && match && alreadyScheduled.has(match.id)) {
+      status = 'already-in-schedule';
+      reason = 'المؤثر موجود بالفعل في جدول الزيارات.';
+    } else if (!row.error && match) {
+      status = 'matched';
+      reason = '';
+      seenInfluencerIds.add(match.id);
+    }
+    return {
+      rowNumber: row.rowNumber,
+      originalUsername: row.originalUsername || row.username || '',
+      username: normalizedImportUsername(row.username || row.identityValues?.[0]?.username),
+      date: row.date,
+      startTime: row.startTime,
+      endTime: row.endTime,
+      influencerId: status === 'matched' ? match.id : '',
+      name: match?.record?.Name || '',
+      candidateInfluencers: candidates.map((candidate) => ({
+        id: candidate.id,
+        name: String(candidate.record.Name || ''),
+        username: String(candidate.record.Main_Username || row.username)
+      })),
+      status,
+      reason
+    };
+  });
+}
+
 function savePublicVisitImportPreview(preview) {
   const now = Date.now();
   for (const [id, entry] of publicVisitImportPreviews) if (entry.expiresAt <= now) publicVisitImportPreviews.delete(id);
@@ -4612,6 +5408,25 @@ function saveCatalogImportPreview(preview) {
   const id = randomBytes(16).toString('hex');
   catalogImportPreviews.set(id, { ...preview, expiresAt: now + 10 * 60 * 1000 });
   return id;
+}
+
+function previewCatalogUsernameUpload({ userId, catalogId, fileName, fileBase64 }) {
+  const parsed = readUsernameSheetRows(fileName, fileBase64);
+  const matched = matchCatalogUploadRows(parsed, catalogId);
+  const previewId = saveCatalogImportPreview({
+    userId, mode: 'usernames', catalogId, rows: matched.rows
+  });
+  const counts = Object.fromEntries([
+    'matched', 'duplicate', 'unmatched', 'ambiguous', 'invalid', 'already-in-offer'
+  ].map((status) => [status, matched.rows.filter((row) => row.status === status).length]));
+  return {
+    previewId,
+    rows: matched.rows,
+    counts,
+    usernameColumn: matched.usernameColumn,
+    ignoredColumns: matched.ignoredColumns,
+    expiresInSeconds: 600
+  };
 }
 
 function normalizeUsername(value) {
@@ -4826,21 +5641,21 @@ const phoneImportMatchPolicy = Object.freeze({ minimumScore: 0.7, minimumCompara
 
 function comparePhoneImportCandidate(incoming, savedRecord) {
   const comparisons = [];
+  const evidence = new Set();
   const addComparison = (field, score, strong = false) => comparisons.push({ field, score, strong });
   const normalizedText = (value) => normalizedPhotoIdentityText(value);
-  const compareTextField = (field, strongPair = false) => {
+  const compareTextField = (field, evidenceKey = '') => {
     const left = normalizedText(incoming[field]);
     const right = normalizedText(savedRecord[field]);
     if (!left || !right) return false;
     const equal = left === right;
-    addComparison(field, equal ? 1 : 0, equal && strongPair);
+    addComparison(field, equal ? 1 : 0, equal);
+    if (equal && evidenceKey) evidence.add(evidenceKey);
     return equal;
   };
-  const exactName = compareTextField('Name');
-  const exactCountry = compareTextField('Country');
-  const exactCity = compareTextField('City');
-  compareTextField('Area');
-  const exactGender = compareTextField('Gender');
+  const exactName = compareTextField('Name', 'name');
+  const exactCountry = compareTextField('Country', 'country');
+  const exactCity = compareTextField('City', 'city');
   let exactInterests = false;
   const incomingInterests = [...new Set(splitInterestValues(incoming.Interests).map(normalizeInterestKey).filter(Boolean))].sort();
   const savedInterests = [...new Set(splitInterestValues(savedRecord.Interests).map(normalizeInterestKey).filter(Boolean))].sort();
@@ -4851,6 +5666,10 @@ function comparePhoneImportCandidate(incoming, savedRecord) {
     const score = overlap / new Set([...left, ...right]).size;
     exactInterests = score === 1;
     addComparison('Interests', score, exactInterests);
+    if (exactInterests) evidence.add('classification');
+  }
+  for (const field of ['Full Classification', 'Classification']) {
+    if (compareTextField(field, 'classification')) break;
   }
 
   let unchangedSocialUsername = false;
@@ -4864,6 +5683,7 @@ function comparePhoneImportCandidate(incoming, savedRecord) {
       addComparison(field.username, 1, true);
     }
   }
+  if (unchangedSocialUsername) evidence.add('unchanged-social-account');
 
   for (const field of influencerImportAccountFields) {
     const incomingCount = parseImportedFollowerCount(incoming[field.followers]);
@@ -4882,7 +5702,8 @@ function comparePhoneImportCandidate(incoming, savedRecord) {
     comparableFields: comparisons.length,
     strongMatch,
     accepted: comparisons.length >= phoneImportMatchPolicy.minimumComparableFields
-      && score >= phoneImportMatchPolicy.minimumScore && strongMatch,
+      && evidence.size >= 2 && score >= phoneImportMatchPolicy.minimumScore && strongMatch,
+    evidence: [...evidence],
     reasons: comparisons.filter((item) => item.score === 1).map((item) => item.field)
   };
 }
@@ -4890,6 +5711,7 @@ function comparePhoneImportCandidate(incoming, savedRecord) {
 function resolveImportedIdentity(record, phoneKey, {
   accountOwners, recordsById, recordsByPhone, duplicatePhoneInFile = false
 }) {
+  const phoneCandidates = phoneKey ? [...(recordsByPhone.get(phoneKey) || [])] : [];
   const socialOwnerIds = new Set();
   for (const field of influencerImportAccountFields) {
     const username = normalizedImportUsername(record[field.username]
@@ -4900,26 +5722,53 @@ function resolveImportedIdentity(record, phoneKey, {
   if (socialOwnerIds.size > 1) return { reason: 'identity-conflict' };
   if (socialOwnerIds.size === 1) {
     const id = [...socialOwnerIds][0];
+    const conflictingPhoneMatch = phoneCandidates.some((candidate) =>
+      candidate.id !== id && comparePhoneImportCandidate(record, candidate.record).accepted);
+    if (conflictingPhoneMatch) return { reason: 'identity-conflict' };
     return {
       existing: recordsById.get(String(id).toLowerCase()) || null,
       method: 'account'
     };
   }
 
-  if (!phoneKey) return { existing: null, method: '' };
-  const phoneCandidates = [...(recordsByPhone.get(phoneKey) || [])];
   if (!phoneCandidates.length) return { existing: null, method: '' };
-  if (duplicatePhoneInFile || phoneCandidates.length > 1) return { existing: null, method: '' };
-  const candidate = phoneCandidates[0];
-  const comparison = comparePhoneImportCandidate(record, candidate.record);
-  if (!comparison.accepted) {
-    return { reason: 'phone-match-needs-review', candidateId: candidate.id, comparison };
+  const comparisons = phoneCandidates.map((candidate) => ({
+    candidate,
+    comparison: comparePhoneImportCandidate(record, candidate.record)
+  })).sort((left, right) => right.comparison.score - left.comparison.score);
+  const [best, second] = comparisons;
+  const matches = comparisons.filter(({ comparison }) => comparison.accepted);
+  const clearLead = !second || best.comparison.score - second.comparison.score >= 0.2;
+  if (matches.length === 1 && matches[0] === best && clearLead) {
+    return { existing: best.candidate, method: 'phone', comparison: best.comparison };
   }
-  return { existing: candidate, method: 'phone', comparison };
+  const incomingName = normalizedPhotoIdentityText(record.Name);
+  const hasSocialAccount = influencerImportAccountFields.some((field) =>
+    normalizedImportUsername(record[field.username]
+      || field.aliases.map((alias) => record[alias]).find((value) => String(value || '').trim())));
+  const distinctNewRowsSharingPhone = hasSocialAccount && incomingName
+    && phoneCandidates.every((candidate) => candidate.importCreated
+      && normalizedPhotoIdentityText(candidate.record.Name)
+      && normalizedPhotoIdentityText(candidate.record.Name) !== incomingName);
+  if (distinctNewRowsSharingPhone) return { existing: null, method: '' };
+  if (phoneCandidates.length === 1 && !best.comparison.accepted) return { existing: null, method: '' };
+  const bestComparison = best.comparison;
+  return {
+    reason: 'phone-match-needs-review',
+    comparison: bestComparison,
+    candidateCount: phoneCandidates.length,
+    ambiguous: matches.length > 1 || phoneCandidates.length > 1 || duplicatePhoneInFile,
+    candidates: comparisons.map(({ candidate, comparison }) => ({
+      influencerId: candidate.id,
+      name: String(candidate.record.Name || ''),
+      score: comparison.score,
+      evidence: comparison.evidence
+    }))
+  };
 }
 
 function previewInfluencerImport(rows, {
-  allowSensitiveChanges = false, restoreArchivedMatches = false, includeNameWarnings = false, batchId = ''
+  allowSensitiveChanges = false, includeNameWarnings = false, batchId = ''
 } = {}) {
   const savedRecords = database.prepare('SELECT id, record_json, phone_key, archived_at FROM influencers').all().map((row) => ({
     id: row.id, record: JSON.parse(row.record_json || '{}'), phoneKey: row.phone_key, archivedAt: row.archived_at
@@ -4952,7 +5801,8 @@ function previewInfluencerImport(rows, {
     total: rows.length, valid: 0, conflicts: 0, duplicates: 0, creates: 0, updates: 0,
     unchanged: 0, skipped: 0, matchedByPhone: 0, matchedByAccount: 0, matchedByMainUsername: 0,
     mainUsernameChanged: 0, mainUsernameChanges: [], needsReview: 0,
-    sharedPhoneRows: [], issues: [], warnings: [], accountMatches: []
+    sharedPhoneRows: [], usernameChanges: 0, importBlocked: false,
+    issues: [], warnings: [], accountMatches: []
   };
   const registerAccountOwners = (record, id, remove = false) => {
     for (const [key] of accountsFor(record)) {
@@ -4987,6 +5837,8 @@ function previewInfluencerImport(rows, {
     if (!input || typeof input !== 'object' || Array.isArray(input)) { reject('invalid-row'); continue; }
     try {
       const canonicalInput = { ...input };
+      const reference = importInfluencerReference(input);
+      if (reference.type !== 'sheet-number') delete canonicalInput['Sheet Influencer ID'];
       for (const key of Object.keys(canonicalInput)) {
         if (influencerImportIdHeaders.has(normalizeImportHeader(key))
           || ['profileimageurl', 'profilepictureurl', 'avatarurl', 'imageurl', 'photourl'].includes(normalizeImportHeader(key))) {
@@ -5005,33 +5857,70 @@ function previewInfluencerImport(rows, {
       const incoming = normalizedImportRecord(canonicalInput);
       const phoneKey = normalizePhone(incoming);
       const rowAccounts = accountsFor(incoming);
-      const identity = resolveImportedIdentity(incoming, phoneKey, {
+      if (reference.type === 'sheet-number') {
+        incoming['Sheet Influencer ID'] = reference.value;
+        canonicalInput['Sheet Influencer ID'] = reference.value;
+      }
+      let identity;
+      if (reference.type === 'system-id') {
+        const existingById = byId.get(reference.value);
+        if (!existingById) {
+          reject('unknown-record-id', { candidateCount: 0 });
+          continue;
+        }
+        identity = { existing: existingById, method: 'record-id' };
+      } else if (reference.type === 'invalid') {
+        reject('invalid-record-id');
+        continue;
+      } else {
+        identity = resolveImportedIdentity(incoming, phoneKey, {
         accountOwners, recordsById: byId, recordsByPhone,
         duplicatePhoneInFile: duplicatePhones.has(index)
-      });
+        });
+      }
       if (identity.reason) {
         reject(identity.reason, identity.comparison ? {
           matchScore: identity.comparison.score,
           matchReasons: identity.comparison.reasons,
-          comparableFields: identity.comparison.comparableFields
+          comparableFields: identity.comparison.comparableFields,
+          candidateCount: identity.candidateCount,
+          ambiguous: identity.ambiguous
         } : {});
         continue;
       }
       const existing = identity.existing || null;
       if (!existing && !rowAccounts.length && !phoneKey) { reject('missing-stable-identity'); continue; }
+      if (existing && reference.type === 'system-id') {
+        const conflictingAccounts = rowAccounts.flatMap(([key, platform]) =>
+          [...(accountOwners.get(key) || [])]
+            .filter((ownerId) => ownerId !== existing.id)
+            .map((ownerId) => ({ platform, ownerId })));
+        if (conflictingAccounts.length) {
+          reject('identity-conflict', { conflictingAccounts });
+          continue;
+        }
+      }
       const incomingName = normalizedPhotoIdentityText(incoming.Name);
       const existingName = normalizedPhotoIdentityText(existing?.record.Name);
       if (includeNameWarnings && incomingName && existingName && incomingName !== existingName) {
         result.warnings.push({ row, reason: 'اسم مختلف' });
       }
-      if (existing?.archivedAt && !restoreArchivedMatches) {
+      if (existing?.archivedAt) {
         reject('archived-match-needs-restore'); continue;
       }
       const existingPhoneKey = existing?.phoneKey || (existing ? normalizePhone(existing.record) : null);
-      if (existing && phoneKey && existingPhoneKey && phoneKey !== existingPhoneKey) {
+      if (existing && identity.method !== 'record-id' && phoneKey && existingPhoneKey && phoneKey !== existingPhoneKey) {
         reject('phone-number-changed-needs-review', { matchedByAccount: true });
         continue;
       }
+      const changedUsername = existing && influencerImportAccountFields.some((field) => {
+        const incomingUsername = normalizedImportUsername(incoming[field.username]
+          || field.aliases.map((alias) => incoming[alias]).find((value) => String(value || '').trim()));
+        const existingUsername = normalizedImportUsername(existing.record[field.username]
+          || field.aliases.map((alias) => existing.record[alias]).find((value) => String(value || '').trim()));
+        return Boolean(incomingUsername && existingUsername && incomingUsername !== existingUsername);
+      });
+      if (changedUsername) result.usernameChanges += 1;
 
       const sharedPhone = Boolean(phoneKey
         && (duplicatePhones.has(index)
@@ -5059,7 +5948,7 @@ function previewInfluencerImport(rows, {
         }
         result.valid += 1;
         result.creates += 1;
-        const created = { id: `preview-${index}`, record: incoming, phoneKey };
+        const created = { id: `preview-${index}`, record: incoming, phoneKey, importCreated: true };
         byId.set(created.id, created);
         addPhoneOwner(phoneKey, created);
         registerAccountOwners(incoming, created.id);
@@ -9847,14 +10736,17 @@ async function handleApi(request, response, url) {
       json(response, 404, { error: 'جدول الزيارات غير موجود.' }); return;
     }
     const body = await readJson(request);
-    let sourceRows;
-    try { sourceRows = readPublicVisitScheduleSheet(body.fileName, body.fileBase64); }
+    let sourceSheet;
+    try { sourceSheet = readPublicVisitScheduleSheet(body.fileName, body.fileBase64); }
     catch (error) { json(response, error.status || 400, { error: error.message }); return; }
-    const rows = matchPublicVisitScheduleRows(sourceRows, scheduleId);
+    const rows = matchPublicVisitScheduleRows(sourceSheet.rows, scheduleId);
     const counts = Object.fromEntries(['matched', 'duplicate', 'unmatched', 'ambiguous', 'invalid', 'already-in-schedule']
       .map((status) => [status, rows.filter((row) => row.status === status).length]));
     const previewId = savePublicVisitImportPreview({ userId: user.id, scheduleId, rows });
-    json(response, 200, { previewId, rows, counts, expiresInSeconds: 600 });
+    json(response, 200, {
+      previewId, rows, counts, usernameColumn: sourceSheet.usernameColumn,
+      ignoredColumns: sourceSheet.ignoredColumns, expiresInSeconds: 600
+    });
     return;
   }
 
@@ -11469,6 +12361,7 @@ async function handleApi(request, response, url) {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'صلاحيتك لا تسمح بمعاينة الاستيراد.' }); return; }
     if (isProduction && !productionImportEnabled) { json(response, 503, { error: 'الاستيراد متوقف مؤقتاً للصيانة.' }); return; }
     const body = await readJson(request, 40 * 1024 * 1024);
+    if (body.followersOnly === true) { json(response, 400, { error: 'وضع تحديث المتابعين فقط غير مدعوم؛ ارفع قاعدة المعلنين كاملة.' }); return; }
     let rows = body.rows;
     if (!Array.isArray(rows) && String(body.fileName || '').toLocaleLowerCase().endsWith('.xlsx')) {
       rows = readXlsxImportRows(body.fileBase64);
@@ -11480,28 +12373,11 @@ async function handleApi(request, response, url) {
       return;
     }
     const normalized = normalizeInfluencerImportRows(rows);
+    const { fileSha256 } = importFileMetadata(body, rows);
+    const previousBatch = database.prepare(
+      'SELECT id, completed_at FROM import_batches WHERE file_sha256 = ? AND undone_at IS NULL ORDER BY completed_at DESC LIMIT 1'
+    ).get(fileSha256);
     const alignmentWarnings = findImportAccountAlignmentWarnings(normalized.rows);
-    if (normalized.unknownColumns.length) {
-      json(response, 200, { preview: {
-        total: rows.length,
-        items: rows.slice(0, 200).map((row, index) => ({
-          row: importIssueRow(row, index),
-          name: String(row?.Name || row?.name || '').trim(),
-          accounts: importImageAccountKeys(normalized.rows[index] || row),
-          imageSource: '',
-          fileName: ''
-        })),
-        issues: [],
-        truncated: rows.length > 200,
-        followersOnly: body.followersOnly === true,
-        unknownColumns: normalized.unknownColumns,
-        alignmentWarnings,
-        importBlocked: true,
-        identityRejected: true,
-        identityError: `أُوقف الاستيراد لوجود أعمدة غير معروفة: ${normalized.unknownColumns.join(', ')}.`
-      } });
-      return;
-    }
     const importBatchId = randomBytes(16).toString('hex');
     if (body.followersOnly === true) {
       const preview = {
@@ -11530,32 +12406,39 @@ async function handleApi(request, response, url) {
     const preview = previewProfileImageImport(rows, body.imageArchiveBase64 || '');
     preview.integrity = hasIdentity ? previewInfluencerImport(normalized.rows, {
       allowSensitiveChanges: body.allowSensitiveChanges === true && canManageData(user),
-      restoreArchivedMatches: body.restoreArchivedMatches === true,
       includeNameWarnings: true,
       batchId: importBatchId
     }) : {
       total: rows.length, valid: 0, conflicts: rows.length, duplicates: 0, creates: 0,
       updates: 0, unchanged: 0, skipped: rows.length, matchedByPhone: 0, matchedByAccount: 0,
       matchedByMainUsername: 0, mainUsernameChanged: 0, mainUsernameChanges: [],
-      needsReview: 0, issues: rows.map((row, index) => ({
+      needsReview: 0, usernameChanges: 0, sharedPhoneRows: [], warnings: [],
+      issues: rows.map((row, index) => ({
         row: importIssueRow(row, index), reason: 'missing-stable-identity'
       }))
     };
     const { issues: integrityIssues, ...integritySummary } = preview.integrity;
+    preview.integrity.issues = integrityIssues;
+    preview.integrity.warnings.push(...ambiguousImportDateWarnings(normalized.rows));
     Object.assign(preview, integritySummary, { integrityIssues });
     preview.unknownColumns = normalized.unknownColumns;
     preview.alignmentWarnings = alignmentWarnings;
-    preview.importBlocked = false;
+    preview.duplicateFile = Boolean(previousBatch);
+    if (previousBatch) preview.duplicateFileWarning = 'تم استيراد بصمة هذا الملف سابقًا؛ لن يطبق الاستيراد أي تغيير متكرر.';
+    const usernameChangeRate = rows.length
+      ? preview.integrity.usernameChanges / rows.length * 100
+      : 0;
+    preview.importBlocked = usernameChangeRate > usernameChangeLimitPercent;
+    if (preview.importBlocked) {
+      preview.importBlockReason = 'الملف يبدو غير متوافق مع الداتا';
+      preview.importBlockMessage = `الملف يبدو غير متوافق مع الداتا؛ تغيّر اليوزر المقترح ${usernameChangeRate.toFixed(1)}%، والحد ${usernameChangeLimitPercent}%.`;
+    }
     const sharedPhoneRows = new Set(preview.integrity.sharedPhoneRows || []);
     preview.items.forEach((item) => { item.sharedPhone = sharedPhoneRows.has(item.row); });
     preview.identityRejected = !hasIdentity;
     preview.identityError = !hasIdentity
       ? 'لا يحتوي الملف على هاتف أو حساب اجتماعي صالح. No rows contain a valid phone or social account.'
       : '';
-    preview.allNewConfirmationRequired = database.prepare('SELECT COUNT(*) AS count FROM influencers').get().count > 0
-      && preview.integrity.creates === rows.length && rows.length > 0;
-    preview.restoreArchivedMatches = preview.integrity.issues.filter((issue) =>
-      issue.reason === 'archived-match-needs-restore').length;
     const savedPreview = saveInfluencerImportPreview(user, rows, body, importBatchId);
     preview.previewId = savedPreview.previewId;
     preview.batchId = savedPreview.batchId;
@@ -11567,6 +12450,7 @@ async function handleApi(request, response, url) {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'صلاحيتك لا تسمح بالاستيراد.' }); return; }
     if (isProduction && !productionImportEnabled) { json(response, 503, { error: 'الاستيراد متوقف مؤقتاً للصيانة.' }); return; }
     const body = await readJson(request, 40 * 1024 * 1024);
+    if (body.followersOnly === true) { json(response, 400, { error: 'وضع تحديث المتابعين فقط غير مدعوم؛ ارفع قاعدة المعلنين كاملة.' }); return; }
     let rows = body.rows;
     if (!Array.isArray(rows) && String(body.fileName || '').toLocaleLowerCase().endsWith('.xlsx')) {
       rows = readXlsxImportRows(body.fileBase64);
@@ -11579,10 +12463,18 @@ async function handleApi(request, response, url) {
     }
     const sourceRows = rows;
     const normalized = normalizeInfluencerImportRows(rows);
-    if (normalized.unknownColumns.length) {
-      json(response, 400, {
-        error: `أُوقف الاستيراد لوجود أعمدة غير معروفة: ${normalized.unknownColumns.join(', ')}.`,
-        unknownColumns: normalized.unknownColumns
+    const { fileSha256: executeFileSha256 } = importFileMetadata(body, sourceRows);
+    const alreadyImported = database.prepare(
+      'SELECT id, row_results_json FROM import_batches WHERE file_sha256 = ? AND undone_at IS NULL LIMIT 1'
+    ).get(executeFileSha256);
+    if (alreadyImported) {
+      const priorResults = JSON.parse(alreadyImported.row_results_json || '[]');
+      const repeatedCount = Array.isArray(priorResults) ? priorResults.length : 0;
+      json(response, 200, {
+        duplicateFile: true,
+        created: 0, updated: 0, unchanged: repeatedCount, failed: 0, needsReview: 0,
+        issues: [], warnings: [], batchId: alreadyImported.id,
+        message: 'تم استيراد بصمة هذا الملف سابقًا؛ لم يطبق أي تغيير.'
       });
       return;
     }
@@ -11590,6 +12482,16 @@ async function handleApi(request, response, url) {
     const previewId = importPreviewSession.previewId;
     const batchId = importPreviewSession.batchId;
     rows = normalized.rows;
+    const safetyPreview = previewInfluencerImport(rows, {
+      allowSensitiveChanges: body.allowSensitiveChanges === true && canManageData(user),
+      batchId
+    });
+    const usernameChangeRate = rows.length
+      ? (safetyPreview.usernameChanges || 0) / rows.length * 100
+      : 0;
+    if (usernameChangeRate > usernameChangeLimitPercent) {
+      throw Object.assign(new Error('الملف يبدو غير متوافق مع الداتا'), { status: 409 });
+    }
     const rowTargetIds = Array(rows.length).fill('');
     if (body.followersOnly === true) {
       let updatedAccounts = 0;
@@ -11819,18 +12721,8 @@ async function handleApi(request, response, url) {
     }
     const integrityPreview = previewInfluencerImport(normalized.rows, {
       allowSensitiveChanges: body.allowSensitiveChanges === true && canManageData(user),
-      restoreArchivedMatches: body.restoreArchivedMatches === true,
       batchId
     });
-    const existingRows = Number(database.prepare('SELECT COUNT(*) AS count FROM influencers').get().count);
-    if (existingRows > 0 && integrityPreview.creates === rows.length && rows.length > 0
-      && body.confirmAllNew !== true) {
-      json(response, 409, {
-        error: 'كل الصفوف ستُضاف كسجلات جديدة رغم وجود سجلات محفوظة؛ أكد ذلك صراحةً أو راجع المطابقة. Every row would be created as new while records already exist; confirm explicitly or review matching.',
-        allNewConfirmationRequired: true
-      });
-      return;
-    }
     await createImportBackup(response);
     const duplicateRows = findDuplicateImportRows(rows);
     const duplicatePhones = findDuplicateImportPhoneRows(rows);
@@ -11923,6 +12815,8 @@ async function handleApi(request, response, url) {
           const duplicate = duplicateRows.get(index);
           if (duplicate) throw new Error('duplicate-account-in-file');
           const canonicalInput = { ...input };
+          const reference = importInfluencerReference(input);
+          if (reference.type !== 'sheet-number') delete canonicalInput['Sheet Influencer ID'];
           const idEntries = Object.entries(canonicalInput).filter(([key]) => influencerImportIdHeaders.has(normalizeImportHeader(key)));
           for (const [key] of idEntries) delete canonicalInput[key];
           for (const key of Object.keys(canonicalInput)) {
@@ -11941,26 +12835,44 @@ async function handleApi(request, response, url) {
           const incoming = normalizedImportRecord(canonicalInput);
           const identities = accountKeys(incoming);
           const phoneKey = normalizePhone(incoming);
-          const identity = resolveImportedIdentity(incoming, phoneKey, {
-            accountOwners: accountIndex,
-            recordsById,
-            recordsByPhone: existingByPhone,
-            duplicatePhoneInFile: duplicatePhones.has(index)
-          });
+          if (reference.type === 'sheet-number') {
+            incoming['Sheet Influencer ID'] = reference.value;
+            canonicalInput['Sheet Influencer ID'] = reference.value;
+          }
+          let identity;
+          if (reference.type === 'system-id') {
+            const existingById = recordsById.get(reference.value);
+            if (!existingById) throw new Error('unknown-record-id');
+            identity = { existing: existingById, method: 'record-id' };
+          } else if (reference.type === 'invalid') {
+            throw new Error('invalid-record-id');
+          } else {
+            identity = resolveImportedIdentity(incoming, phoneKey, {
+              accountOwners: accountIndex,
+              recordsById,
+              recordsByPhone: existingByPhone,
+              duplicatePhoneInFile: duplicatePhones.has(index)
+            });
+          }
           if (identity.reason) throw new Error(identity.reason);
           const existing = identity.existing || null;
           if (!existing && !identities.length && !phoneKey) throw new Error('missing-stable-identity');
+          if (existing && reference.type === 'system-id') {
+            const conflictingAccount = accountKeys(incoming).some(([key]) =>
+              [...(accountIndex.get(key) || [])].some((ownerId) => ownerId !== existing.id));
+            if (conflictingAccount) throw new Error('identity-conflict');
+          }
           if (existing && identity.method === 'account') {
             const existingKeys = new Set(accountKeys(existing.record).map(([key]) => key));
             if (!incoming.Name && identities.some(([key]) => !existingKeys.has(key))) {
               throw new Error('account-match-needs-review');
             }
           }
-          if (existing?.archivedAt && body.restoreArchivedMatches !== true) {
+          if (existing?.archivedAt) {
             throw new Error('archived-match-needs-restore');
           }
           const existingPhoneKey = existing?.phoneKey || (existing ? normalizePhone(existing.record) : null);
-          if (existing && phoneKey && existingPhoneKey && phoneKey !== existingPhoneKey) {
+          if (existing && identity.method !== 'record-id' && phoneKey && existingPhoneKey && phoneKey !== existingPhoneKey) {
             throw new Error('phone-number-changed-needs-review');
           }
           const sharedPhone = Boolean(phoneKey
@@ -11993,7 +12905,7 @@ async function handleApi(request, response, url) {
             assertAccountOwnership(incoming, id);
             insert.run(id, recordJson, phoneKey);
             validatePersistedRecord(id, incoming, phoneKey);
-            const createdRecord = { id, record: incoming, phoneKey };
+            const createdRecord = { id, record: incoming, phoneKey, importCreated: true };
             recordsById.set(id.toLowerCase(), createdRecord);
             addPhoneOwner(phoneKey, createdRecord);
             expectedAccountDelta += accountKeys(incoming).length;
@@ -12322,30 +13234,24 @@ async function handleApi(request, response, url) {
     if (catalogId && !database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId)) {
       json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
     }
-    const usernames = readUsernameSheetRows(body.fileName, body.fileBase64);
-    const rows = matchCatalogUsernameRows(usernames, catalogId);
-    const previewId = saveCatalogImportPreview({ userId: user.id, mode: 'usernames', catalogId, rows });
-    const counts = Object.fromEntries(['matched', 'duplicate', 'unmatched', 'ambiguous', 'already-in-offer']
-      .map((status) => [status, rows.filter((row) => row.status === status).length]));
-    json(response, 200, { previewId, rows, counts, expiresInSeconds: 600 });
+    const preview = previewCatalogUsernameUpload({
+      userId: user.id, catalogId, fileName: body.fileName, fileBase64: body.fileBase64
+    });
+    json(response, 200, preview);
     return;
   }
 
   if (pathname === '/api/client-catalogs/import-preview' && method === 'POST') {
     if (!requireRole(user, ['admin', 'editor'])) { json(response, 403, { error: 'استيراد مؤثرين إلى العروض متاح للمدير والمحرر فقط.' }); return; }
     const body = await readJson(request);
-    if (!String(body.fileName || '').toLocaleLowerCase().endsWith('.xlsx')) {
-      json(response, 400, { error: 'ارفع ملف Excel بامتداد .xlsx.' }); return;
-    }
     const catalogId = typeof body.catalogId === 'string' ? body.catalogId : '';
     if (catalogId && !database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(catalogId)) {
       json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
     }
-    const rows = matchCatalogImportRows(readXlsxRows(body.fileBase64), catalogId);
-    const previewId = saveCatalogImportPreview({ userId: user.id, mode: 'influencers', catalogId, rows });
-    const counts = Object.fromEntries(['matched', 'unmatched', 'duplicate', 'invalid', 'already-in-offer']
-      .map((status) => [status, rows.filter((row) => row.status === status).length]));
-    json(response, 200, { previewId, rows, counts, expiresInSeconds: 600 });
+    const preview = previewCatalogUsernameUpload({
+      userId: user.id, catalogId, fileName: body.fileName, fileBase64: body.fileBase64
+    });
+    json(response, 200, preview);
     return;
   }
 
@@ -12357,65 +13263,78 @@ async function handleApi(request, response, url) {
       || !['influencers', 'usernames'].includes(preview.mode)) {
       json(response, 410, { error: 'انتهت صلاحية المعاينة؛ أعد رفع الملف.' }); return;
     }
-    const influencerIds = [...new Set(preview.rows.filter((row) => row.status === 'matched').map((row) => row.influencerId))];
-    if (preview.catalogId) {
-      const existing = database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(preview.catalogId);
-      if (!existing) { catalogImportPreviews.delete(String(body.previewId)); json(response, 404, { error: 'عرض العملاء غير موجود.' }); return; }
-      const existingIds = new Set(database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?')
-        .all(preview.catalogId).map((row) => row.influencer_id));
-      let position = Number(database.prepare('SELECT COALESCE(MAX(position), -1) AS position FROM client_catalog_items WHERE catalog_id = ?').get(preview.catalogId).position) + 1;
-      let added = 0;
-      database.exec('BEGIN IMMEDIATE');
-      try {
-        const insert = database.prepare('INSERT OR IGNORE INTO client_catalog_items (catalog_id, influencer_id, position) VALUES (?, ?, ?)');
-        const catalogType = database.prepare('SELECT offer_type AS offerType FROM client_catalogs WHERE id = ?').get(preview.catalogId)?.offerType;
-        for (const influencerId of influencerIds) {
-          if (existingIds.has(influencerId)) continue;
-          if (insert.run(preview.catalogId, influencerId, position).changes) { added += 1; position += 1; }
-        }
-        if (catalogType === 'visits') {
-          for (const row of preview.rows.filter((item) => item.status === 'matched' && item.influencerId)) {
-            const details = row.details || {};
-            if (!details.visitDate || !details.startTime) continue;
-            saveClientOfferVisit(preview.catalogId, row.influencerId, {
-              visitDate: details.visitDate,
-              startTime: details.startTime,
-              placeName: details.placeName,
-              branch: '',
-              city: details.city,
-              details: ''
-            }, new Date().toISOString());
-          }
-        }
-        if (catalogType === 'delivery') {
-          const insertDelivery = database.prepare(`INSERT OR REPLACE INTO client_offer_delivery
-            (offer_influencer_id,recipient_name,contact_phone,map_url,national_address,street,city,gift,
-             show_to_client,expires_on,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
-          for (const row of preview.rows.filter((item) => item.status === 'matched' && item.influencerId)) {
-            const member = database.prepare(`SELECT id FROM client_offer_influencers
-              WHERE offer_id = ? AND influencer_id = ?`).get(preview.catalogId, row.influencerId);
-            if (!member) continue;
-            const details = row.details || {};
-            if (!['contactPhone','mapUrl','nationalAddress','street','city','gift'].some((key) => String(details[key] || '').trim())) continue;
-            const now = new Date().toISOString();
-            insertDelivery.run(member.id, '', details.contactPhone || '', details.mapUrl || '',
-              details.nationalAddress || '', details.street || '', details.city || '', details.gift || '',
-              1, null, now, now);
-          }
-        }
-        database.prepare('UPDATE client_catalogs SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), preview.catalogId);
-        database.exec('COMMIT');
-      } catch (error) {
-        database.exec('ROLLBACK');
-        throw error;
-      }
+    if (preview.catalogId && !database.prepare('SELECT id FROM client_catalogs WHERE id = ?').get(preview.catalogId)) {
       catalogImportPreviews.delete(String(body.previewId));
-      json(response, 200, { added, alreadyInOffer: influencerIds.length - added, catalog: clientCatalogSummaries().find((item) => item.id === preview.catalogId) });
+      json(response, 404, { error: 'عرض العملاء غير موجود.' });
+      return;
+    }
+    if (body.resolutions !== undefined && !Array.isArray(body.resolutions)) {
+      json(response, 400, { error: 'اختيارات الصفوف الملتبسة غير صالحة.' });
+      return;
+    }
+    const resolutions = body.resolutions || [];
+    if (resolutions.length > 5000) {
+      json(response, 400, { error: 'تجاوز عدد اختيارات الصفوف الملتبسة الحد المسموح.' });
+      return;
+    }
+    const resolvedAmbiguousIds = new Set();
+    const resolvedRows = new Set();
+    for (const resolution of resolutions) {
+      const rowNumber = Number(resolution?.rowNumber);
+      const influencerId = String(resolution?.influencerId || '');
+      const row = preview.rows.find((item) => item.rowNumber === rowNumber && item.status === 'ambiguous');
+      if (!Number.isSafeInteger(rowNumber) || !row || resolvedRows.has(rowNumber)
+        || !row.candidateAccounts.some((account) => account.candidateId === influencerId)) {
+        json(response, 400, { error: 'اختيار المؤثر يجب أن يكون من المرشحين الظاهرين للصف الملتبس نفسه.' });
+        return;
+      }
+      resolvedRows.add(rowNumber);
+      resolvedAmbiguousIds.add(influencerId);
+      row.resolvedInfluencerId = influencerId;
+      row.resolutionSource = influencerId === row.autoSelectedInfluencerId ? 'automatic' : 'manual';
+    }
+    let autoResolvedAmbiguous = 0;
+    const unresolvedRows = [];
+    for (const row of preview.rows.filter((item) => item.status === 'ambiguous')) {
+      if (resolvedRows.has(row.rowNumber)) {
+        if (row.resolutionSource === 'automatic') autoResolvedAmbiguous += 1;
+        continue;
+      }
+      unresolvedRows.push(row.rowNumber);
+    }
+    const matchedIds = [...new Set(preview.rows
+      .filter((row) => ['matched', 'invalid'].includes(row.status) && row.influencerId)
+      .map((row) => row.influencerId))];
+    const alreadyInOfferIds = [...new Set(preview.rows
+      .filter((row) => row.status === 'already-in-offer' && row.influencerId)
+      .map((row) => row.influencerId))];
+    const influencerIds = [...new Set([...matchedIds, ...alreadyInOfferIds, ...resolvedAmbiguousIds])];
+    const existingOfferIds = new Set(preview.catalogId
+      ? database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?')
+        .all(preview.catalogId).map((row) => row.influencer_id)
+      : []);
+    const added = influencerIds.filter((id) => !existingOfferIds.has(id)).length;
+    const alreadyInOffer = influencerIds.length - added;
+    if (unresolvedRows.length) {
+      json(response, 200, {
+        influencerIds,
+        added,
+        alreadyInOffer,
+        resolvedAmbiguous: resolvedRows.size,
+        autoResolvedAmbiguous,
+        unresolvedRows,
+        requiresResolution: true
+      });
       return;
     }
     catalogImportPreviews.delete(String(body.previewId));
-    json(response, 200, { influencerIds, added: influencerIds.length });
+    json(response, 200, {
+      influencerIds,
+      added,
+      alreadyInOffer,
+      resolvedAmbiguous: resolvedRows.size,
+      autoResolvedAmbiguous
+    });
     return;
   }
 
@@ -12423,7 +13342,8 @@ async function handleApi(request, response, url) {
   if (catalogInfluencerMatch && method === 'GET') {
     if (!canManageData(user)) { json(response, 403, { error: 'عرض أعضاء القائمة متاح للمدير والمحرر.' }); return; }
     const catalogId = catalogInfluencerMatch[1];
-    const catalog = database.prepare('SELECT id, offer_type AS offerType FROM client_catalogs WHERE id = ?').get(catalogId);
+    const catalog = database.prepare(`SELECT id, offer_type AS offerType, expires_at AS expiresAt
+      FROM client_catalogs WHERE id = ?`).get(catalogId);
     if (!catalog) {
       json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
     }
@@ -12435,14 +13355,28 @@ async function handleApi(request, response, url) {
     ]));
     const visitSchedules = catalog.offerType === 'visits'
       ? Object.fromEntries(database.prepare(`SELECT influencer_id AS influencerId,
-          visit_date AS visitDate, start_time AS startTime, place_name AS placeName,
+          visit_date AS visitDate, start_time AS startTime, end_time AS endTime, place_name AS placeName,
           visit_branch AS branch, visit_city AS city, visit_details AS details
         FROM client_offer_visits WHERE offer_id = ?
         ORDER BY CASE WHEN visit_date <> '' AND start_time <> '' THEN 0 ELSE 1 END,
           visit_date, start_time`).all(catalogId)
         .map((visit) => [visit.influencerId, visit]))
       : {};
-    json(response, 200, { influencerIds, accountVisibility, visitSchedules });
+    const deliveryDetails = catalog.offerType === 'delivery'
+      ? Object.fromEntries(database.prepare(`SELECT coi.influencer_id AS influencerId,
+          COALESCE(cod.recipient_name, '') AS recipientName,
+          COALESCE(cod.contact_phone, '') AS contactPhone,
+          COALESCE(cod.map_url, '') AS mapUrl,
+          COALESCE(cod.national_address, '') AS nationalAddress,
+          COALESCE(cod.street, '') AS street,
+          COALESCE(cod.city, '') AS city,
+          COALESCE(cod.gift, '') AS gift
+        FROM client_offer_influencers coi
+        LEFT JOIN client_offer_delivery cod ON cod.offer_influencer_id = coi.id
+        WHERE coi.offer_id = ? ORDER BY coi.position`).all(catalogId)
+        .map(({ influencerId, ...details }) => [influencerId, details]))
+      : {};
+    json(response, 200, { influencerIds, accountVisibility, visitSchedules, deliveryDetails });
     return;
   }
 
@@ -12471,7 +13405,8 @@ async function handleApi(request, response, url) {
   if (catalogInfluencerMatch && method === 'POST') {
     if (!canManageData(user)) { json(response, 403, { error: 'إضافة مؤثرين إلى العرض متاحة للمدير والمحرر.' }); return; }
     const catalogId = catalogInfluencerMatch[1];
-    const catalog = database.prepare('SELECT id, offer_type AS offerType FROM client_catalogs WHERE id = ?').get(catalogId);
+    const catalog = database.prepare(`SELECT id, offer_type AS offerType, expires_at AS expiresAt
+      FROM client_catalogs WHERE id = ?`).get(catalogId);
     if (!catalog) {
       json(response, 404, { error: 'عرض العملاء غير موجود.' }); return;
     }
@@ -12513,8 +13448,40 @@ async function handleApi(request, response, url) {
         json(response, error.status || 400, { error: error.message }); return;
       }
     }
-    const existingIds = new Set(database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ?')
-      .all(catalogId).map((row) => row.influencer_id));
+    let deliveryAssignments = [];
+    if (body.delivery !== undefined) {
+      if (catalog.offerType !== 'delivery' || !Array.isArray(body.delivery)) {
+        json(response, 400, { error: 'تفاصيل التوصيل متاحة فقط لعروض التوصيل.' }); return;
+      }
+      const deliveryIds = new Set();
+      try {
+        deliveryAssignments = body.delivery.map((delivery) => {
+          const influencerId = String(delivery?.influencerId || '');
+          if (!influencerIds.includes(influencerId) || deliveryIds.has(influencerId)) {
+            throw Object.assign(new Error('تتضمن تفاصيل التوصيل مؤثرًا غير محدد أو مكررًا.'), { status: 400 });
+          }
+          deliveryIds.add(influencerId);
+          const fields = {
+            recipientName: 100, contactPhone: 40, mapUrl: 500, nationalAddress: 500,
+            street: 500, city: 100, gift: 2000
+          };
+          const normalized = { influencerId };
+          for (const [field, maxLength] of Object.entries(fields)) {
+            const value = delivery[field] == null ? '' : delivery[field];
+            if (typeof value !== 'string' || value.trim().length > maxLength) {
+              throw Object.assign(new Error('تتضمن تفاصيل التوصيل قيمة غير صالحة أو أطول من المسموح.'), { status: 400 });
+            }
+            normalized[field] = value.trim();
+          }
+          return normalized;
+        });
+      } catch (error) {
+        json(response, error.status || 400, { error: error.message }); return;
+      }
+    }
+    const existingOrderedIds = database.prepare('SELECT influencer_id FROM client_catalog_items WHERE catalog_id = ? ORDER BY position')
+      .all(catalogId).map((row) => row.influencer_id);
+    const existingIds = new Set(existingOrderedIds);
     if (removeInfluencerIds.some((id) => !existingIds.has(id))) {
       json(response, 400, { error: 'لا يمكن إزالة مؤثر غير موجود في هذا العرض.' }); return;
     }
@@ -12532,16 +13499,42 @@ async function handleApi(request, response, url) {
         if (existingIds.has(influencerId)) continue;
         if (insert.run(catalogId, influencerId, position).changes) { added += 1; position += 1; }
       }
+      const completeSelection = existingOrderedIds.every((id) =>
+        influencerIds.includes(id) || removeInfluencerIds.includes(id));
+      const orderedIds = completeSelection
+        ? influencerIds
+        : [
+          ...existingOrderedIds.filter((id) => !removeInfluencerIds.includes(id)),
+          ...influencerIds.filter((id) => !existingIds.has(id))
+        ];
+      const updatePosition = database.prepare('UPDATE client_catalog_items SET position = ? WHERE catalog_id = ? AND influencer_id = ?');
+      orderedIds.forEach((id, index) => updatePosition.run(index, catalogId, id));
       const catalogMembers = database.prepare(`SELECT influencer_id AS influencerId, position
         FROM client_catalog_items WHERE catalog_id = ? ORDER BY position`).all(catalogId);
       const insertMember = database.prepare(`INSERT OR IGNORE INTO client_offer_influencers
         (id,offer_id,influencer_id,position,created_at) VALUES (?,?,?,?,?)`);
+      const updateMemberPosition = database.prepare('UPDATE client_offer_influencers SET position = ? WHERE offer_id = ? AND influencer_id = ?');
       for (const member of catalogMembers) {
         insertMember.run(`${catalogId}:${member.influencerId}`, catalogId,
           member.influencerId, member.position, now);
+        updateMemberPosition.run(member.position, catalogId, member.influencerId);
       }
       for (const visit of visitAssignments) {
         saveClientOfferVisit(catalogId, visit.influencerId, visit, now);
+      }
+      const saveDelivery = database.prepare(`INSERT INTO client_offer_delivery
+        (offer_influencer_id,recipient_name,contact_phone,map_url,national_address,street,city,gift,
+         show_to_client,expires_on,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,1,?,?,?)
+        ON CONFLICT(offer_influencer_id) DO UPDATE SET
+          recipient_name=excluded.recipient_name, contact_phone=excluded.contact_phone,
+          map_url=excluded.map_url, national_address=excluded.national_address,
+          street=excluded.street, city=excluded.city, gift=excluded.gift,
+          updated_at=excluded.updated_at`);
+      for (const delivery of deliveryAssignments) {
+        saveDelivery.run(`${catalogId}:${delivery.influencerId}`, delivery.recipientName,
+          delivery.contactPhone, delivery.mapUrl, delivery.nationalAddress, delivery.street,
+          delivery.city, delivery.gift, catalog.expiresAt, now, now);
       }
       saveCatalogAccountVisibility(catalogId, accountVisibility, found.rows);
       database.prepare('UPDATE client_catalogs SET updated_at = ? WHERE id = ?').run(now, catalogId);
@@ -13118,6 +14111,35 @@ async function handleApi(request, response, url) {
   const userMatch = pathname.match(/^\/api\/users\/([^/]+)$/);
   if (userMatch && method === 'DELETE' && user.role !== 'admin') {
     json(response, 403, { error: 'إدارة المستخدمين متاحة للمدير فقط.' });
+    return;
+  }
+  if (userMatch && method === 'DELETE') {
+    const id = decodeURIComponent(userMatch[1]);
+    if (id === user.id) { json(response, 400, { error: 'لا يمكنك حذف حسابك أثناء استخدامه.' }); return; }
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const target = database.prepare('SELECT id, username, role, active FROM users WHERE id = ?').get(id);
+      if (!target) {
+        database.exec('ROLLBACK');
+        json(response, 404, { error: 'المستخدم غير موجود.' });
+        return;
+      }
+      if (target.role === 'admin' && target.active) {
+        const activeAdmins = database.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND active = 1").get().count;
+        if (activeAdmins <= 1) {
+          database.exec('ROLLBACK');
+          json(response, 409, { error: 'يجب إبقاء مدير نشط واحد على الأقل.' });
+          return;
+        }
+      }
+      database.prepare('DELETE FROM users WHERE id = ?').run(id);
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+    for (const [token, session] of sessions) if (session.userId === id) sessions.delete(token);
+    json(response, 200, { ok: true });
     return;
   }
   if (userMatch && method === 'PUT') {

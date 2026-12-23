@@ -695,7 +695,6 @@ test('server-side pagination searches, filters, and selects the complete growing
   assert.equal(importedStored['Best Platform'], 'TikTok');
   assert.equal(importedStored['Influencer Type T'], 'Macro');
 
-  const beforeFollowerImportCount = (await api('/api/influencers/meta')).stats.total;
   const followerImportBody = {
     followersOnly: true,
     updateExisting: true,
@@ -711,44 +710,23 @@ test('server-side pagination searches, filters, and selects the complete growing
     headers: { cookie: sessionCookie, 'content-type': 'application/json' },
     body: JSON.stringify(followerImportBody)
   });
-  assert.equal(followerPreviewResponse.status, 200);
-  const followerPreview = (await followerPreviewResponse.json()).preview;
-  assert.equal(followerPreview.mainUsernameChanged, 0);
-  assert.deepEqual(followerPreview.mainUsernameChanges, []);
-  const followerImport = await api('/api/import', {
+  assert.equal(followerPreviewResponse.status, 400);
+  assert.match((await followerPreviewResponse.json()).error, /تحديث المتابعين فقط غير مدعوم/);
+  const followerImportResponse = await fetch(`${baseUrl}/api/import`, {
     method: 'POST',
-    body: {
-      ...followerImportBody,
-      previewId: followerPreview.previewId,
-      acknowledgeUnknownColumns: true,
-      confirmAllNew: true
-    }
+    headers: { cookie: sessionCookie, 'content-type': 'application/json' },
+    body: JSON.stringify(followerImportBody)
   });
-  const importedMainAccount = (await api(`/api/influencers?q=partial_instagram`)).rows[0];
-  assert.equal(importedMainAccount['Best Platform'], 'TikTok');
-  assert.equal(importedMainAccount.Main_Username, 'partial_tiktok');
-  assert.equal(followerImport.followersOnly, true);
-  assert.equal(followerImport.updatedAccounts, 2);
-  assert.equal(followerImport.unmatched, 1);
-  assert.equal(followerImport.invalid, 1);
-  assert.equal(followerImport.ambiguous, 0);
-  const afterFollowerImport = await api('/api/influencers?q=partial_instagram');
-  assert.equal(afterFollowerImport.rows[0]['Followers Count I'], '75000');
-  assert.equal(afterFollowerImport.rows[0].Name, 'Partial import creator');
-  assert.equal(afterFollowerImport.rows[0]['Username I'], 'partial_instagram');
-  assert.equal(afterFollowerImport.rows[0]['Followers Count T'], '120000');
-  assert.equal((await api('/api/influencers/meta')).stats.total, beforeFollowerImportCount);
+  assert.equal(followerImportResponse.status, 400);
+  assert.match((await followerImportResponse.json()).error, /تحديث المتابعين فقط غير مدعوم/);
+  const followerImportAfter = await api('/api/influencers?q=partial_instagram');
+  assert.equal(followerImportAfter.rows[0]['Best Platform'], 'TikTok');
+  assert.equal(followerImportAfter.rows[0].Main_Username, 'partial_tiktok');
+  assert.equal(followerImportAfter.rows[0]['Followers Count I'], '50000');
+  assert.equal(followerImportAfter.rows[0]['Followers Count T'], '100000');
   const followerHistoryDb = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(followerHistoryDb.prepare("SELECT COUNT(*) AS count FROM influencer_follower_history WHERE source = 'import'").get().count, 3);
-  assert.equal(followerHistoryDb.prepare('SELECT updated_count FROM import_batches WHERE id = ?')
-    .get(followerImport.batchId).updated_count, 1);
+  assert.equal(followerHistoryDb.prepare("SELECT COUNT(*) AS count FROM influencer_follower_history WHERE source = 'import'").get().count, 1);
   followerHistoryDb.close();
-  const followerUndo = await api(`/api/import/batches/${followerImport.batchId}/undo`, {
-    method: 'POST', body: {}
-  });
-  assert.equal(followerUndo.undone, 1, JSON.stringify(followerUndo));
-  assert.equal(followerUndo.mainUsernameChanged, 0);
-  assert.deepEqual(followerUndo.mainUsernameChanges, []);
   const restoredFollowerDb = new DatabaseSync(databasePath, { readOnly: true });
   const restoredFollowerRecord = JSON.parse(restoredFollowerDb
     .prepare('SELECT record_json FROM influencers WHERE id = ?').get(importSeed.record.id).record_json);
@@ -816,9 +794,10 @@ test('server-side pagination searches, filters, and selects the complete growing
       ) WHERE normalized_username <> '';
     END;`);
   legacyDuplicateDb.close();
-  const ambiguousFollowerImport = await api('/api/import', {
+  const ambiguousFollowerImport = await fetch(`${baseUrl}/api/import`, {
     method: 'POST',
-    body: {
+    headers: { cookie: sessionCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
       followersOnly: true,
       rows: [{
         'Influencer ID': importSeed.record.id,
@@ -826,10 +805,9 @@ test('server-side pagination searches, filters, and selects the complete growing
         'Followers Count I': '80000',
         'Update Date': '2026-11-05'
       }]
-    }
+    })
   });
-  assert.equal(ambiguousFollowerImport.updatedAccounts, 0);
-  assert.equal(ambiguousFollowerImport.ambiguous, 1);
+  assert.equal(ambiguousFollowerImport.status, 400);
 
   assert.equal((await api('/api/influencers?q=new_test_creator')).total, 1);
   assert.equal((await api('/api/influencers?page=1&pageSize=50&sort=recent')).rows[0].id, legacyDuplicateId);

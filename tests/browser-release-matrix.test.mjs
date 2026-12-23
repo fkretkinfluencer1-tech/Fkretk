@@ -171,10 +171,11 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
             assert.equal(menuState.role, 'menu');
             assert.equal(menuState.position, 'fixed');
             assert.equal(menuState.renderedOnBody, true);
-            for (const action of ['copy-catalog-users', 'add-catalog-influencers', 'rename-offer',
+            for (const action of ['copy-catalog-users', 'edit-catalog', 'add-catalog-influencers',
               'toggle-offer-status', 'toggle-catalog', 'delete-catalog']) {
               assert.ok(menuState.actions.includes(action), `Missing menu option ${action}`);
             }
+            assert.equal(menuState.actions.includes('rename-offer'), false);
             assert.deepEqual(menuState.copyDecisions, ['accepted', 'rejected', 'all-names']);
             assert.equal(menuState.deleteIsDanger, true);
             assert.ok(menuState.bounds.left >= 0 && menuState.bounds.top >= 0
@@ -454,8 +455,17 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
     const decisionPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await decisionPage.goto(`${baseUrl}/client/${secondCatalog.url.split('/').at(-1)}`);
     await decisionPage.locator('.offer-card').first().waitFor();
+    const cardCountBeforeDecision = await decisionPage.locator('.offer-card').count();
+    await decisionPage.evaluate(() => window.scrollTo(0, 260));
+    const scrollBeforeDecision = await decisionPage.evaluate(() => window.scrollY);
+    let acceptedNavigations = 0;
+    const navigationCounter = () => { acceptedNavigations += 1; };
+    decisionPage.on('framenavigated', navigationCounter);
     await decisionPage.locator('.offer-actions button[data-offer-decision="accepted"]').click();
     await decisionPage.locator('.offer-button-undo').waitFor({ state: 'visible' });
+    assert.equal(await decisionPage.locator('.offer-card').count(), cardCountBeforeDecision);
+    assert.equal(await decisionPage.evaluate(() => window.scrollY), scrollBeforeDecision);
+    assert.equal(acceptedNavigations, 0);
     assert.equal(await decisionPage.locator('.offer-button-undo').count(), 1);
     assert.equal(await decisionPage.locator('[data-offer-decision="accepted"], [data-offer-decision="rejected"]').count(), 0);
     assert.match(await decisionPage.locator('.offer-decision-state.accepted').innerText(), /تمت الموافقة|Approved/);
@@ -471,8 +481,15 @@ test('login, dashboard, database, and client link render across mobile/desktop, 
     assert.equal(revertResponse.status(), 200, await revertResponse.text());
     await decisionPage.locator('[data-offer-decision="accepted"]').first().waitFor({ state: 'visible', timeout: 60000 });
     assert.equal(await decisionPage.locator('.offer-button-undo').count(), 0);
+    const cardCountBeforeRejectedDecision = await decisionPage.locator('.offer-card').count();
+    await decisionPage.evaluate(() => window.scrollTo(0, 260));
+    const scrollBeforeRejectedDecision = await decisionPage.evaluate(() => window.scrollY);
+    const rejectionNavigationCount = acceptedNavigations;
     await decisionPage.locator('[data-offer-decision="rejected"]').click();
     await decisionPage.locator('.offer-button-undo').waitFor({ state: 'visible' });
+    assert.equal(await decisionPage.locator('.offer-card').count(), cardCountBeforeRejectedDecision);
+    assert.equal(await decisionPage.evaluate(() => window.scrollY), scrollBeforeRejectedDecision);
+    assert.equal(acceptedNavigations, rejectionNavigationCount);
     assert.equal(await decisionPage.locator('[data-offer-decision="accepted"], [data-offer-decision="rejected"]').count(), 0);
     assert.match(await decisionPage.locator('.offer-decision-state.rejected').innerText(), /تم الرفض|Rejected/);
     await decisionPage.reload({ waitUntil: 'domcontentloaded' });

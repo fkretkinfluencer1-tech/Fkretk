@@ -940,7 +940,22 @@ test('visit schedules stay independent, private, auditable, and import-safe', as
     const lightButtonBounds = await settledBounds(themeToggle);
     await themeToggle.click();
     const darkButtonBounds = await settledBounds(themeToggle);
-    assertStableBounds(darkButtonBounds, lightButtonBounds, 'after toggling the theme');
+    assert.ok(
+      Math.abs(darkButtonBounds.width - lightButtonBounds.width) <= 0.5,
+      `Theme control width changed after toggling the theme: ${lightButtonBounds.width} -> ${darkButtonBounds.width}`
+    );
+    await themeToggle.click();
+    const restoredLightButtonBounds = await settledBounds(themeToggle);
+    assert.ok(
+      Math.abs(restoredLightButtonBounds.width - darkButtonBounds.width) <= 0.5,
+      `Theme control width changed after toggling back: ${darkButtonBounds.width} -> ${restoredLightButtonBounds.width}`
+    );
+    await themeToggle.click();
+    const restoredDarkButtonBounds = await settledBounds(themeToggle);
+    assert.ok(
+      Math.abs(restoredDarkButtonBounds.width - restoredLightButtonBounds.width) <= 0.5,
+      `Theme control width changed after the next toggle: ${restoredLightButtonBounds.width} -> ${restoredDarkButtonBounds.width}`
+    );
     const darkBackground = await publicPage.locator('body').evaluate((body) => ({
       image: getComputedStyle(body).backgroundImage,
       color: getComputedStyle(body).backgroundColor

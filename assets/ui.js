@@ -141,6 +141,7 @@
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', label);
     let suppressNextClick = false;
+    let ignoreInitialDocumentScroll = false;
 
     groups.forEach((group, groupIndex) => {
       if (groupIndex) {
@@ -182,7 +183,7 @@
       const viewportWidth = document.documentElement.clientWidth;
       const viewportHeight = document.documentElement.clientHeight;
       menu.style.maxWidth = `${Math.max(120, viewportWidth - gap * 2)}px`;
-      menu.style.maxHeight = `${Math.max(120, viewportHeight - gap * 2)}px`;
+      menu.style.maxHeight = `${Math.max(80, Math.min(460, viewportHeight * 0.7, viewportHeight - gap * 2))}px`;
       const height = menu.getBoundingClientRect().height;
       const width = menu.getBoundingClientRect().width;
       const below = viewportHeight - anchor.bottom - gap;
@@ -203,6 +204,7 @@
       trigger.setAttribute('aria-expanded', 'false');
       document.removeEventListener('pointerdown', closeOnOutside);
       document.removeEventListener('scroll', closeOnScroll, true);
+      document.removeEventListener('wheel', closeOnWheel, true);
       document.removeEventListener('keydown', handleKeydown);
       window.removeEventListener('resize', closeOnScroll);
       if (activeActionMenu?.close === closeMenu) activeActionMenu = null;
@@ -213,7 +215,14 @@
       if (!menu.contains(event.target) && !trigger.contains(event.target)) closeMenu();
     }
 
-    function closeOnScroll() {
+    function closeOnScroll(event) {
+      if ((event.target instanceof Node && menu.contains(event.target))
+        || (ignoreInitialDocumentScroll && event.target === document && event.isTrusted)) return;
+      closeMenu();
+    }
+
+    function closeOnWheel(event) {
+      if (menu.contains(event.target)) return;
       closeMenu();
     }
 
@@ -241,10 +250,13 @@
       positionMenu();
       activeActionMenu = { close: closeMenu };
       document.addEventListener('pointerdown', closeOnOutside);
-      document.addEventListener('scroll', closeOnScroll, true);
       document.addEventListener('keydown', handleKeydown);
+      ignoreInitialDocumentScroll = true;
+      menu.querySelector('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
+      document.addEventListener('scroll', closeOnScroll, true);
+      document.addEventListener('wheel', closeOnWheel, true);
       window.addEventListener('resize', closeOnScroll);
-      menu.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
+      requestAnimationFrame(() => requestAnimationFrame(() => { ignoreInitialDocumentScroll = false; }));
     }
 
     trigger.addEventListener('click', () => {

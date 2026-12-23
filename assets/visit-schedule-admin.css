@@ -188,3 +188,14 @@
   .visit-schedule-entry > strong { grid-column: auto; }
   .visit-manual-confirm { grid-template-columns: minmax(0, 1fr); }
 }
+
+::selection {
+  color: inherit;
+  background: var(--fk-selection-background);
+  text-shadow: none;
+}
+::-moz-selection {
+  color: inherit;
+  background: var(--fk-selection-background);
+  text-shadow: none;
+}

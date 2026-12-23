@@ -173,15 +173,34 @@ function t(key) {
   return copy[language][key] || copy.ar[key] || key;
 }
 
+function setThemeToggleWidth() {
+  const button = document.querySelector('#offer-theme-toggle');
+  const style = getComputedStyle(button);
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  context.font = style.font;
+  const widestLabel = Math.max(
+    context.measureText(t('themeDark')).width,
+    context.measureText(t('themeLight')).width
+  );
+  const horizontalSpace = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+  button.style.width = `${Math.ceil(widestLabel + horizontalSpace)}px`;
+}
+
 function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.body.dataset.theme = dark ? 'dark' : 'light';
   const button = document.querySelector('#offer-theme-toggle');
   button.textContent = dark ? t('themeLight') : t('themeDark');
+  setThemeToggleWidth();
   button.setAttribute('aria-label', button.textContent);
   button.setAttribute('aria-pressed', String(dark));
   if (resultData) updateBrand(resultData);
 }
+
+window.addEventListener('resize', setThemeToggleWidth);
+document.fonts.ready.then(setThemeToggleWidth);
 
 function setLanguage(nextLanguage) {
   language = nextLanguage;
@@ -611,6 +630,50 @@ function appendDecisionSummary(parent, items) {
   approvalCount.textContent = new Intl.NumberFormat(language).format(rate);
   panel.append(approvalCount);
   parent.append(panel);
+}
+
+function updateDecisionCard(card, item) {
+  if (!card) return;
+  const actions = card.querySelector('.offer-actions');
+  if (!actions) return;
+  actions.replaceChildren();
+  if (item.decision === 'accepted' || item.decision === 'rejected') {
+    const status = document.createElement('span');
+    status.className = `offer-decision-state ${item.decision}`;
+    status.textContent = decisionLabel(item.decision);
+    actions.append(status);
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.className = 'offer-button offer-button-undo';
+    undo.dataset.offerDecision = 'reverted';
+    undo.dataset.action = 'revert';
+    undo.dataset.influencerId = item.influencerId;
+    undo.textContent = t('undoDecision');
+    actions.append(undo);
+  } else {
+    for (const [decision, label] of [['accepted', t('approve')], ['rejected', t('reject')]]) {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.className = `offer-button ${decision === 'accepted' ? 'offer-button-primary' : 'offer-button-secondary'}`;
+      control.dataset.offerDecision = decision;
+      control.dataset.action = decision === 'accepted' ? 'accept' : 'reject';
+      control.dataset.influencerId = item.influencerId;
+      control.setAttribute('aria-pressed', 'false');
+      control.textContent = label;
+      actions.append(control);
+    }
+  }
+}
+
+function updateDecisionSummary() {
+  if (!resultData) return;
+  const current = app.querySelector('.offer-decision-summary');
+  if (!current) return;
+  const replacement = document.createElement('div');
+  replacement.className = 'offer-decision-summary-host';
+  appendDecisionSummary(replacement, resultData.influencers || []);
+  const summary = replacement.querySelector('.offer-decision-summary');
+  if (summary) current.replaceWith(summary);
 }
 
 function renderProspective(result) {
@@ -1132,19 +1195,15 @@ app.addEventListener('click', async (event) => {
   }
   const button = event.target.closest('[data-offer-decision]');
   if (!button) return;
+  event.preventDefault();
   const influencerId = button.dataset.influencerId;
   const decision = button.dataset.offerDecision;
   if (!influencerId || decisionRequests.has(influencerId)) return;
   decisionRequests.add(influencerId);
   const card = button.closest('.offer-card');
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
   card?.querySelectorAll('[data-offer-decision]').forEach((control) => { control.disabled = true; });
-  if (resultData) {
-    const optimistic = resultData.influencers?.find((entry) => entry.influencerId === influencerId);
-    if (optimistic) {
-      optimistic.decision = decision === 'reverted' ? 'pending' : decision;
-      render(resultData);
-    }
-  }
   try {
     const response = await fetch('/api/public/offers/' + encodeURIComponent(token) + '/decisions', {
       method: 'POST',
@@ -1160,13 +1219,13 @@ app.addEventListener('click', async (event) => {
     if (resultData) {
       const item = resultData.influencers?.find((entry) => entry.influencerId === influencerId);
       if (item) item.decision = decision === 'reverted' ? 'pending' : decision;
-      render(resultData);
-    } else {
-      await load();
+      updateDecisionCard(card, item);
+      updateDecisionSummary();
+      requestAnimationFrame(() => window.scrollTo(scrollX, scrollY));
     }
   } catch (error) {
     showDecisionToast(error.message || t('saveError'), 'error');
-    await load();
+    card?.querySelectorAll('[data-offer-decision]').forEach((control) => { control.disabled = false; });
   } finally {
     decisionRequests.delete(influencerId);
   }

@@ -241,6 +241,12 @@
     const preview = state.preview?.scheduleId === scheduleId ? state.preview : null;
     if (!preview) return;
     const wrapper = element('section', 'visit-schedule-preview');
+    if (preview.usernameColumn) {
+      const sourceInfo = `أُخذت اليوزرات من العمود ${preview.usernameColumn}.`;
+      wrapper.append(element('p', '', preview.ignoredColumns?.length
+        ? `${sourceInfo} تُجاهلت الأعمدة الإضافية: ${preview.ignoredColumns.join('، ')}.`
+        : sourceInfo));
+    }
     const counts = Object.entries(preview.counts).map(([key, count]) => `${statusLabels[key] || key}: ${count}`).join(' · ');
     wrapper.append(element('p', '', counts));
     const table = element('table');

@@ -7,9 +7,9 @@
   <meta name="description" content="شركة تسويق بالمؤثرين في السعودية، إدارة حملات المؤثرين، اختيار صناع المحتوى، وتنظيم الحملات التسويقية عبر منصة متكاملة لإدارة البيانات والتعاونات والمخرجات.">
   <meta name="keywords" content="شركة تسويق بالمؤثرين, إدارة حملات المؤثرين, التسويق عبر المؤثرين في السعودية, شركات إدارة المؤثرين, صناع المحتوى في السعودية, حملات تسويقية مع المؤثرين, Influencer Marketing Agency">
   <title>فكرتك | إدارة المؤثرين</title>
-  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.8">
-  <link rel="stylesheet" href="/assets/admin.css?v=2.0.8">
-  <link rel="stylesheet" href="/assets/visit-schedule-admin.css?v=1.0.0">
+  <link rel="stylesheet" href="/assets/fikratak-design.css?v=2.0.12">
+  <link rel="stylesheet" href="/assets/admin.css?v=2.0.10">
+  <link rel="stylesheet" href="/assets/visit-schedule-admin.css?v=1.0.1">
 </head>
 <body>
   <div class="auth-shell" id="auth-screen">
@@ -131,18 +131,14 @@
             <input id="import-zip-input" type="file" accept=".zip,application/zip">
             <p class="notice notice-warning" id="import-maintenance-notice" hidden aria-live="polite"></p>
             <div class="import-primary-actions">
-              <button class="button button-secondary" id="template-button" type="button">تحميل قالب Excel</button>
+              <button class="button button-secondary" id="template-button" type="button">قالب الإضافة بلا معرّف</button>
+              <button class="button button-secondary" id="template-update-button" type="button">قالب التحديث</button>
               <button class="button button-secondary" id="import-button" type="button">رفع ملف بيانات</button>
             </div>
             <button class="button button-secondary" id="image-zip-button" type="button">اختيار صور ZIP (اختياري)</button>
             <button class="button button-secondary" id="import-preview-button" type="button" disabled>معاينة قبل الاستيراد</button>
             <button class="button button-primary" id="import-start-button" type="button" disabled>ابدأ الاستيراد</button>
             <button class="button button-quiet" id="import-clear-button" type="button" disabled>إلغاء الملفات</button>
-            <section class="import-commit-gates" id="import-commit-gates" hidden>
-              <label id="import-all-new-wrap" hidden><input id="import-all-new-confirm" type="checkbox"><span id="import-all-new-confirm-text">أؤكد أن كل الصفوف جديدة رغم وجود سجلات محفوظة</span></label>
-              <label id="import-restore-archived-wrap" hidden><input id="import-restore-archived" type="checkbox"><span id="import-restore-archived-text">استعد السجلات المؤرشفة المطابقة بالحساب</span></label>
-            </section>
-            <label class="import-update-toggle" id="import-followers-only-option"><input id="import-followers-only" type="checkbox">تحديث أعداد المتابعين فقط؛ لا يشمل الصور أو بيانات أخرى</label>
             <p class="import-selection-status" id="import-selection-status" aria-live="polite">اختر ملف Excel/CSV أولًا، ثم أضف ZIP اختياريًا واضغط «معاينة قبل الاستيراد».</p>
             <p class="import-help">ZIP اختياري. مثال الأعمدة: Name، Username I، Followers Count I، Profile Image URL. يمكن أن يحتوي العمود على رابط HTTPS مباشر. لملف ZIP سمِّ الصور بالمنصة واسم المستخدم مثل instagram_demo_creator.jpg أو tiktok_demo_creator.png؛ لا تستخدم الاسم الظاهر للمؤثر للمطابقة.</p>
             <section class="import-preview" id="import-preview" hidden aria-live="polite">
@@ -462,13 +458,6 @@
           </div>
         </div>
         <p id="dashboard-load-error" role="status" aria-live="polite" hidden></p>
-        <section class="dashboard-panel" id="system-status-card" aria-labelledby="system-status-title" hidden>
-          <div class="dashboard-panel-heading">
-            <div><h3 id="system-status-title">حالة النظام</h3><p id="system-status-summary">جارٍ فحص الجاهزية…</p></div>
-            <button class="dashboard-panel-link" id="system-status-refresh" type="button">إعادة الفحص</button>
-          </div>
-          <div class="dashboard-breakdown" id="system-status-checks"></div>
-        </section>
         <div class="dashboard-metrics" aria-label="مؤشرات قاعدة المؤثرين">
           <article class="dashboard-metric dashboard-metric-primary"><div class="dashboard-metric-label"><span>إجمالي المؤثرين</span><span class="dashboard-metric-icon dashboard-metric-icon-total"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><strong id="dashboard-total">—</strong><span class="dashboard-metric-share" id="dashboard-share-total">100% من القاعدة</span><span class="dashboard-metric-note">سجلات محفوظة في قاعدة البيانات</span></article>
           <article class="dashboard-metric"><div class="dashboard-metric-label"><span>إجمالي الحسابات الاجتماعية</span><span class="dashboard-metric-icon dashboard-metric-icon-accounts" data-icon="share"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg></span></div><strong id="dashboard-accounts">—</strong><span class="dashboard-metric-share" id="dashboard-share-accounts">100% من الحسابات</span><span class="dashboard-metric-note">إنستجرام وتيك توك وسناب شات</span></article>
@@ -690,7 +679,7 @@
         <div class="catalog-workspace">
           <p class="notice notice-warning link-key-warning" id="link-key-warning" role="alert" hidden>مفتاح FIKRATAK_LINK_KEY غير مضبوط أو غير صالح؛ إنشاء الروابط الجديدة معطّل. اضبط مفتاحًا صالحًا ثم أعد تشغيل الخادم.</p>
           <section class="catalog-builder" id="catalog-builder-panel">
-            <h2>إنشاء عرض عميل</h2>
+            <h2 id="catalog-builder-title">إنشاء عرض عميل</h2>
             <p>اختر المؤثرين الذين تريد عرضهم لهذا العميل فقط. ستظهر في الصفحة الخارجية أسماؤهم وأعداد متابعيهم وروابط حساباتهم، دون تفاصيل قاعدة بياناتكم الداخلية.</p>
             <p class="form-help">اختيار المؤثرين هنا يجهّز عرضًا فقط؛ لا ينشئ حملة أو يغيّر حالة عملهم الداخلية. قرارات العميل تُسجّل في العرض منفصلة عن حالة التشغيل.</p>
             <p class="form-help">ملاحظة: الرابط يعمل محليًا على هذا الجهاز حاليًا. إتاحته للعميل عن بُعد تحتاج استضافة آمنة عبر HTTPS.</p>
@@ -729,7 +718,7 @@
                     <div class="catalog-section-heading"><div><h3 id="catalog-details-heading">بيانات العرض</h3><p>اسم البراند هو عنوان صفحة العميل والاسم الافتراضي لمكان الزيارة.</p></div></div>
                     <div class="catalog-form-fields">
                       <div class="form-field"><label for="catalog-company-name">اسم البراند <span aria-hidden="true">*</span></label><input id="catalog-company-name" name="companyName" maxlength="150" placeholder="مثال: مطعم أو متجر" required></div>
-                      <input id="catalog-offer-name" name="offerName" type="hidden">
+                      <div class="form-field"><label for="catalog-offer-name">عنوان العرض <span aria-hidden="true">*</span></label><input id="catalog-offer-name" name="offerName" maxlength="150" required></div>
                       <div class="form-field"><label for="catalog-client-name">اسم العميل (اختياري)</label><input id="catalog-client-name" name="clientName" maxlength="100"></div>
                       <div class="form-field"><label for="catalog-expires-at">تاريخ انتهاء الرابط (اختياري)</label><input id="catalog-expires-at" name="expiresAt" type="date" aria-describedby="catalog-expires-help"></div>
                       <div class="form-field"><label for="catalog-offer-status">حالة العرض</label><select id="catalog-offer-status" name="offerStatus" class="field-control"><option value="draft">مسودة</option><option value="published">منشور</option></select></div>
@@ -758,6 +747,8 @@
                         <button class="button button-secondary" id="catalog-template-button" type="button">تنزيل قالب الملف الموحد</button>
                         <button class="button button-secondary" id="catalog-excel-button" type="button">رفع XLSX أو CSV</button>
                         <input id="catalog-excel-file" type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden>
+                        <label class="form-field" for="catalog-usernames-paste"><span>أو الصق قائمة اليوزرات (عمودًا أو جدول Excel)</span><textarea class="field-control" id="catalog-usernames-paste" rows="3" placeholder="Username&#10;creator_handle"></textarea></label>
+                        <button class="button button-secondary" id="catalog-paste-preview" type="button">معاينة القائمة الملصوقة</button>
                       </div>
                       <section id="catalog-import-preview" class="notice hidden" aria-live="polite"></section>
                       <div class="catalog-pagination" id="catalog-pagination" aria-label="صفحات نتائج المؤثرين"></div>
@@ -923,6 +914,7 @@
         <div class="form-field"><label for="new-user-role">الصلاحية</label><select id="new-user-role" name="role"><option value="editor">محرر</option><option value="viewer">قراءة فقط</option><option value="admin">مدير</option></select></div>
         <button class="button button-primary" type="submit">إضافة مستخدم</button>
       </form>
+      <p class="form-help" id="users-message" role="status" aria-live="polite" hidden></p>
       <div id="users-list"></div>
       <p class="form-help">اسم المستخدم من 3 إلى 32 حرفًا أو رقمًا، ويقبل المسافات والنقطة والشرطة والشرطة السفلية. كلمة المرور الجديدة من 12 إلى 128 حرفًا. اتركها فارغة للإبقاء على كلمة المرور الحالية.</p>
     </div>
@@ -963,7 +955,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/assets/i18n.js?v=2.0.1"></script>
-  <script src="/assets/ui.js?v=2.0.7"></script>
+  <script src="/assets/ui.js?v=2.0.8"></script>
   <script src="/assets/icons.js?v=2.0.0"></script>
   <script src="assets/country-locations.js?v=2.0.0"></script>
   <script src="assets/follower-tiers.js?v=2.0.0"></script>
@@ -1619,6 +1611,9 @@
       'Video References · نماذج من الأعمال السابقة': 'Campaign Video References',
       'الفيديوهات المختارة من مكتبة أعمال فكرتك': 'Videos selected from the Fikratak work library',
       'إنشاء عرض عميل': 'Create a client presentation',
+      'تعديل العرض': 'Edit offer',
+      'حفظ تعديلات العرض': 'Save offer changes',
+      'عنوان العرض': 'Offer title',
       'تاريخ انتهاء الرابط (اختياري)': 'Link expiration date (optional)',
       'يظل الرابط صالحًا حتى نهاية التاريخ المحدد بتوقيت UTC. اتركه فارغًا بلا انتهاء.': 'The link stays valid through the selected date in UTC. Leave blank for no expiry.',
       'حفظ تاريخ انتهاء الرابط': 'Save link expiration date',
@@ -1887,6 +1882,11 @@
       'قراءة فقط': 'Read only',
       'مدير': 'Administrator',
       'إضافة مستخدم': 'Add user',
+      'لتأكيد حذف المستخدم، اكتب اسم المستخدم كما هو:': 'To confirm deleting this user, type the username exactly:',
+      'لم يتم حذف المستخدم. يجب إدخال اسم المستخدم كما هو.': 'The user was not deleted. Enter the username exactly as shown.',
+      'تم حذف المستخدم.': 'User deleted.',
+      'تم تغيير كلمة مرورك. سجّل الدخول مجددًا باستخدام كلمة المرور الجديدة.': 'Your password has changed. Sign in again with your new password.',
+      'لا يمكنك حذف حسابك أثناء استخدامه.': 'You cannot delete your own account while using it.',
       'اسم المستخدم من 3 إلى 32 حرفًا أو رقمًا، ويقبل المسافات والنقطة والشرطة والشرطة السفلية. كلمة المرور الجديدة من 12 إلى 128 حرفًا. اتركها فارغة للإبقاء على كلمة المرور الحالية.': 'Usernames must be 3–32 characters and may contain letters, numbers, spaces, periods, hyphens, and underscores. New passwords must be 12–128 characters. Leave the password empty to keep the current one.',
       'المدير يدير المستخدمين ويحذف السجلات.': 'Administrators can manage users and delete records.',
       'تم': 'Done',
@@ -2184,7 +2184,7 @@
               active: row.querySelector('input[type="checkbox"]').checked
             }
           ]));
-          loadUsers(edits).catch((error) => showToast(error.message));
+          loadUsers(edits).catch((error) => showUsersMessage(error.message, 'error'));
         }
         if (activeSection === 'client-prep') renderClientPreparation();
         if (activeSection === 'campaigns') {
@@ -2465,7 +2465,6 @@
       $('#account-conflicts-tab').hidden = !canManageApp(user);
       $('#client-prep-tab').hidden = !['admin', 'editor'].includes(user.role);
       $('#catalog-builder-panel').hidden = !canManageApp(user);
-      $('#import-followers-only-option').hidden = !canEdit;
       $('#add-button').hidden = !canEdit;
       $('#dashboard-add-button').hidden = !canEdit;
       $('#dashboard-prep-button').hidden = !['admin', 'editor'].includes(user.role);
@@ -2485,7 +2484,7 @@
         const status = await api('/api/import/status');
         const paused = status.paused === true;
         ['import-button', 'image-zip-button', 'import-preview-button', 'import-start-button', 'import-clear-button',
-          'import-data-input', 'import-zip-input', 'import-followers-only-option'].forEach((selector) => {
+          'import-data-input', 'import-zip-input'].forEach((selector) => {
           $(selector.startsWith('#') ? selector : `#${selector}`).hidden = paused;
         });
         const notice = $('#import-maintenance-notice');
@@ -2509,31 +2508,6 @@
       databaseRowsPromise = pending;
       return pending;
     }
-
-    async function loadSystemStatus() {
-      if (state.user?.role !== 'admin') {
-        $('#system-status-card').hidden = true;
-        return;
-      }
-      $('#system-status-card').hidden = false;
-      $('#system-status-summary').textContent = 'جارٍ فحص الجاهزية…';
-      try {
-        const result = await api('/api/preflight-status');
-        $('#system-status-summary').textContent = result.ready ? 'النظام جاهز لبيئة التشغيل' : 'توجد عناصر تحتاج مراجعة';
-        const container = $('#system-status-checks');
-        container.replaceChildren();
-        for (const check of result.checks) {
-          const item = document.createElement('span');
-          item.className = `dashboard-breakdown-item ${check.ok ? '' : 'dashboard-breakdown-item-warning'}`;
-          item.textContent = `${check.ok ? '✓' : '!'} ${check.name}: ${check.detail}`;
-          container.append(item);
-        }
-      } catch (error) {
-        $('#system-status-summary').textContent = error.message || 'تعذر فحص الجاهزية';
-      }
-    }
-
-    $('#system-status-refresh').addEventListener('click', () => { void loadSystemStatus(); });
 
     async function refreshRecords() {
       let result;
@@ -2573,7 +2547,6 @@
         await ensureDatabaseRows();
       }
       await renderLookupResults($('#lookup-input').value.trim());
-      void loadSystemStatus();
     }
 
     async function boot() {
@@ -3086,6 +3059,13 @@
       toast.classList.add('show');
       clearTimeout(state.toastTimer);
       state.toastTimer = setTimeout(() => toast.classList.remove('show'), 2800);
+    }
+    function showUsersMessage(message, type = 'status') {
+      const notice = $('#users-message');
+      notice.textContent = text(message);
+      notice.hidden = !message;
+      notice.setAttribute('role', type === 'error' ? 'alert' : 'status');
+      notice.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
     }
     function displayValue(value) {
       return String(value ?? '').split(' · ')
@@ -4640,10 +4620,9 @@
     function updateImportSelectionStatus() {
       const status = $('#import-selection-status');
       const english = state.language === 'en';
-      const followersOnly = $('#import-followers-only').checked;
       const parts = [];
       if (pendingImportDataFile) parts.push(`${english ? 'Data file' : 'ملف البيانات'}: ${pendingImportDataFile.name}`);
-      if (pendingImportZipFile && !followersOnly) parts.push(`${english ? 'Image ZIP' : 'ملف صور ZIP'}: ${pendingImportZipFile.name}`);
+      if (pendingImportZipFile) parts.push(`${english ? 'Image ZIP' : 'ملف صور ZIP'}: ${pendingImportZipFile.name}`);
       status.textContent = parts.length
         ? parts.join(' · ')
         : text('اختر ملف Excel/CSV أولًا، ثم أضف ZIP اختياريًا واضغط «معاينة قبل الاستيراد».');
@@ -4651,18 +4630,10 @@
       $('#import-clear-button').disabled = !pendingImportDataFile && !pendingImportZipFile;
     }
     function updateFollowersOnlyControls() {
-      const followersOnly = $('#import-followers-only').checked;
-      $('#image-zip-button').disabled = followersOnly;
-      $('#import-zip-input').disabled = followersOnly;
-      if (followersOnly && pendingImportZipFile) {
-        pendingImportZipFile = null;
-        $('#import-zip-input').value = '';
-      }
       pendingImportPreview = null;
       $('#import-preview').hidden = true;
       $('#import-review-download').hidden = true;
       $('#import-start-button').disabled = true;
-      $('#import-commit-gates').hidden = true;
       updateImportSelectionStatus();
     }
     function clearImportSelection() {
@@ -4676,13 +4647,10 @@
       $('#import-preview-issues').replaceChildren();
       $('#import-review-download').hidden = true;
       $('#import-start-button').disabled = true;
-      $('#import-commit-gates').hidden = true;
-      for (const id of ['import-all-new-confirm', 'import-restore-archived']) $(`#${id}`).checked = false;
       updateImportSelectionStatus();
     }
     function renderImportPreview(preview) {
       const english = state.language === 'en';
-      const followersOnly = preview.followersOnly === true;
       const count = (value) => new Intl.NumberFormat(english ? 'en' : 'ar').format(value || 0);
       const host = $('#import-preview');
       const list = $('#import-preview-list');
@@ -4691,43 +4659,29 @@
       issues.replaceChildren();
       $('#import-preview-title').textContent = text('معاينة الاستيراد');
       const summaryParts = [
-        `${text(followersOnly ? 'عدد الصفوف' : 'عدد السجلات')}: ${count(preview.total)}`
+        `${text('عدد السجلات')}: ${count(preview.total)}`
       ];
-      if (!followersOnly) {
+      if (preview.integrity) {
+        summaryParts.push(`${text('عُثر على صورة')}: ${count(preview.matched)}`, `${text('بلا صورة')}: ${count(preview.missing)}`);
         summaryParts.push(
-          `${text('عُثر على صورة')}: ${count(preview.matched)}`,
-          `${text('بلا صورة')}: ${count(preview.missing)}`
-        );
-      }
-      if (!followersOnly && preview.integrity) {
-        summaryParts.push(
-          `${english ? 'New' : 'جديد'}: ${count(preview.integrity.creates)}`,
-          `${english ? 'Updated' : 'تحديث'}: ${count(preview.integrity.updates)}`,
-          `${english ? 'Unchanged / skipped' : 'بلا تغيير / متخطى'}: ${count((preview.integrity.unchanged || 0) + (preview.integrity.skipped || 0))}`,
-          `${english ? 'Needs review' : 'بحاجة إلى مراجعة'}: ${count(preview.integrity.needsReview)}`,
-          `${english ? 'Shared phone' : 'رقم مشترك'}: ${count(preview.integrity.sharedPhoneRows?.length)}`
+          `${english ? 'Would update' : 'سيُحدَّث'}: ${count(preview.integrity.updates)}`,
+          `${english ? 'Would add' : 'سيُضاف'}: ${count(preview.integrity.creates)}`,
+          `${english ? 'Automatic username changes' : 'تغيّر يوزر تلقائي'}: ${count(preview.integrity.usernameChanges || 0)}`,
+          `${english ? 'Skipped for review' : 'سيُتخطّى للمراجعة'}: ${count(preview.integrity.needsReview)}`
         );
       }
       if (preview.identityRejected) summaryParts.push(preview.identityError);
       if (preview.unknownColumns?.length) {
-        summaryParts.push(`${english ? 'Import stopped: unknown columns' : 'توقف الاستيراد: أعمدة غير معروفة'}: ${preview.unknownColumns.join(', ')}`);
+        summaryParts.push(`${english ? 'Unrecognized columns (preserved, not used for matching)' : 'أعمدة غير معروفة (محفوظة ولا تُستخدم للمطابقة)'}: ${preview.unknownColumns.join(', ')}`);
       }
-      if (preview.allNewConfirmationRequired) {
-        summaryParts.push(english
-          ? 'Every row would be new while the database already has records.'
-          : 'كل الصفوف ستُضاف كسجلات جديدة رغم وجود سجلات محفوظة.');
-      }
-      if (preview.restoreArchivedMatches) {
-        summaryParts.push(`${english ? 'Archived phone matches; restore confirmation required' : 'مطابقات مؤرشفة بالهاتف وتحتاج تأكيد الاستعادة'}: ${count(preview.restoreArchivedMatches)}`);
-      }
+      if (preview.duplicateFileWarning) summaryParts.push(preview.duplicateFileWarning);
+      if (preview.importBlockMessage) summaryParts.push(preview.importBlockMessage);
       if (preview.truncated) summaryParts.push(text('المعاينة تعرض أول 200 سجل فقط.'));
       $('#import-preview-summary').textContent = summaryParts.join(' · ');
       for (const item of preview.items) {
         const entry = document.createElement('li');
         const identity = item.accounts.map(account => `${account.platform} @${account.username}`).join(' · ');
-        const source = followersOnly
-          ? text('تُحدّث أعداد المتابعين فقط؛ لا تُعالج الصور في هذه العملية.')
-          : item.imageSource === 'zip'
+        const source = item.imageSource === 'zip'
           ? `${text('صورة مطابقة من ZIP')}: ${item.fileName}`
           : item.imageSource === 'url'
             ? text('رابط Profile Image URL موجود (سيُتحقق منه عند الاستيراد)')
@@ -4751,6 +4705,7 @@
         'shared-phone': english ? 'This phone number is shared with another record; records remain separate.' : 'رقم الهاتف مشترك مع سجل آخر؛ بقيت السجلات منفصلة.',
         'invalid-record-id': english ? 'The record ID is invalid or conflicting.' : 'معرّف السجل غير صالح أو متعارض.',
         'unknown-record-id': english ? 'The record ID does not exist in this database.' : 'معرّف السجل غير موجود في قاعدة البيانات.',
+        'ambiguous-date-mm-dd': english ? 'Ambiguous date interpreted as month/day/year.' : 'تاريخ ملتبس؛ فُسّر بصيغة شهر/يوم/سنة.',
         'ambiguous-exact-record': english ? 'The exact record already exists more than once.' : 'السجل المطابق موجود بأكثر من نسخة.',
         'missing-stable-identity': english ? 'A stable record identity is required.' : 'يلزم معرّف ثابت للسجل.',
         'invalid-follower-count': english ? 'The follower count is invalid and will be left blank.' : 'عدد المتابعين غير صالح؛ سيُترك فارغًا.',
@@ -4768,7 +4723,6 @@
       };
       const reviewEntries = [...(preview.integrity?.issues || []), ...(preview.integrity?.warnings || []), ...(preview.issues || [])];
       for (const row of preview.integrity?.sharedPhoneRows || []) reviewEntries.push({ row, reason: 'shared-phone' });
-      for (const column of preview.unknownColumns || []) reviewEntries.push({ row: '', reason: 'unknown-column', column });
       $('#import-review-download').hidden = reviewEntries.length === 0;
       $('#import-review-download').textContent = english ? 'Download review list (CSV)' : 'تنزيل قائمة المراجعة (CSV)';
       for (const issue of [
@@ -4786,17 +4740,6 @@
       $('#import-preview-issues-title').hidden = !issues.childElementCount;
       $('#import-preview-issues-title').textContent = english ? 'Preview notes' : 'ملاحظات المعاينة';
       host.hidden = false;
-      $('#import-all-new-wrap').hidden = !preview.allNewConfirmationRequired;
-      $('#import-restore-archived-wrap').hidden = !preview.restoreArchivedMatches;
-      $('#import-all-new-confirm-text').textContent = english
-        ? 'I confirm every row is new despite existing database records.'
-        : 'أؤكد أن كل الصفوف جديدة رغم وجود سجلات محفوظة';
-      $('#import-restore-archived-text').textContent = english
-        ? 'Restore archived records matched by username.'
-        : 'استعد السجلات المؤرشفة المطابقة باسم المستخدم';
-      $('#import-all-new-confirm').checked = false;
-      $('#import-restore-archived').checked = false;
-      $('#import-commit-gates').hidden = !preview.allNewConfirmationRequired && !preview.restoreArchivedMatches;
       updateImportCommitButton();
     }
     function downloadImportReview() {
@@ -4809,11 +4752,12 @@
       ].map((issue) => ({
         row: issue.row ?? '',
         issue: issue.reason,
-        details: issue.field || (Array.isArray(issue.accounts) ? issue.accounts.map((item) =>
+        details: issue.candidates?.map((candidate) =>
+          `${candidate.influencerId} ${candidate.name} (${Math.round(candidate.score * 100)}%; ${(candidate.evidence || []).join(' + ')})`
+        ).join(' | ') || issue.field || (Array.isArray(issue.accounts) ? issue.accounts.map((item) =>
           Array.isArray(item) ? item.join(': ') : `${item.platform || ''} @${item.username || ''}`).join(' | ') : '')
       }));
       for (const row of preview.integrity?.sharedPhoneRows || []) rows.push({ row, issue: 'shared-phone', details: '' });
-      for (const column of preview.unknownColumns || []) rows.push({ row: '', issue: 'unknown-column', details: column });
       if (!rows.length) return;
       downloadCSVContent(
         ['Row', 'Issue', 'Details'],
@@ -4823,9 +4767,8 @@
     }
     function updateImportCommitButton() {
       const preview = pendingImportPreview;
-      const blocked = !preview || preview.identityRejected || preview.importBlocked || preview.unknownColumns?.length
-        || (preview.allNewConfirmationRequired && !$('#import-all-new-confirm').checked)
-        || (preview.restoreArchivedMatches && !$('#import-restore-archived').checked);
+      const blocked = !preview || preview.identityRejected || preview.importBlocked
+        || Boolean(preview.duplicateFile);
       $('#import-start-button').disabled = Boolean(blocked);
     }
     async function previewSelectedImport() {
@@ -4834,9 +4777,7 @@
       button.disabled = true;
       $('#import-start-button').disabled = true;
       try {
-        const followersOnly = $('#import-followers-only').checked;
-        const body = await importRequestBody(pendingImportDataFile, followersOnly ? null : pendingImportZipFile);
-        body.followersOnly = followersOnly;
+        const body = await importRequestBody(pendingImportDataFile, pendingImportZipFile);
         const result = await api('/api/import/preview', { method: 'POST', body });
         pendingImportPreview = result.preview;
         renderImportPreview(result.preview);
@@ -4850,14 +4791,11 @@
       let completed = false;
       try {
         if (!pendingImportPreview) throw new Error(text('لم تتم المعاينة بعد.'));
-        const followersOnly = $('#import-followers-only').checked;
-        const body = await importRequestBody(file, followersOnly ? null : imageArchive);
+        const body = await importRequestBody(file, imageArchive);
         const result = await api('/api/import', {
           method: 'POST',
           body: {
-            ...body, followersOnly, previewId: pendingImportPreview.previewId,
-            confirmAllNew: $('#import-all-new-confirm').checked,
-            restoreArchivedMatches: $('#import-restore-archived').checked
+            ...body, previewId: pendingImportPreview.previewId
           }
         });
         completed = true;
@@ -4866,7 +4804,6 @@
       } catch (error) {
         showToast(state.language === 'en' ? `Could not read the file: ${error.message}` : `تعذر قراءة الملف: ${error.message}`);
       } finally {
-        $('#import-followers-only').checked = false;
         updateFollowersOnlyControls();
         if (completed) clearImportSelection();
         else updateImportCommitButton();
@@ -4896,13 +4833,9 @@
         }
       };
       $('#import-report-summary').replaceChildren();
-      const metrics = result.followersOnly
-        ? (english
-          ? [['Follower accounts updated', result.updatedAccounts], ['Unmatched', result.unmatched], ['Ambiguous', result.ambiguous], ['Invalid', result.invalid]]
-          : [['حسابات المتابعين المحدّثة', result.updatedAccounts], ['غير المطابقة', result.unmatched], ['الملتبسة', result.ambiguous], ['غير الصالحة', result.invalid]])
-        : (english
+      const metrics = english
           ? [['New records', result.created], ['Accounts updated', result.updated], ['Unchanged', result.unchanged], ['Needs review', result.needsReview], ['Shared phone rows', result.sharedPhones], ['Failed', result.failed]]
-          : [['سجلات جديدة', result.created], ['حسابات محدّثة', result.updated], ['لم تتغير', result.unchanged], ['بحاجة إلى مراجعة', result.needsReview], ['صفوف ذات رقم مشترك', result.sharedPhones], ['فشل الاستيراد', result.failed]]);
+          : [['سجلات جديدة', result.created], ['حسابات محدّثة', result.updated], ['لم تتغير', result.unchanged], ['بحاجة إلى مراجعة', result.needsReview], ['صفوف ذات رقم مشترك', result.sharedPhones], ['فشل الاستيراد', result.failed]];
       if (result.images) {
         metrics.push(...(english
           ? [['Images added', result.images.added], ['Images updated', result.images.updated], ['Images unchanged', result.images.unchanged], ['Image failures', result.images.failed]]
@@ -4996,8 +4929,18 @@
       const headers = [...csvHeaders([]), 'Profile Image URL'];
       downloadCSVContent(headers, [{}], 'fikratak-influencer-template.csv');
       showToast(state.language === 'en'
-        ? 'Blank CSV template downloaded. Fill it in, then choose it with Choose Excel/CSV file.'
-        : 'تم تنزيل قالب CSV فارغ. املأ صفًا لكل مؤثر ثم اختره عبر «اختيار ملف Excel/CSV».');
+        ? 'Addition CSV template downloaded without system IDs.'
+        : 'تم تنزيل قالب الإضافة CSV بلا معرّف نظام.');
+    }
+    async function downloadUpdateImportTemplate() {
+      try {
+        const result = await confirmedApi('/api/export', {}, 'تأكيد تصدير قالب التحديث');
+        if (!result) return;
+        downloadCSV(result.rows);
+        showToast(state.language === 'en'
+          ? 'Update template exported with real system IDs.'
+          : 'تم تصدير قالب التحديث بمعرّفات النظام الحقيقية.');
+      } catch (error) { showToast(error.message); }
     }
     async function exportCSV() {
       try {
@@ -5326,8 +5269,8 @@
         const password = document.createElement('input');
         password.type = 'password';
         password.autocomplete = 'new-password';
-        password.minLength = 3;
-        password.maxLength = 15;
+        password.minLength = 12;
+        password.maxLength = 128;
         password.placeholder = text('اختياري');
         password.value = preserved?.password || '';
         password.setAttribute('aria-label', `${text('كلمة مرور جديدة لـ')} ${user.username}`);
@@ -5349,10 +5292,17 @@
         saveButton.addEventListener('click', async () => {
           const changes = { role: role.value, active: active.checked };
           if (password.value) changes.password = password.value;
+          const changingOwnPassword = user.id === state.user.id && Boolean(changes.password);
           saveButton.disabled = true;
           try {
             await api(`/api/users/${encodeURIComponent(user.id)}`, { method: 'PUT', body: changes });
             password.value = '';
+            if (changingOwnPassword) {
+              $('#users-dialog').close();
+              await logout();
+              $('#auth-message').textContent = text('تم تغيير كلمة مرورك. سجّل الدخول مجددًا باستخدام كلمة المرور الجديدة.');
+              return;
+            }
             if (user.id === state.user.id) {
               const session = await api('/api/session');
               if (!session.user) { $('#users-dialog').close(); await logout(); return; }
@@ -5360,11 +5310,36 @@
               if (session.user.role !== 'admin') { $('#users-dialog').close(); showToast('تم تحديث دور حسابك.'); return; }
             }
             await loadUsers();
-            showToast('تم تحديث حساب المستخدم.');
-          } catch (error) { showToast(error.message); }
+            showUsersMessage('تم تحديث حساب المستخدم.');
+          } catch (error) { showUsersMessage(error.message, 'error'); }
           finally { saveButton.disabled = false; }
         });
-        actionCell.append(saveButton);
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'button button-danger';
+        deleteButton.type = 'button';
+        deleteButton.textContent = text('حذف');
+        deleteButton.addEventListener('click', async () => {
+          if (user.id === state.user.id) {
+            showUsersMessage('لا يمكنك حذف حسابك أثناء استخدامه.', 'error');
+            return;
+          }
+          const typedUsername = window.prompt(`${text('لتأكيد حذف المستخدم، اكتب اسم المستخدم كما هو:')} ${user.username}`);
+          if (typedUsername !== user.username) {
+            showUsersMessage('لم يتم حذف المستخدم. يجب إدخال اسم المستخدم كما هو.', 'error');
+            return;
+          }
+          deleteButton.disabled = true;
+          try {
+            await api(`/api/users/${encodeURIComponent(user.id)}`, { method: 'DELETE' });
+            await loadUsers();
+            showUsersMessage('تم حذف المستخدم.');
+          } catch (error) {
+            showUsersMessage(error.message, 'error');
+          } finally {
+            deleteButton.disabled = false;
+          }
+        });
+        actionCell.append(saveButton, deleteButton);
         row.append(nameCell, roleCell, passwordCell, activeCell, actionCell);
         body.append(row);
       });
@@ -5709,7 +5684,7 @@
         empty.textContent = text('لم يتم العثور على مؤثرين.');
         container.append(empty);
       }
-      void renderOfferTypeDetails();
+      await renderOfferTypeDetails();
       renderPager('#catalog-pagination', 'catalog', response.page, response.pageCount);
       updateCatalogSummary();
     }
@@ -5750,6 +5725,7 @@
       $('#catalog-edit-target').value = state.editingCatalogId;
       const form = $('#catalog-create-form');
       if (catalog) {
+        state.catalogOfferNameTouched = Boolean(catalog.offerName && catalog.offerName !== catalog.companyName);
         form.elements.brandId.value = catalog.brandId || 'fkretk';
         form.elements.offerType.value = catalog.offerType || 'prospective';
         form.elements.offerName.value = catalog.offerName || catalog.companyName;
@@ -5776,6 +5752,7 @@
           return;
         }
       } else {
+        state.catalogOfferNameTouched = false;
         form.reset();
         form.elements.brandId.value = 'fkretk';
         form.elements.offerType.value = 'prospective';
@@ -5791,8 +5768,9 @@
         form.elements[name].disabled = Boolean(catalog);
       }
       $('#catalog-work-selection').hidden = form.elements.brandId.value === 'ryfaq';
+      $('#catalog-builder-title').textContent = text(catalog ? 'تعديل العرض' : 'إنشاء عرض عميل');
       $('#catalog-create-button').textContent = catalog
-        ? (catalog.offerType === 'visits' ? 'حفظ جدول الزيارات والمؤثرين' : 'حفظ الظهور وإضافة المحددين')
+        ? text('حفظ تعديلات العرض')
         : 'إنشاء صفحة العرض';
       $('#catalog-create-button').disabled = false;
       $('#catalog-work-save').hidden = !catalog;
@@ -5820,57 +5798,156 @@
       host.classList.remove('hidden');
       state.unifiedSheetDetails.clear();
       for (const row of preview.rows || []) {
-        if (row.status === 'matched' && row.influencerId && row.details) {
+        if (row.influencerId && row.details) {
           state.unifiedSheetDetails.set(row.influencerId, row.details);
         }
       }
       const labels = state.language === 'en'
         ? {
-          matched: 'Matched', unmatched: 'Not found',
+          matched: 'Matched', unmatched: 'Needs match',
           duplicate: 'Duplicate in file', invalid: 'Needs review', ambiguous: 'Ambiguous',
           'already-in-offer': 'Already in presentation'
         }
         : {
-          matched: 'مطابق', unmatched: 'غير موجود',
+          matched: 'مطابق', unmatched: 'يحتاج مطابقة',
           duplicate: 'مكرر بالملف', invalid: 'يحتاج مراجعة', ambiguous: 'ملتبس',
           'already-in-offer': 'موجود في العرض'
         };
+      const autoSelectedAmbiguousCount = (preview.rows || []).filter((row) =>
+        row.status === 'ambiguous' && row.autoSelectedInfluencerId).length;
       const summary = document.createElement('p');
       summary.textContent = state.language === 'en'
-        ? `File preview: ${preview.rows.length} rows. Matched: ${preview.counts.matched || 0}; duplicates: ${preview.counts.duplicate || 0}; not found: ${preview.counts.unmatched || 0}; ambiguous: ${preview.counts.ambiguous || 0}; already in presentation: ${preview.counts['already-in-offer'] || 0}. The database will not change until you confirm.`
-        : `معاينة الملف: ${preview.rows.length} صفًا. المطابق: ${preview.counts.matched || 0}؛ المكرر: ${preview.counts.duplicate || 0}؛ غير الموجود: ${preview.counts.unmatched || 0}؛ الملتبس: ${preview.counts.ambiguous || 0}؛ الموجود مسبقًا: ${preview.counts['already-in-offer'] || 0}. لن تتغير قاعدة البيانات قبل التأكيد.`;
-      host.append(summary);
+          ? `File preview: ${preview.rows.length} rows. Usernames read from column ${preview.usernameColumn || '?'}; matched: ${preview.counts.matched || 0}; duplicates: ${preview.counts.duplicate || 0}; need matching: ${preview.counts.unmatched || 0}; ambiguous: ${preview.counts.ambiguous || 0} (${autoSelectedAmbiguousCount} best-record suggestions); invalid: ${preview.counts.invalid || 0}; already in presentation: ${preview.counts['already-in-offer'] || 0}. ${preview.ignoredColumns?.length ? `Ignored extra columns: ${preview.ignoredColumns.join(', ')}. ` : ''}Changes are saved only when you create or save the offer.`
+          : `معاينة الملف: ${preview.rows.length} صفًا. أُخذت اليوزرات من العمود ${preview.usernameColumn || '؟'}؛ المطابق: ${preview.counts.matched || 0}؛ المكرر: ${preview.counts.duplicate || 0}؛ يحتاج مطابقة: ${preview.counts.unmatched || 0}؛ الملتبس: ${preview.counts.ambiguous || 0} (رُشّح الأفضل تلقائيًا لـ ${autoSelectedAmbiguousCount})؛ القيم غير الصالحة: ${preview.counts.invalid || 0}؛ الموجود مسبقًا: ${preview.counts['already-in-offer'] || 0}. ${preview.ignoredColumns?.length ? `تُجاهلَت الأعمدة الإضافية: ${preview.ignoredColumns.join('، ')}. ` : ''}لن تُحفظ التغييرات إلا عند إنشاء العرض أو حفظه.`;
+      const report = document.createElement('button');
+      report.type = 'button';
+      report.className = 'button button-secondary catalog-import-report-button';
+      report.textContent = state.language === 'en' ? 'Download full match report (XLSX)' : 'تنزيل تقرير المطابقة الكامل (XLSX)';
+      report.addEventListener('click', () => downloadCatalogImportReport(preview.rows || []));
+      const summaryBar = document.createElement('div');
+      summaryBar.className = 'catalog-import-preview-summary';
+      summaryBar.append(summary, report);
+      host.append(summaryBar);
       const wrapper = document.createElement('div');
-      wrapper.className = 'inquiries-table-wrap';
+      wrapper.className = 'inquiries-table-wrap catalog-import-preview-table-wrap';
       const table = document.createElement('table');
       table.className = 'inquiries-table';
       const headings = state.language === 'en'
-        ? ['File row', 'Influencer', 'Account', 'Platform', 'Result', 'Details']
-        : ['صف الملف', 'المؤثر', 'الحساب', 'المنصة', 'النتيجة', 'التوضيح'];
+        ? ['File row', 'Username', 'Matched advertiser', 'Status', 'Reason / matching accounts']
+        : ['صف الملف', 'اليوزر', 'المعلن المطابق', 'الحالة', 'السبب / الحسابات المطابقة'];
       const thead = document.createElement('thead');
       const headRow = document.createElement('tr');
       for (const heading of headings) { const th = document.createElement('th'); th.textContent = heading; headRow.append(th); }
       thead.append(headRow); table.append(thead);
       const tbody = document.createElement('tbody');
-      for (const row of preview.rows) {
+      const visibleRows = (preview.rows || []).slice(0, 8);
+      for (const row of visibleRows) {
         const tr = document.createElement('tr');
         const numberCell = document.createElement('td');
         numberCell.textContent = row.rowNumber;
+        numberCell.dataset.label = headings[0];
         tr.append(numberCell);
         const possibleMatches = (row.candidateAccounts || [])
           .map((account) => `${account.name ? `${account.name} — ` : ''}${account.platform}: @${account.username}`)
           .join(' · ');
         const explanation = [text(row.reason), possibleMatches
           ? `${state.language === 'en' ? 'Possible matches' : 'الحسابات المحتملة'}: ${possibleMatches}`
+          : '', row.usernameRecovered
+          ? (state.language === 'en' ? 'Username recovered from another column' : 'استُخرج اسم المستخدم من عمود آخر')
           : ''].filter(Boolean).join(' · ');
-        const values = [row.name || '—', row.username || '—', row.platform || '—', labels[row.status] || row.status, explanation];
-        values.forEach((value) => {
-          const td = document.createElement('td'); td.textContent = value;
+        const values = [
+          row.originalUsername || row.username || '—',
+          row.name || possibleMatches || '—',
+          labels[row.status] || row.status,
+          explanation || row.platform || '—'
+        ];
+        values.forEach((value, index) => {
+          const td = document.createElement('td');
+          td.dataset.label = headings[index + 1];
+          const content = document.createElement('span');
+          content.className = 'catalog-import-preview-cell-content';
+          content.textContent = value;
+          content.title = value;
+          td.append(content);
           tr.append(td);
         });
         tbody.append(tr);
       }
       table.append(tbody); wrapper.append(table); host.append(wrapper);
+      if (preview.rows.length > visibleRows.length) {
+        const more = document.createElement('p');
+        more.className = 'catalog-import-preview-more';
+        more.textContent = state.language === 'en'
+          ? `Showing ${visibleRows.length} of ${preview.rows.length} rows. Download the full report to review the rest.`
+          : `تُعرض ${visibleRows.length} صفوف من أصل ${preview.rows.length}؛ نزّل التقرير لمراجعة بقية الصفوف.`;
+        host.append(more);
+      }
+      const ambiguousRows = preview.rows.filter((row) => row.status === 'ambiguous'
+        && (row.candidateAccounts || []).some((account) => account.candidateId));
+      if (ambiguousRows.length) {
+        const section = document.createElement('section');
+        section.className = 'catalog-import-ambiguous';
+        const heading = document.createElement('h3');
+        heading.textContent = state.language === 'en'
+          ? `Choose existing records for ambiguous rows (${ambiguousRows.length})`
+          : `اختر السجل الموجود للصفوف الملتبسة (${ambiguousRows.length})`;
+        const help = document.createElement('p');
+        help.textContent = state.language === 'en'
+          ? 'The best candidate is preselected for duplicate handles. Review it or switch to another existing record; ambiguous rows remain flagged in the report.'
+          : 'رُشّح أفضل سجل تلقائيًا لليوزرات المكررة. راجعه أو اختر سجلًا موجودًا بديلًا؛ ستظل الصفوف معلّمة كملتبسة في التقرير.';
+        const list = document.createElement('div');
+        list.className = 'catalog-import-ambiguous-list';
+        for (const row of ambiguousRows) {
+          const label = document.createElement('label');
+          label.className = 'catalog-import-ambiguous-row';
+          label.dataset.rowNumber = String(row.rowNumber);
+          const caption = document.createElement('span');
+          caption.textContent = state.language === 'en'
+            ? `File row ${row.rowNumber}: @${row.originalUsername || row.username}`
+            : `صف الملف ${row.rowNumber}: @${row.originalUsername || row.username}`;
+          const select = document.createElement('select');
+          select.className = 'field-control';
+          select.setAttribute('aria-label', state.language === 'en'
+            ? `Choose an influencer for file row ${row.rowNumber}`
+            : `اختيار المؤثر لصف الملف ${row.rowNumber}`);
+          select.add(new Option(state.language === 'en' ? 'Choose a candidate' : 'اختر المؤثر المطابق', ''));
+          const candidates = new Map();
+          for (const account of row.candidateAccounts || []) {
+            if (!account.candidateId) continue;
+            const candidate = candidates.get(account.candidateId) || {
+              name: account.name || '',
+              accounts: []
+            };
+            const accountLabel = `${account.platform}: @${account.username}`;
+            if (!candidate.accounts.includes(accountLabel)) candidate.accounts.push(accountLabel);
+            candidates.set(account.candidateId, candidate);
+          }
+          for (const [candidateId, candidate] of candidates) {
+            const option = new Option([
+              candidate.name || (state.language === 'en' ? 'Influencer' : 'مؤثر'),
+              candidate.accounts.join(' · '),
+              candidateId === row.autoSelectedInfluencerId
+                ? (state.language === 'en' ? 'Recommended' : 'الترشيح الأفضل')
+                : '',
+              `#${candidateId.slice(-6)}`
+            ].filter(Boolean).join(' — '), candidateId);
+            option.dataset.candidateName = candidate.name;
+            select.add(option);
+          }
+          select.value = row.resolvedInfluencerId || '';
+          select.addEventListener('change', () => {
+            const choice = select.selectedOptions[0];
+            row.resolvedInfluencerId = select.value;
+            row.resolvedInfluencerName = choice?.dataset.candidateName || '';
+            row.resolutionSource = select.value && select.value === row.autoSelectedInfluencerId
+              ? 'automatic' : select.value ? 'manual' : '';
+          });
+          label.append(caption, select);
+          list.append(label);
+        }
+        section.append(heading, help, list);
+        host.append(section);
+      }
       const controls = document.createElement('div');
       controls.className = 'catalog-selection-tools';
       const confirm = document.createElement('button');
@@ -5892,10 +5969,17 @@
         heading.textContent = `${unmatchedLabel} (${unmatched.length})`;
         const list = document.createElement('ul');
         list.className = 'catalog-import-unmatched-list';
-        for (const row of unmatched) {
+        for (const row of unmatched.slice(0, 5)) {
           const item = document.createElement('li');
           item.textContent = row.originalUsername || row.username;
           list.append(item);
+        }
+        if (unmatched.length > 5) {
+          const more = document.createElement('li');
+          more.textContent = state.language === 'en'
+            ? `${unmatched.length - 5} more; see the full report.`
+            : `و${unmatched.length - 5} أخرى؛ راجع التقرير الكامل.`;
+          list.append(more);
         }
         const download = document.createElement('button');
         download.type = 'button'; download.className = 'button button-secondary';
@@ -5906,6 +5990,46 @@
         section.append(heading, list, download);
         host.append(section);
       }
+    }
+
+    function downloadCatalogImportReport(rows) {
+      const statusLabels = {
+        matched: 'مطابق',
+        unmatched: 'يحتاج مطابقة',
+        duplicate: 'مكرر في الملف',
+        ambiguous: 'ملتبس',
+        invalid: 'يحتاج مراجعة',
+        'already-in-offer': 'موجود في العرض'
+      };
+      const headers = ['صف الملف', 'اليوزر', 'المعلن المطابق', 'الحالة', 'السبب / الحسابات المطابقة'];
+      const reportRows = rows.map((row, index) => {
+        const accounts = row.candidateAccounts || [];
+        const accountNames = [...new Set(accounts.map((account) => account.name).filter(Boolean))];
+        const accountDetails = accounts
+          .map((account) => `${account.name ? `${account.name} — ` : ''}${account.platform}: @${account.username}`)
+          .join(' · ');
+        const selectedCandidate = row.resolvedInfluencerName
+          ? `${row.resolvedInfluencerName} (${row.resolutionSource === 'automatic' ? 'ترشيح تلقائي' : 'اختيار يدوي'})` : '';
+        const reason = [
+          row.reason || '',
+          accountDetails ? `الحسابات المحتملة: ${accountDetails}` : '',
+          selectedCandidate ? `السجل المختار للإضافة: ${selectedCandidate}` : '',
+          row.usernameRecovered ? 'استُخرج اسم المستخدم من عمود آخر' : ''
+        ].filter(Boolean).join(' · ');
+        return {
+          'صف الملف': row.rowNumber || index + 1,
+          'اليوزر': row.originalUsername || row.username || '—',
+          'المعلن المطابق': selectedCandidate || row.name || accountNames.join('، ') || '—',
+          'الحالة': statusLabels[row.status] || row.status || '—',
+          'السبب / الحسابات المطابقة': reason || row.platform || '—'
+        };
+      });
+      const blob = createXlsxBlob(headers, reportRows);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'fikratak-offer-username-match-report.xlsx';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
 
     function downloadUnmatchedCatalogUsernames(rows) {
@@ -5932,10 +6056,7 @@
         binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
       }
       const fileBase64 = btoa(binary);
-      const endpoint = file.name.toLocaleLowerCase().endsWith('.csv')
-        ? '/api/client-catalogs/usernames-preview'
-        : '/api/client-catalogs/import-preview';
-      const result = await api(endpoint, {
+      const result = await api('/api/client-catalogs/usernames-preview', {
         method: 'POST', body: { fileName: file.name, fileBase64, catalogId: state.editingCatalogId || '' }
       });
       state.catalogImportPreview = {
@@ -5951,43 +6072,72 @@
       const button = $('#catalog-import-preview').querySelector('button.button-primary');
       button.disabled = true;
       try {
-        if (preview.catalogId) {
-          const result = await api('/api/client-catalogs/import-confirm', {
-            method: 'POST', body: { previewId: preview.previewId }
-          });
-          showToast(`أُضيف ${result.added} مؤثرًا إلى العرض، وكان ${result.alreadyInOffer} موجودًا بالفعل.`);
-          await loadClientPreparation();
-          selectCatalogForEditing('');
-        } else {
-          const result = await api('/api/client-catalogs/import-confirm', {
-            method: 'POST', body: { previewId: preview.previewId }
-          });
-          result.influencerIds.forEach((id) => state.clientSelectedIds.add(id));
-          for (const row of preview.rows || []) {
-            if (row.status === 'matched' && row.influencerId && row.details) {
-              state.unifiedSheetDetails.set(row.influencerId, row.details);
-              if (row.details.visitDate && row.details.startTime) {
-                state.clientVisitSchedules.set(row.influencerId, {
-                  visitDate: row.details.visitDate,
-                  startTime: row.details.startTime,
-                  placeName: row.details.placeName || '',
-                  branch: '',
-                  city: row.details.city || '',
-                  details: ''
-                });
-              }
-              if (row.details.contactPhone || row.details.mapUrl || row.details.nationalAddress
-                || row.details.street || row.details.city || row.details.gift) {
-                state.clientDeliveryDetails.set(row.influencerId, row.details);
-              }
-            }
+        const selectedBefore = new Set(state.clientSelectedIds);
+        const resolutions = (preview.rows || [])
+          .filter((row) => row.status === 'ambiguous' && row.resolvedInfluencerId)
+          .map((row) => ({ rowNumber: row.rowNumber, influencerId: row.resolvedInfluencerId }));
+        const result = await api('/api/client-catalogs/import-confirm', {
+          method: 'POST', body: { previewId: preview.previewId, resolutions }
+        });
+        const resolvedIds = [...new Set(result.influencerIds || [])];
+        const resolvedIdSet = new Set(resolvedIds);
+        resolvedIds.forEach((id) => state.clientSelectedIds.add(id));
+        const mergeDetails = (map, id, updates) => {
+          const current = map.get(id) || {};
+          const next = { ...current };
+          for (const [key, value] of Object.entries(updates || {})) {
+            if (String(value ?? '').trim()) next[key] = value;
           }
-          $('#catalog-import-preview').replaceChildren();
-          $('#catalog-import-preview').classList.add('hidden');
-          state.catalogImportPreview = null;
-          await renderClientCandidates();
-          showToast(`تم تجهيز ${result.added} مؤثرًا للمراجعة؛ لن تُحفظ قاعدة البيانات إلا بعد إنشاء العرض.`);
+          map.set(id, next);
+        };
+        for (const row of preview.rows || []) {
+          const influencerId = row.resolvedInfluencerId || row.influencerId;
+          if (!influencerId || !resolvedIdSet.has(influencerId) || !row.details) continue;
+          mergeDetails(state.unifiedSheetDetails, influencerId, row.details);
+          if ($('#catalog-offer-type').value === 'visits') {
+            mergeDetails(state.clientVisitSchedules, influencerId, {
+              visitDate: row.details.visitDate,
+              startTime: row.details.startTime,
+              endTime: row.details.endTime,
+              placeName: row.details.placeName,
+              city: row.details.city
+            });
+          }
+          if ($('#catalog-offer-type').value === 'delivery') {
+            mergeDetails(state.clientDeliveryDetails, influencerId, row.details);
+          }
         }
+        await renderClientCandidates();
+        const preparedCount = resolvedIds.filter((id) => !selectedBefore.has(id)).length;
+        const alreadySelectedCount = resolvedIds.length - preparedCount;
+        const notFoundCount = preview.counts.unmatched || 0;
+        const ambiguousCount = preview.counts.ambiguous || 0;
+        const autoSelectedCount = (preview.rows || []).filter((row) =>
+          row.status === 'ambiguous' && row.resolutionSource === 'automatic'
+          && row.resolvedInfluencerId).length;
+        const manualSelectedCount = (preview.rows || []).filter((row) =>
+          row.status === 'ambiguous' && row.resolutionSource === 'manual'
+          && row.resolvedInfluencerId).length;
+        const resolvedAmbiguousCount = autoSelectedCount + manualSelectedCount;
+        const unresolvedAmbiguousCount = Math.max(0, ambiguousCount - resolvedAmbiguousCount);
+        const invalidCount = preview.counts.invalid || 0;
+        const statusNote = state.language === 'en'
+          ? `Not found in the database: ${notFoundCount}. Ambiguous unresolved: ${unresolvedAmbiguousCount}; auto-selected: ${autoSelectedCount}; switched manually: ${manualSelectedCount}; needs review: ${invalidCount}. Review the match report or add missing creators to the database first. Changes are saved only when you create or save the offer.`
+          : `لم يُعثر على ${notFoundCount} يوزر في قاعدة البيانات. الملتبس دون اختيار: ${unresolvedAmbiguousCount}؛ رُشّح تلقائيًا: ${autoSelectedCount}؛ غُيّر يدويًا: ${manualSelectedCount}؛ يحتاج مراجعة: ${invalidCount}. راجع تقرير المطابقة أو أضف المؤثرين الناقصين إلى قاعدة البيانات أولًا. لن تُحفظ التغييرات إلا عند إنشاء العرض أو حفظه.`;
+        const feedback = !resolvedIds.length
+          ? state.language === 'en'
+            ? `No influencers matched in the database (0); none were added to the offer list. ${statusNote}`
+            : `لم تتم مطابقة أي مؤثر من قاعدة البيانات (0)؛ لم يُضف أي مؤثر إلى القائمة. ${statusNote}`
+          : state.language === 'en'
+            ? `Matched ${resolvedIds.length} existing influencers; added ${preparedCount} to the offer list, ${alreadySelectedCount} already selected. ${statusNote}`
+            : `تمت مطابقة ${resolvedIds.length} مؤثرًا من قاعدة البيانات؛ أُضيف ${preparedCount} إلى قائمة العرض، وكان ${alreadySelectedCount} محددًا مسبقًا. ${statusNote}`;
+        showToast(feedback);
+        if (result.requiresResolution) {
+          button.disabled = false;
+          return;
+        }
+        $('#catalog-import-preview').querySelector('.catalog-selection-tools')?.remove();
+        state.catalogImportPreview = null;
       } catch (error) {
         showToast(error.message);
         button.disabled = false;
@@ -5995,13 +6145,11 @@
     }
 
     function downloadCatalogImportTemplate() {
-      const headers = ['Username', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان',
-        'رقم التواصل', 'الموقع', 'العنوان الوطني', 'الشارع', 'المدينة', 'الهدية'];
-      const blob = createXlsxBlob(
-        headers,
-        [headers.map((header, index) => index === 0 ? 'example_username' : '')],
-        [['Username إلزامي. بقية الأعمدة اختيارية، ويقرأ النظام أعمدة نوع العرض الحالي فقط. لا تُنشأ أو تُعدّل سجلات المؤثرين.']]
-      );
+      const offerType = $('#catalog-offer-type').value;
+      const optionalHeaders = offerType === 'visits' ? ['المعاد']
+        : offerType === 'delivery' ? ['العنوان', 'الهدية'] : [];
+      const headers = ['Username', ...optionalHeaders];
+      const blob = createXlsxBlob(headers, []);
       const link = document.createElement('a');
       link.href = URL.createObjectURL(blob);
       link.download = 'fikratak-offer-usernames-template.xlsx';
@@ -6144,8 +6292,8 @@
               {
                 label: text('إدارة'),
                 items: [
+                  { label: text('تعديل العرض'), data: { action: 'edit-catalog', id: catalog.id } },
                   { label: text('إضافة مؤثرين'), data: { action: 'add-catalog-influencers', id: catalog.id } },
-                  { label: text('تعديل اسم العرض'), data: { action: 'rename-offer', id: catalog.id } },
                   { label: catalog.offerStatus === 'published' ? text('تحويل إلى مسودة') : text('نشر العرض'), data: { action: 'toggle-offer-status', id: catalog.id } },
                   { label: catalog.linkStatus === 'active' || catalog.linkStatus === 'paused' ? text('تغيير الرابط') : text('إصدار رابط جديد'), data: { action: 'renew-catalog-link', id: catalog.id } }
                 ]
@@ -7919,7 +8067,8 @@
         }
         return name;
       };
-      const allRows = [...metadataRows, [], headers, ...rows.map((row) => headers.map((header) => row[header]))];
+      const allRows = [...metadataRows, ...(metadataRows.length ? [[]] : []), headers,
+        ...rows.map((row) => headers.map((header) => row[header]))];
       const sheetRows = allRows.map((row, rowIndex) => `<row r="${rowIndex + 1}">${row.map((value, columnIndex) => `<c r="${columnName(columnIndex + 1)}${rowIndex + 1}" t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`).join('')}</row>`).join('');
       const entries = [
         ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
@@ -8775,6 +8924,12 @@
         } else if (button.dataset.action === 'add-catalog-influencers') {
           if (!canManageApp(state.user)) return;
           selectCatalogForEditing(catalog.id);
+        } else if (button.dataset.action === 'edit-catalog') {
+          if (!canManageApp(state.user)) return;
+          await selectCatalogForEditing(catalog.id);
+          if (state.editingCatalogId === catalog.id) {
+            $('#catalog-company-name').focus({ preventScroll: true });
+          }
         } else if (button.dataset.action === 'toggle-accepted-names') {
           if (state.expandedClientCatalogIds.has(catalog.id)) state.expandedClientCatalogIds.delete(catalog.id);
           else state.expandedClientCatalogIds.add(catalog.id);
@@ -8836,13 +8991,6 @@
          });
          await loadClientPreparation();
          showToast('تم إلغاء الرابط مع الاحتفاظ ببيانات العرض.');
-         } else if (button.dataset.action === 'rename-offer') {
-          if (!canManageApp(state.user)) return;
-          const offerName = window.prompt('اسم العرض:', catalog.offerName || catalog.companyName);
-          if (offerName === null) return;
-          await api(`/api/client-catalogs/${encodeURIComponent(catalog.id)}`, { method: 'PATCH', body: { offerName } });
-          await loadClientPreparation();
-          showToast('تم تحديث اسم العرض.');
          } else if (button.dataset.action === 'toggle-offer-status') {
           if (!canManageApp(state.user)) return;
           const offerStatus = catalog.offerStatus === 'published' ? 'draft' : 'published';
@@ -9920,6 +10068,18 @@
         showToast(error.message);
       }
     });
+    $('#catalog-paste-preview').addEventListener('click', async () => {
+      const pasted = $('#catalog-usernames-paste').value;
+      if (!pasted.trim()) {
+        showToast('الصق يوزرًا واحدًا على الأقل لمعاينته.');
+        return;
+      }
+      try {
+        await previewCatalogImport(new File([pasted], 'pasted-usernames.csv', { type: 'text/csv' }));
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
     $('#catalog-select-page').addEventListener('click', () => {
       const additions = state.clientCandidateRecords.filter((record) => !state.clientSelectedIds.has(record.id));
       additions.forEach((record) => state.clientSelectedIds.add(record.id));
@@ -9997,14 +10157,32 @@
       }
     });
     let catalogSubmitIntent = 'publish';
+    $('#catalog-create-form').addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.defaultPrevented) return;
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement)) return;
+      if (input.type === 'search') {
+        event.preventDefault();
+        clearTimeout(clientSearchTimer);
+        state.clientCandidatePage = 1;
+        void renderClientCandidates();
+        return;
+      }
+      if (['button', 'submit', 'checkbox', 'radio', 'file', 'hidden', 'image', 'reset'].includes(input.type)) return;
+      event.preventDefault();
+    });
     $('#catalog-create-form').addEventListener('input', (event) => {
       if (event.target.id === 'catalog-company-name') {
-        $('#catalog-offer-name').value = event.target.value;
+        if (!state.catalogOfferNameTouched) $('#catalog-offer-name').value = event.target.value;
         const placeInputs = $('#catalog-visit-rows').querySelectorAll('[data-field="placeName"]');
         placeInputs.forEach((input) => {
           if (!input.value.trim()) input.value = event.target.value;
         });
       }
+      updateCatalogSummary();
+    });
+    $('#catalog-offer-name').addEventListener('input', () => {
+      state.catalogOfferNameTouched = true;
       updateCatalogSummary();
     });
     $('#catalog-create-form').addEventListener('change', () => {
@@ -10045,8 +10223,8 @@
       $('#catalog-create-form').requestSubmit();
     });
     $('#catalog-create-button').addEventListener('click', () => {
-      catalogSubmitIntent = 'publish';
-      $('#catalog-offer-status').value = 'published';
+      catalogSubmitIntent = state.editingCatalogId ? 'save' : 'publish';
+      if (!state.editingCatalogId) $('#catalog-offer-status').value = 'published';
     });
     $('#catalog-preview-button').addEventListener('click', () => {
       catalogSubmitIntent = 'preview';
@@ -10056,7 +10234,8 @@
     $('#catalog-create-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!canManageApp()) return;
-      const submitIntent = catalogSubmitIntent;
+      const submitIntent = state.editingCatalogId && catalogSubmitIntent === 'publish'
+        ? 'save' : catalogSubmitIntent;
       catalogSubmitIntent = 'publish';
       if (!state.clientSelectedIds.size && !state.editingCatalogId) {
         showToast(text('اختر مؤثرًا واحدًا على الأقل.'));
@@ -10096,6 +10275,8 @@
               expiresAt: form.get('expiresAt') || null,
               showDetails: $('#catalog-display-mode').value === 'full',
               showCompanyWork: form.get('showCompanyWork') === 'on',
+              showCity: form.get('showCity') === 'on',
+              showCategory: form.get('showCategory') === 'on',
               workVideoIds: [...formElement.querySelectorAll('input[name="workVideoIds"]:checked')].map((checkbox) => checkbox.value),
               campaignId: form.get('campaignId') || ''
             }
@@ -10107,6 +10288,7 @@
               influencerIds: [...state.clientSelectedIds],
               removeInfluencerIds: removedIds,
               ...(offerType === 'visits' ? { visits: offerDetails.visits || [] } : {}),
+              ...(offerType === 'delivery' ? { delivery: offerDetails.delivery || [] } : {}),
               accountVisibility: catalogVisibilityPayload()
             }
           });
@@ -10205,10 +10387,16 @@
       const form = $('#catalog-create-form');
       form.elements.offerName.value = `${form.elements.offerName.value || form.elements.companyName.value} — نسخة`;
       form.elements.offerStatus.value = 'draft';
+      state.catalogOfferNameTouched = true;
       state.editingCatalogId = '';
       state.clientExistingIds.clear();
       $('#catalog-edit-target').value = '';
+      $('#catalog-builder-title').textContent = text('إنشاء عرض عميل');
+      form.elements.brandId.disabled = false;
+      form.elements.offerType.disabled = false;
       $('#catalog-create-button').textContent = 'إنشاء نسخة مسودة';
+      $('#catalog-work-save').hidden = true;
+      $('#catalog-expiry-save').hidden = true;
       showToast(text('تم تجهيز نسخة مسودة؛ راجع البيانات وانشرها.'));
     });
     $('#catalog-create-form').elements.showCompanyWork.addEventListener('change', (event) => {
@@ -10236,10 +10424,6 @@
     $('#catalog-list').addEventListener('click', handleClientCatalogAction);
     $('#catalog-created-link').addEventListener('click', handleClientCatalogAction);
     $('#image-zip-button').addEventListener('click', () => $('#import-zip-input').click());
-    $('#import-followers-only').addEventListener('change', updateFollowersOnlyControls);
-    for (const id of ['import-all-new-confirm', 'import-restore-archived']) {
-      $(`#${id}`).addEventListener('change', updateImportCommitButton);
-    }
     updateFollowersOnlyControls();
     $('#import-review-download').addEventListener('click', downloadImportReview);
     $('#import-preview-button').addEventListener('click', () => void previewSelectedImport());
@@ -10251,6 +10435,7 @@
     });
     $('#import-clear-button').addEventListener('click', clearImportSelection);
     $('#template-button').addEventListener('click', downloadImportTemplate);
+    $('#template-update-button').addEventListener('click', downloadUpdateImportTemplate);
     $('#import-data-input').addEventListener('change', (event) => {
       const [file] = event.target.files;
       if (file && !/\.(?:xlsx|csv)$/i.test(file.name)) {
@@ -10266,7 +10451,6 @@
       pendingImportDataFile = file || null;
       pendingImportPreview = null;
       $('#import-preview').hidden = true;
-      $('#import-commit-gates').hidden = true;
       $('#import-start-button').disabled = true;
       updateImportSelectionStatus();
     });
@@ -10280,7 +10464,6 @@
       pendingImportZipFile = file || null;
       pendingImportPreview = null;
       $('#import-preview').hidden = true;
-      $('#import-commit-gates').hidden = true;
       $('#import-start-button').disabled = true;
       updateImportSelectionStatus();
     });
@@ -10579,7 +10762,8 @@
     $('#users-button').addEventListener('click', async () => {
       if (state.user?.role !== 'admin') return;
       $('#users-dialog').showModal();
-      try { await loadUsers(); } catch (error) { showToast(error.message); }
+      showUsersMessage('');
+      try { await loadUsers(); } catch (error) { showUsersMessage(error.message, 'error'); }
     });
     $('#close-users-dialog').addEventListener('click', () => $('#users-dialog').close());
     $('#done-users-button').addEventListener('click', () => $('#users-dialog').close());
@@ -10592,8 +10776,8 @@
         formElement.reset();
         $('#new-user-role').value = 'editor';
         await loadUsers();
-        showToast('تم إنشاء حساب المستخدم.');
-      } catch (error) { showToast(error.message); }
+        showUsersMessage('تم إنشاء حساب المستخدم.');
+      } catch (error) { showUsersMessage(error.message, 'error'); }
     });
     $('#import-button').hidden = true;
     $('#image-zip-button').hidden = true;

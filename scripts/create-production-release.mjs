@@ -28,6 +28,7 @@ const files = [
   'DEPLOYMENT.md',
   'docs/DEPLOYMENT_RUNBOOK.md',
   'docs/LOGIN-OPERATIONS.md',
+  'docs/HOSTING-SETUP-AR.md',
   'start-production.sh',
   'start-production.cmd',
   'scripts/create-first-admin.mjs',

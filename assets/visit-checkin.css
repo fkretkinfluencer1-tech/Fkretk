@@ -110,6 +110,17 @@ body {
 .checkin-details dd { margin: 0; color: var(--fk-ink); font-weight: 800; overflow-wrap: anywhere; }
 
 html[data-theme="dark"] body { color: #F8FAFC; background: #090D16; }
+
+::selection {
+  color: inherit;
+  background: var(--fk-selection-background);
+  text-shadow: none;
+}
+::-moz-selection {
+  color: inherit;
+  background: var(--fk-selection-background);
+  text-shadow: none;
+}
 html[data-theme="dark"] .checkin-card {
   border-color: rgba(255,255,255,.12);
   color: #F8FAFC;

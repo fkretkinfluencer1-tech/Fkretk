@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { deflateRawSync, deflateSync } from 'node:zlib';
+import { deflateRawSync, deflateSync, inflateRawSync } from 'node:zlib';
 import test, { after } from 'node:test';
 import { chromium } from 'playwright';
 import { assertSafeDbPath } from './db-guard.mjs';
@@ -97,6 +97,7 @@ const serverOptions = {
     PORT: String(port),
     FIKRATAK_DATA_DIR: dataDir,
     FIKRATAK_LINK_KEY: randomBytes(32).toString('base64url'),
+    FIKRATAK_USERNAME_CHANGE_LIMIT_PERCENT: '100',
     FIKRATAK_BACKUP_DIR: join(tempDir, 'backups')
   },
   stdio: ['ignore', 'ignore', 'pipe']
@@ -238,7 +239,7 @@ async function mustExport(path, options = {}) {
   });
 }
 
-function createXlsx(rows, { images = [], inCellImages = [] } = {}) {
+function createXlsx(rows, { images = [], inCellImages = [], worksheets = null } = {}) {
   const xml = value => String(value ?? '').replace(/[<>&'"]/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[char]);
   const columnName = number => {
     let result = '';
@@ -246,20 +247,30 @@ function createXlsx(rows, { images = [], inCellImages = [] } = {}) {
     return result;
   };
   const inCellRows = new Map(inCellImages.map((image, index) => [image.row, index]));
-  const sheetRows = rows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => {
+  const sheetDefinitions = worksheets || [{ name: 'Import', rows }];
+  const sheetXml = (sheetRows) => sheetRows.map((row, r) => `<row r="${r + 1}">${row.map((value, c) => {
     const rowNumber = r + 1;
     if (c === 3 && inCellRows.has(rowNumber)) {
       return `<c r="D${rowNumber}" t="e" vm="${inCellRows.get(rowNumber) + 1}"><v>#VALUE!</v></c>`;
     }
     return `<c r="${columnName(c + 1)}${rowNumber}" t="inlineStr"><is><t>${xml(value)}</t></is></c>`;
   }).join('')}</row>`).join('');
+  const sheetsXml = sheetDefinitions.map((sheet, index) =>
+    `<sheet name="${xml(sheet.name || `Sheet ${index + 1}`)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`
+  ).join('');
+  const relationshipsXml = sheetDefinitions.map((_, index) =>
+    `<Relationship Id="rId${index + 1}" Target="worksheets/sheet${index + 1}.xml"/>`
+  ).join('');
   const drawing = images.length
     ? '<drawing r:id="rIdDrawing"/>'
     : '';
   const entries = [
-    ['xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Import" sheetId="1" r:id="rId1"/></sheets></workbook>'],
-    ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'],
-    ['xl/worksheets/sheet1.xml', `<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>${sheetRows}</sheetData>${drawing}</worksheet>`]
+    ['xl/workbook.xml', `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetsXml}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `<Relationships>${relationshipsXml}</Relationships>`],
+    ...sheetDefinitions.map((sheet, index) => [
+      `xl/worksheets/sheet${index + 1}.xml`,
+      `<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>${sheetXml(sheet.rows || [])}</sheetData>${index === 0 ? drawing : ''}</worksheet>`
+    ])
   ];
   if (images.length) {
     entries.push(
@@ -319,6 +330,38 @@ function createXlsx(rows, { images = [], inCellImages = [] } = {}) {
   end.writeUInt16LE(zipEntries.length, 10); end.writeUInt32LE(centralSize, 12);
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, ...centrals, end]);
+}
+
+function readXlsxFirstWorksheetRows(buffer) {
+  let offset = 0;
+  let worksheetXml = '';
+  while (offset + 30 <= buffer.length && buffer.readUInt32LE(offset) === 0x04034b50) {
+    const method = buffer.readUInt16LE(offset + 8);
+    const compressedSize = buffer.readUInt32LE(offset + 18);
+    const nameLength = buffer.readUInt16LE(offset + 26);
+    const extraLength = buffer.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const name = buffer.toString('utf8', nameStart, nameStart + nameLength);
+    const dataStart = nameStart + nameLength + extraLength;
+    const compressed = buffer.subarray(dataStart, dataStart + compressedSize);
+    const data = method === 0 ? compressed : method === 8 ? inflateRawSync(compressed) : null;
+    assert.ok(data, `Unsupported XLSX compression method ${method}`);
+    if (name === 'xl/worksheets/sheet1.xml') worksheetXml = data.toString('utf8');
+    offset = dataStart + compressedSize;
+  }
+  assert.ok(worksheetXml, 'Downloaded workbook must contain a first worksheet.');
+  return [...worksheetXml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/gi)].map(([, row]) =>
+    [...row.matchAll(/<c\b[^>]*>([\s\S]*?)<\/c>/gi)].map(([, cell]) => {
+      const value = cell.match(/<t\b[^>]*>([\s\S]*?)<\/t>/i)?.[1] || '';
+      return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+    }));
+}
+
+function readXlsxFirstWorksheetHeaders(buffer) {
+  const [headers] = readXlsxFirstWorksheetRows(buffer);
+  assert.ok(headers, 'Downloaded offer template must contain a header row.');
+  return headers;
 }
 
 function createZip(files) {
@@ -510,6 +553,33 @@ test('Ryfaq offer colors apply to all modes without changing Fikratak offers', a
       assert.equal(theme.primary, '#427E60');
       assert.equal(theme.surface, '#FFFFFF');
       assert.match(theme.hero, /66, 126, 96/);
+      await page.locator('#offer-logo').evaluate((image) => image.decode());
+      const header = await page.evaluate(() => {
+        const frame = document.querySelector('#offer-logo-frame');
+        const image = document.querySelector('#offer-logo');
+        const brand = document.querySelector('.offer-brand').getBoundingClientRect();
+        const tools = document.querySelector('.offer-header-tools').getBoundingClientRect();
+        return {
+          logoWidth: image.naturalWidth,
+          logoRenderedWidth: image.getBoundingClientRect().width,
+          logoRenderedHeight: image.getBoundingClientRect().height,
+          logoFrameBackground: getComputedStyle(frame).backgroundColor,
+          brandName: document.querySelector('#offer-brand-name').textContent.trim(),
+          subtitle: document.querySelector('#offer-client-label').innerText.trim(),
+          languageButton: document.querySelector('#offer-language-toggle').textContent.trim(),
+          themeButton: document.querySelector('#offer-theme-toggle').textContent.trim(),
+          controlsDoNotOverlap: brand.bottom <= tools.top || tools.bottom <= brand.top ||
+            brand.right <= tools.left || tools.right <= brand.left
+        };
+      });
+      assert.ok(header.logoWidth > 0);
+      assert.ok(header.logoRenderedWidth > 0 && header.logoRenderedHeight > 0);
+      assert.equal(header.logoFrameBackground, 'rgb(255, 255, 255)');
+      assert.equal(header.brandName, 'رفاق');
+      assert.doesNotMatch(header.subtitle, /رفاق|Ryfaq/i);
+      assert.equal(header.languageButton, 'English');
+      assert.equal(header.themeButton, 'تفعيل الوضع الداكن');
+      assert.equal(header.controlsDoNotOverlap, true);
       await page.locator('#offer-theme-toggle').click();
       const darkTheme = await page.evaluate(() => ({
         theme: document.body.dataset.theme,
@@ -531,6 +601,25 @@ test('Ryfaq offer colors apply to all modes without changing Fikratak offers', a
     await assertRyfaqTheme(new URL(ryfaqDelivery.url, baseUrl).href, '.offer-delivery-grid');
     assert.equal(await page.locator('.offer-copy').first().evaluate((button) =>
       getComputedStyle(button).backgroundColor), 'rgb(66, 126, 96)');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileHeader = await page.evaluate(() => {
+      const brand = document.querySelector('.offer-brand').getBoundingClientRect();
+      const tools = document.querySelector('.offer-header-tools').getBoundingClientRect();
+      return {
+        viewport: document.documentElement.clientWidth,
+        document: document.documentElement.scrollWidth,
+        controlsVisible: Array.from(document.querySelectorAll('.offer-header-tools button')).every((button) =>
+          button.getBoundingClientRect().width > 0),
+        buttonsStaySingleLine: Array.from(document.querySelectorAll('.offer-header-tools button')).every((button) =>
+          getComputedStyle(button).whiteSpace === 'nowrap'),
+        controlsDoNotOverlap: brand.bottom <= tools.top || tools.bottom <= brand.top ||
+          brand.right <= tools.left || tools.right <= brand.left
+      };
+    });
+    assert.ok(mobileHeader.document <= mobileHeader.viewport + 1);
+    assert.equal(mobileHeader.controlsVisible, true);
+    assert.equal(mobileHeader.buttonsStaySingleLine, true);
+    assert.equal(mobileHeader.controlsDoNotOverlap, true);
 
     await page.goto(`${baseUrl}/offer/${otherBrandCatalog.url.split('/').at(-1)}`, { waitUntil: 'domcontentloaded' });
     await page.locator('.offer-grid').waitFor();
@@ -781,7 +870,7 @@ test('campaign internal workspace files, operations, and scoped client presentat
   assert.equal(publicData.companyWorkVideos[0].title, 'Fikratak campaign sample one edited');
   assert.equal('campaignPrice' in publicData.targets[0], false);
   assert.equal('operationsNotes' in publicData.targets[0], false);
-  assert.doesNotMatch(JSON.stringify(publicData), /555123456|staff-only note|Private image note|INTERNAL SELECTED INFLUENCER NOTE|UPDATED INTERNAL SELECTED NOTE/);
+  assert.doesNotMatch(JSON.stringify(publicData), /555123456|staff-only note|confidential staff note|Private image note|INTERNAL SELECTED INFLUENCER NOTE|UPDATED INTERNAL SELECTED NOTE/);
   const listedPresentations = await mustCall(`/api/campaigns/${visitCampaign.id}/presentations`);
   const listedPresentation = listedPresentations.presentations.find(item => item.id === created.id);
   assert.equal(Object.hasOwn(listedPresentation, 'clientAccountId'), false);
@@ -1448,6 +1537,99 @@ test('editor mirrors admin operations except system-user administration while vi
   }
 });
 
+test('admin password changes require fresh login and user deletion preserves records and protects administrators', async () => {
+  const linkKeyCheck = (await mustCall('/api/preflight-status')).checks.find((check) => check.name === 'مفتاح الروابط');
+  assert.equal(linkKeyCheck.ok, true);
+  const mainAdmin = (await mustCall('/api/users')).users.find((user) => user.username === 'portal-admin');
+  const managedPassword = 'Synthetic-managed-password-2026!';
+  const changedPassword = 'Synthetic-changed-password-2026!';
+  const managed = (await mustCall('/api/users', {
+    method: 'POST',
+    body: { username: 'synthetic-managed-user', role: 'editor', password: managedPassword }
+  })).user;
+  const previousSession = await login(managed.username, managedPassword);
+  await mustCall(`/api/users/${managed.id}`, {
+    method: 'PUT', cookie: adminCookie, body: { password: changedPassword }
+  });
+  assert.equal((await call('/api/session', { cookie: previousSession })).body.user, null);
+  assert.equal((await call('/api/login', {
+    method: 'POST', cookie: '',
+    body: { username: managed.username, password: managedPassword }
+  })).response.status, 401);
+  const changedLogin = await call('/api/login', {
+    method: 'POST', cookie: '',
+    body: { username: managed.username, password: changedPassword }
+  });
+  assert.equal(changedLogin.response.status, 200);
+  const changedSession = changedLogin.response.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(changedSession);
+
+  const extraAdmin = (await mustCall('/api/users', {
+    method: 'POST',
+    body: { username: 'synthetic-extra-admin', role: 'admin', password: 'Synthetic-extra-admin-2026!' }
+  })).user;
+  assert.equal((await call(`/api/users/${mainAdmin.id}`, { method: 'DELETE', cookie: adminCookie })).response.status, 400);
+  assert.equal((await call(`/api/users/${extraAdmin.id}`, { method: 'DELETE', cookie: adminCookie })).response.status, 200);
+
+  const countsBeforeDelete = new DatabaseSync(databasePath, { readOnly: true });
+  const before = Object.fromEntries(['influencers', 'campaigns', 'client_catalogs'].map((table) => [
+    table, countsBeforeDelete.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count
+  ]));
+  countsBeforeDelete.close();
+  assert.equal((await call(`/api/users/${managed.id}`, { method: 'DELETE', cookie: adminCookie })).response.status, 200);
+  assert.equal((await call('/api/session', { cookie: changedSession })).body.user, null);
+  const countsAfterDelete = new DatabaseSync(databasePath, { readOnly: true });
+  for (const [table, count] of Object.entries(before)) {
+    assert.equal(countsAfterDelete.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, count);
+  }
+  countsAfterDelete.close();
+
+  const selfPasswordAdmin = (await mustCall('/api/users', {
+    method: 'POST',
+    body: { username: 'synthetic-self-password-admin', role: 'admin', password: 'Synthetic-self-admin-2026!' }
+  })).user;
+  const uiDeletableUser = (await mustCall('/api/users', {
+    method: 'POST',
+    body: { username: 'synthetic-ui-delete-user', role: 'viewer', password: 'Synthetic-ui-delete-password-2026!' }
+  })).user;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(baseUrl);
+    await page.locator('#login-username').fill(selfPasswordAdmin.username);
+    await page.locator('#login-password').fill('Synthetic-self-admin-2026!');
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.locator('#app-shell').waitFor({ state: 'visible' });
+    await page.locator('#users-button').click();
+    const selfRow = page.locator(`#users-list tr[data-user-id="${selfPasswordAdmin.id}"]`);
+    const selfPasswordInput = selfRow.locator('input[type="password"]');
+    assert.equal(await selfPasswordInput.getAttribute('minlength'), '12');
+    assert.equal(await selfPasswordInput.getAttribute('maxlength'), '128');
+    await selfRow.getByRole('button', { name: 'حذف' }).click();
+    await page.locator('#users-message').getByText('لا يمكنك حذف حسابك أثناء استخدامه.').waitFor();
+    await selfPasswordInput.fill('short');
+    await selfRow.getByRole('button', { name: 'حفظ' }).click();
+    await page.locator('#users-message').getByText(/كلمة المرور الجديدة يجب أن تكون بين 12 و128/).waitFor();
+    const selfPassword = 'Synthetic-self-admin-updated-2026!';
+    await selfPasswordInput.fill(selfPassword);
+    await selfRow.getByRole('button', { name: 'حفظ' }).click();
+    await page.locator('#users-dialog').waitFor({ state: 'hidden' });
+    await page.locator('#auth-message').getByText(/تم تغيير كلمة مرورك/).waitFor();
+    await page.locator('#login-username').fill(selfPasswordAdmin.username);
+    await page.locator('#login-password').fill(selfPassword);
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.locator('#app-shell').waitFor({ state: 'visible' });
+    await page.locator('#users-button').click();
+    const deletableRow = page.locator(`#users-list tr[data-user-id="${uiDeletableUser.id}"]`);
+    page.once('dialog', (dialog) => dialog.accept(uiDeletableUser.username));
+    await deletableRow.getByRole('button', { name: 'حذف' }).click();
+    await deletableRow.waitFor({ state: 'detached' });
+    await page.locator('#users-message').getByText('تم حذف المستخدم.').waitFor();
+  } finally {
+    await browser.close();
+  }
+});
+
 test('decision audit remains durable when a campaign target is later replaced', async () => {
   const updated = await mustCall(`/api/campaigns/${visitCampaign.id}`, {
     method: 'PATCH',
@@ -1647,9 +1829,12 @@ test('visit offers keep unscheduled creators private and support live schedule m
     body: {
       influencerIds: creatorIds,
       visits: [{ influencerId: creatorIds[3], visitDate: '2030-04-04', startTime: '09:15',
-        placeName: 'Synthetic Venue 4', branch: 'North', city: 'Riyadh', details: 'Moved later' }]
+        endTime: '09:45', placeName: 'Synthetic Venue 4', branch: 'North', city: 'Riyadh', details: 'Moved later' }]
     }
   });
+  assert.equal((await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    cookie: currentAdminCookie
+  })).visitSchedules[creatorIds[3]].endTime, '09:45');
   let published = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
   assert.equal(published.influencers.length, 4);
   assert.equal(published.influencers.find((item) => item.influencerId === creatorIds[3]).visits[0].visitDate, '2030-04-04');
@@ -1926,6 +2111,89 @@ test('client showcase stays readable across languages, themes, and screen sizes 
     assert.deepEqual(history.map((item) => item.decision).filter(Boolean),
       ['accepted', 'rejected', 'accepted', 'rejected', 'accepted', 'rejected']);
     assert.ok(history.every((item) => Number.isFinite(Date.parse(item.created_at))));
+  } finally {
+    await browser.close();
+  }
+});
+
+test('public offer decisions stay mutually exclusive across brands and card/list views', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    for (const brandId of ['fkretk', 'ryfaq']) {
+      const offer = await mustCall('/api/client-catalogs', {
+        method: 'POST',
+        body: {
+          brandId,
+          clientName: `Synthetic ${brandId} decision client`,
+          companyName: `Synthetic ${brandId} company`,
+          offerName: `Decision state ${brandId}`,
+          offerStatus: 'published',
+          influencerIds
+        }
+      });
+      const token = offer.url.split('/').at(-1);
+      await page.goto(`${baseUrl}/client/${token}`);
+      await page.locator('.offer-card').first().waitFor();
+
+      const firstCard = page.locator(`.offer-card[data-influencer-id="${influencerIds[0]}"]`);
+      const countValue = (selector) => page.locator(selector).textContent().then((text) =>
+        Number(text.replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))));
+      const assertState = async (state) => {
+        const decided = state !== 'pending';
+        assert.equal(await firstCard.locator('[data-action="accept"]').count(), decided ? 0 : 1);
+        assert.equal(await firstCard.locator('[data-action="reject"]').count(), decided ? 0 : 1);
+        assert.equal(await firstCard.locator('[data-action="revert"]').count(), decided ? 1 : 0);
+        assert.equal(await firstCard.locator('.offer-decision-state').count(), decided ? 1 : 0);
+        if (decided) {
+          assert.match(await firstCard.locator('.offer-decision-state').innerText(),
+            state === 'accepted' ? /تمت الموافقة|Approved/ : /تم الرفض|Rejected/);
+          assert.match(await firstCard.locator('[data-action="revert"]').innerText(), /التراجع عن القرار|Undo decision/);
+        } else {
+          assert.match(await firstCard.locator('[data-action="accept"]').innerText(), /موافق|Approve/);
+          assert.match(await firstCard.locator('[data-action="reject"]').innerText(), /ارفض|Reject/);
+        }
+        assert.equal(await countValue('.offer-summary-count.accepted strong'), state === 'accepted' ? 1 : 0);
+        assert.equal(await countValue('.offer-summary-count.rejected strong'), state === 'rejected' ? 1 : 0);
+        assert.equal(await countValue('.offer-summary-count.pending strong'), state === 'pending' ? 2 : 1);
+        assert.equal(await page.locator('.decision-progress').getAttribute('aria-valuenow'),
+          state === 'accepted' ? '50' : '0');
+        const savedOffer = await mustCall(`/api/client-catalog/${token}`, { cookie: '' });
+        assert.equal(savedOffer.influencers.find((item) => item.influencerId === influencerIds[0]).decision, state);
+      };
+      const decide = async (action) => {
+        const cardCount = await page.locator('.offer-card').count();
+        await page.evaluate(() => window.scrollTo(0, 260));
+        const scrollY = await page.evaluate(() => window.scrollY);
+        let navigations = 0;
+        const navListener = () => { navigations += 1; };
+        page.on('framenavigated', navListener);
+        const saved = page.waitForResponse((response) =>
+          response.url().endsWith(`/api/public/offers/${token}/decisions`)
+          && response.request().method() === 'POST');
+        await firstCard.locator(`[data-action="${action}"]`).evaluate((control) => control.click());
+        assert.equal((await saved).status(), 200);
+        await page.waitForTimeout(50);
+        page.off('framenavigated', navListener);
+        assert.equal(await page.locator('.offer-card').count(), cardCount);
+        assert.equal(await page.evaluate(() => window.scrollY), scrollY);
+        assert.equal(navigations, 0);
+      };
+
+      for (const view of ['cards', 'list']) {
+        await page.locator(`[data-offer-view="${view}"]`).click();
+        assert.equal(await page.locator(`[data-offer-view="${view}"]`).getAttribute('aria-pressed'), 'true');
+        await assertState('pending');
+        await decide('accept');
+        await assertState('accepted');
+        await decide('revert');
+        await assertState('pending');
+        await decide('reject');
+        await assertState('rejected');
+        await decide('revert');
+        await assertState('pending');
+      }
+    }
   } finally {
     await browser.close();
   }
@@ -2260,7 +2528,9 @@ test('Excel offer imports match existing usernames safely and public offer decis
     method: 'POST', cookie: editorCookie,
     body: { fileName: 'influencers.xlsx', fileBase64: base64, catalogId: offer.catalog.id }
   });
-  assert.deepEqual(preview.counts, { matched: 1, unmatched: 1, duplicate: 1, invalid: 0, 'already-in-offer': 1 });
+  assert.deepEqual(preview.counts, {
+    matched: 1, unmatched: 1, duplicate: 1, ambiguous: 0, invalid: 0, 'already-in-offer': 1
+  });
   const arabicWorkbook = createXlsx([
     ['اسم المستخدم', 'المنصة'],
     ['delivery_creator', 'تيك توك']
@@ -2270,6 +2540,62 @@ test('Excel offer imports match existing usernames safely and public offer decis
     body: { fileName: 'influencers-ar.xlsx', fileBase64: arabicWorkbook.toString('base64'), catalogId: offer.catalog.id }
   });
   assert.equal(arabicPreview.counts.matched, 1);
+  for (const header of ['username', 'user_name', 'handle', '@username', 'اسم المستخدم', 'اليوزرنيم', 'الحساب']) {
+    const handleWorkbook = createXlsx([
+      [header],
+      ['  @DELIVERY_CREATOR  ']
+    ]);
+    const handlePreview = await mustCall('/api/client-catalogs/import-preview', {
+      method: 'POST',
+      body: { fileName: `handle-${encodeURIComponent(header)}.xlsx`, fileBase64: handleWorkbook.toString('base64') }
+    });
+    assert.equal(handlePreview.counts.matched, 1, `header ${header}`);
+    assert.equal(handlePreview.rows[0].username, 'delivery_creator', `normalized account for ${header}`);
+  }
+  const placeholderWorkbook = createXlsx([
+    ['Username', 'handle', 'Extra notes', 'المعاد', 'العنوان', 'الهدية'],
+    ['example_username', '', '', '', '', ''],
+    ['', '  @DELIVERY_CREATOR  ', '', '', '', ''],
+    ['', '', '@DELIVERY_CREATOR', '', '', ''],
+    ['', '', '', '', 'Synthetic delivery address', '']
+  ]);
+  const placeholderPreview = await mustCall('/api/client-catalogs/import-preview', {
+    method: 'POST',
+    body: { fileName: 'shortlist-placeholder.xlsx', fileBase64: placeholderWorkbook.toString('base64') }
+  });
+  assert.equal(placeholderPreview.rows.length, 2);
+  assert.equal(placeholderPreview.counts.matched, 1);
+  assert.equal(placeholderPreview.counts.duplicate, 0);
+  assert.equal(placeholderPreview.counts.invalid, 1);
+  assert.equal(placeholderPreview.rows[0].username, 'delivery_creator');
+  assert.equal(placeholderPreview.rows[0].usernameRecovered, true);
+  assert.equal(placeholderPreview.rows[1].username, '');
+  assert.equal(placeholderPreview.rows[1].usernameRecovered, false);
+
+  const shiftedCsvPreview = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST',
+    body: {
+      fileName: 'shortlist-shifted.csv',
+      fileBase64: Buffer.from(
+        'Username,Extra notes,العنوان\r\nexample_username,,\r\n,"  @DELIVERY_CREATOR  ",\r\n,,Synthetic delivery address\r\n',
+        'utf8'
+      ).toString('base64')
+    }
+  });
+  assert.equal(shiftedCsvPreview.rows.length, 1);
+  assert.equal(shiftedCsvPreview.counts.matched, 0);
+  assert.equal(shiftedCsvPreview.counts.invalid, 1);
+  assert.equal(shiftedCsvPreview.rows[0].username, '');
+  assert.equal(shiftedCsvPreview.rows[0].usernameRecovered, false);
+  const csvAliasPreview = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST',
+    body: {
+      fileName: 'shortlist-arabic-header.csv',
+      fileBase64: Buffer.from('الحساب\r\n"  @DELIVERY_CREATOR  "', 'utf8').toString('base64')
+    }
+  });
+  assert.equal(csvAliasPreview.counts.matched, 1);
+  assert.equal(csvAliasPreview.rows[0].username, 'delivery_creator');
   const usernameOnlyWorkbook = createXlsx([
     ['Username'],
     ['delivery_creator'],
@@ -2290,9 +2616,14 @@ test('Excel offer imports match existing usernames safely and public offer decis
     method: 'POST',
     body: { fileName: 'ambiguous.xlsx', fileBase64: ambiguousWorkbook.toString('base64'), catalogId: offer.catalog.id }
   });
-  assert.equal(ambiguousPreview.counts.invalid, 1);
-  assert.match(ambiguousPreview.rows[0].reason, /أكثر من منصة أو سجل/);
-  assert.deepEqual(ambiguousPreview.rows[0].candidateAccounts.map((account) => account.platform), ['Instagram', 'TikTok']);
+  assert.equal(ambiguousPreview.counts.ambiguous, 1);
+  assert.equal(ambiguousPreview.rows[0].status, 'ambiguous');
+  assert.match(ambiguousPreview.rows[0].reason, /أكثر من سجل/);
+  assert.ok(ambiguousPreview.rows[0].influencerId);
+  assert.equal(ambiguousPreview.rows[0].influencerId,
+    ambiguousPreview.rows[0].autoSelectedInfluencerId);
+  assert.ok(ambiguousPreview.rows[0].candidateAccounts.some((account) =>
+    account.candidateId === ambiguousPreview.rows[0].influencerId));
   await mustCall(`/api/influencers/${ambiguous.record.id}`, {
     method: 'DELETE'
   });
@@ -2312,8 +2643,19 @@ test('Excel offer imports match existing usernames safely and public offer decis
     method: 'POST', cookie: editorCookie, body: { previewId: preview.previewId }
   });
   assert.equal(added.added, 1);
+  assert.equal(added.alreadyInOffer, 1);
+  assert.equal(added.influencerIds.length, 2);
   const replay = await call('/api/client-catalogs/import-confirm', { method: 'POST', body: { previewId: preview.previewId } });
   assert.equal(replay.response.status, 410);
+  const afterConfirm = new DatabaseSync(databasePath, { readOnly: true });
+  assert.equal(afterConfirm.prepare('SELECT COUNT(*) AS n FROM client_catalog_items WHERE catalog_id = ?')
+    .get(offer.catalog.id).n, originalItems, 'confirming a sheet only stages selections');
+  afterConfirm.close();
+  const savedSelection = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST', body: { influencerIds: added.influencerIds }
+  });
+  assert.equal(savedSelection.added, 1);
+  assert.equal(savedSelection.alreadyInOffer, 1);
   const duplicateAdd = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
     method: 'POST', body: { influencerIds: influencerIds }
   });
@@ -2356,6 +2698,20 @@ test('username sheets preview read-only matches across profile fields and safely
       'Username I': 'multi_platform_user', 'Username T': 'multi_platform_user'
     }
   });
+  const sameCreatorMultiPlatformWorkbook = createXlsx([
+    ['الحساب'],
+    ['  @MULTI_PLATFORM_USER  ']
+  ]);
+  const sameCreatorMultiPlatformPreview = await mustCall('/api/client-catalogs/import-preview', {
+    method: 'POST',
+    body: {
+      fileName: 'same-creator-multiple-platforms.xlsx',
+      fileBase64: sameCreatorMultiPlatformWorkbook.toString('base64')
+    }
+  });
+  assert.equal(sameCreatorMultiPlatformPreview.counts.matched, 1);
+  assert.equal(sameCreatorMultiPlatformPreview.counts.invalid, 0);
+  assert.equal(sameCreatorMultiPlatformPreview.rows[0].username, 'multi_platform_user');
   await mustCall('/api/influencers', {
     method: 'POST',
     body: { Name: 'Synthetic Ambiguous Instagram Creator', 'Username I': 'ambiguous_sheet_user' }
@@ -2376,11 +2732,11 @@ test('username sheets preview read-only matches across profile fields and safely
     body: { fileName: 'creators.csv', fileBase64: csv.toString('base64'), catalogId: offer.catalog.id }
   });
   assert.deepEqual(preview.counts, {
-    matched: 2, duplicate: 2, unmatched: 1, ambiguous: 1, 'already-in-offer': 1
+    matched: 2, duplicate: 2, unmatched: 1, ambiguous: 1, invalid: 0, 'already-in-offer': 1
   });
   assert.equal(preview.rows.find((row) => row.username === 'delivery_creator').status, 'matched');
   assert.equal(preview.rows.find((row) => row.username === 'ambiguous_sheet_user').status, 'ambiguous');
-  assert.match(preview.rows.find((row) => row.username === 'ambiguous_sheet_user').reason, /أكثر من مؤثر/);
+  assert.match(preview.rows.find((row) => row.username === 'ambiguous_sheet_user').reason, /أكثر من سجل لهذا اليوزر/);
   assert.equal(preview.rows.find((row) => row.username === 'multi_platform_user').status, 'matched');
   assert.equal(preview.rows.find((row) => row.username === 'multi_platform_user').candidateAccounts.length, 2);
   const excelPreview = await mustCall('/api/client-catalogs/usernames-preview', {
@@ -2392,6 +2748,142 @@ test('username sheets preview read-only matches across profile fields and safely
     }
   });
   assert.equal(excelPreview.counts['already-in-offer'], 1);
+
+  const visitCreator = await mustCall('/api/influencers', {
+    method: 'POST',
+    body: { Name: 'Synthetic offer sheet visit creator', 'Username I': 'offer_sheet_visit_creator' }
+  });
+  const visitOffer = await mustCall('/api/client-catalogs', {
+    method: 'POST',
+    body: {
+      brandId: 'fkretk', offerType: 'visits', offerName: 'Sheet visit offer',
+      companyName: 'Sheet visit client', offerStatus: 'draft', influencerIds: [influencerIds[0]]
+    }
+  });
+  const visitWorkbook = createXlsx([
+    ['Username', 'Platform', 'المعاد', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان', 'ملاحظة غير معروفة'],
+    ['offer_sheet_visit_creator', 'Instagram', '2030-07-14 16:30', '', '', '17:00', 'Synthetic visit studio', 'kept as optional input']
+  ]);
+  const visitPreview = await mustCall('/api/client-catalogs/import-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: {
+      fileName: 'offer-visits.xlsx', fileBase64: visitWorkbook.toString('base64'),
+      catalogId: visitOffer.catalog.id
+    }
+  });
+  assert.equal(visitPreview.rows[0].status, 'matched');
+  assert.equal(visitPreview.rows[0].rowNumber, 2);
+  assert.deepEqual(visitPreview.rows[0].details, {
+    visitDate: '2030-07-14', startTime: '16:30', endTime: '17:00',
+    placeName: 'Synthetic visit studio', contactPhone: '', mapUrl: '',
+    nationalAddress: '', street: '', city: '', gift: ''
+  });
+  const visitConfirmed = await mustCall('/api/client-catalogs/import-confirm', {
+    method: 'POST', cookie: editorCookie, body: { previewId: visitPreview.previewId }
+  });
+  assert.equal(visitConfirmed.added, 1);
+  assert.deepEqual(visitConfirmed.influencerIds, [visitCreator.record.id]);
+  const visitBeforeSave = new DatabaseSync(databasePath, { readOnly: true });
+  assert.equal(visitBeforeSave.prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+    .get(visitOffer.catalog.id).count, 1);
+  assert.equal(visitBeforeSave.prepare('SELECT COUNT(*) AS count FROM client_offer_visits WHERE offer_id = ? AND influencer_id = ?')
+    .get(visitOffer.catalog.id, visitCreator.record.id).count, 0);
+  visitBeforeSave.close();
+  await mustCall(`/api/client-catalogs/${visitOffer.catalog.id}/influencers`, {
+    method: 'POST', cookie: editorCookie,
+    body: {
+      influencerIds: [influencerIds[0], visitCreator.record.id],
+      visits: [{
+        influencerId: visitCreator.record.id,
+        visitDate: '2030-07-14',
+        startTime: '16:30',
+        endTime: '17:00',
+        placeName: 'Synthetic visit studio'
+      }]
+    }
+  });
+  const visitDb = new DatabaseSync(databasePath, { readOnly: true });
+  const savedVisit = visitDb.prepare(`SELECT visit_date, start_time, end_time, place_name
+    FROM client_offer_visits WHERE offer_id = ? AND influencer_id = ?`)
+    .get(visitOffer.catalog.id, visitCreator.record.id);
+  assert.deepEqual({ ...savedVisit }, {
+    visit_date: '2030-07-14', start_time: '16:30', end_time: '17:00',
+    place_name: 'Synthetic visit studio'
+  });
+  visitDb.close();
+
+  const deliveryCreator = await mustCall('/api/influencers', {
+    method: 'POST',
+    body: { Name: 'Synthetic offer sheet delivery creator', 'Username I': 'offer_sheet_delivery_creator' }
+  });
+  const deliveryOffer = await mustCall('/api/client-catalogs', {
+    method: 'POST',
+    body: {
+      brandId: 'fkretk', offerType: 'delivery', offerName: 'Sheet delivery offer',
+      companyName: 'Sheet delivery client', offerStatus: 'draft', influencerIds: [influencerIds[0]]
+    }
+  });
+  const deliveryCsv = Buffer.from(
+    'Username,Platform,العنوان,الهدية,ملاحظة غير معروفة\r\noffer_sheet_delivery_creator,Instagram,Synthetic delivery address,Synthetic gift,ignored column',
+    'utf8'
+  );
+  const deliveryPreview = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: {
+      fileName: 'offer-delivery.csv', fileBase64: deliveryCsv.toString('base64'),
+      catalogId: deliveryOffer.catalog.id
+    }
+  });
+  assert.equal(deliveryPreview.rows[0].status, 'matched');
+  assert.equal(deliveryPreview.rows[0].details.nationalAddress, 'Synthetic delivery address');
+  assert.equal(deliveryPreview.rows[0].details.gift, 'Synthetic gift');
+  assert.equal(deliveryPreview.rows[0].rowNumber, 2);
+  const deliveryConfirmed = await mustCall('/api/client-catalogs/import-confirm', {
+    method: 'POST', cookie: editorCookie, body: { previewId: deliveryPreview.previewId }
+  });
+  assert.equal(deliveryConfirmed.added, 1);
+  assert.deepEqual(deliveryConfirmed.influencerIds, [deliveryCreator.record.id]);
+  const deliveryBeforeSave = new DatabaseSync(databasePath, { readOnly: true });
+  assert.equal(deliveryBeforeSave.prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+    .get(deliveryOffer.catalog.id).count, 1);
+  deliveryBeforeSave.close();
+  await mustCall(`/api/client-catalogs/${deliveryOffer.catalog.id}/influencers`, {
+    method: 'POST', cookie: editorCookie,
+    body: {
+      influencerIds: [influencerIds[0], deliveryCreator.record.id],
+      delivery: [{
+        influencerId: deliveryCreator.record.id,
+        nationalAddress: 'Synthetic delivery address',
+        gift: 'Synthetic gift'
+      }]
+    }
+  });
+  const deliveryDb = new DatabaseSync(databasePath, { readOnly: true });
+  const savedDelivery = deliveryDb.prepare(`SELECT national_address, gift
+    FROM client_offer_delivery WHERE offer_influencer_id = ?`)
+    .get(`${deliveryOffer.catalog.id}:${deliveryCreator.record.id}`);
+  assert.deepEqual({ ...savedDelivery }, {
+    national_address: 'Synthetic delivery address', gift: 'Synthetic gift'
+  });
+  deliveryDb.close();
+
+  const invalidSheet = Buffer.from(
+    'Username,Platform,المعاد\r\noffer_sheet_visit_creator,Instagram,not-a-date',
+    'utf8'
+  );
+  const invalidPreview = await mustCall('/api/client-catalogs/usernames-preview', {
+    method: 'POST', cookie: editorCookie,
+    body: { fileName: 'invalid-appointment.csv', fileBase64: invalidSheet.toString('base64') }
+  });
+  assert.equal(invalidPreview.counts.invalid, 1);
+  assert.equal(invalidPreview.rows[0].status, 'invalid');
+  assert.match(invalidPreview.rows[0].reason, /المعاد غير صالحة/);
+  assert.equal(invalidPreview.rows[0].influencerId, visitCreator.record.id,
+    'invalid optional details must not discard a valid database match');
+  const invalidConfirmation = await mustCall('/api/client-catalogs/import-confirm', {
+    method: 'POST', cookie: editorCookie, body: { previewId: invalidPreview.previewId }
+  });
+  assert.deepEqual(invalidConfirmation.influencerIds, [visitCreator.record.id]);
 
   const viewerPreview = await call('/api/client-catalogs/usernames-preview', {
     method: 'POST', cookie: viewerCookie,
@@ -2417,10 +2909,10 @@ test('username sheets preview read-only matches across profile fields and safely
   assert.match(unsupported.body.error, /غير مدعومة/);
   const multipleColumns = await call('/api/client-catalogs/usernames-preview', {
     method: 'POST', cookie: editorCookie,
-    body: { fileName: 'creators.csv', fileBase64: Buffer.from('Username,Platform\ncreator,Instagram').toString('base64') }
+    body: { fileName: 'creators.csv', fileBase64: Buffer.from('Username,Platform,Extra\nmissing_from_sheet,Instagram,ignored').toString('base64') }
   });
-  assert.equal(multipleColumns.response.status, 400);
-  assert.match(multipleColumns.body.error, /عمود واحد/);
+  assert.equal(multipleColumns.response.status, 200);
+  assert.equal(multipleColumns.body.counts.unmatched, 1);
   const malformedCsv = await call('/api/client-catalogs/usernames-preview', {
     method: 'POST', cookie: editorCookie,
     body: { fileName: 'broken.csv', fileBase64: Buffer.from('Username\n"unclosed').toString('base64') }
@@ -2446,7 +2938,7 @@ test('username sheets preview read-only matches across profile fields and safely
   assert.equal(fiveHundred.counts.unmatched, 500);
 
   const afterPreview = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(afterPreview.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, originalCount);
+  assert.equal(afterPreview.prepare('SELECT COUNT(*) AS count FROM influencers').get().count, originalCount + 2);
   assert.equal(afterPreview.prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
     .get(offer.catalog.id).count, originalOfferItems);
   afterPreview.close();
@@ -2454,6 +2946,17 @@ test('username sheets preview read-only matches across profile fields and safely
     method: 'POST', cookie: editorCookie, body: { previewId: preview.previewId }
   });
   assert.equal(confirmed.added, 2);
+  assert.equal(confirmed.alreadyInOffer, 1);
+  assert.equal(confirmed.influencerIds.length, 3);
+  const afterConfirm = new DatabaseSync(databasePath, { readOnly: true });
+  assert.equal(afterConfirm.prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+    .get(offer.catalog.id).count, originalOfferItems);
+  afterConfirm.close();
+  const savedSelection = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST', cookie: editorCookie, body: { influencerIds: confirmed.influencerIds }
+  });
+  assert.equal(savedSelection.added, 2);
+  assert.equal(savedSelection.alreadyInOffer, 1);
   const finalItems = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`);
   assert.deepEqual(new Set(finalItems.influencerIds), new Set([
     influencerIds[0], influencerIds[1], multiPlatformCreator.record.id
@@ -2482,17 +2985,858 @@ test('username sheets preview read-only matches across profile fields and safely
       buffer: Buffer.from('Username\nmissing_from_ui', 'utf8')
     });
     const catalogPreview = page.locator('#catalog-import-preview');
-    await catalogPreview.getByText(/غير الموجود: 1/).waitFor();
+    await catalogPreview.getByText(/يحتاج مطابقة: 1/).waitFor();
     assert.deepEqual(previewResponses, [{ pathname: '/api/client-catalogs/usernames-preview', status: 200 }]);
     await page.locator('.catalog-import-unmatched').getByText('missing_from_ui').waitFor();
     await page.locator('#app-language-toggle').click();
-    await catalogPreview.getByText(/not found: 1/).waitFor();
+    await catalogPreview.getByText(/need matching: 1/i).waitFor();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Download unmatched usernames \(1\)/ }).click();
     assert.equal((await downloadPromise).suggestedFilename(), 'usernames-not-found.csv');
     await page.close();
   } finally {
     await browser.close();
+  }
+});
+
+test('real-world username sheets preview and match through the UI', { concurrency: false }, async (t) => {
+  const usernames = [
+    'h77hs', 'sahaab.rev', 'so_i49', 'mmo..43', 'ooop__3',
+    'elham14131', 'ri.al111', 'vcxk_0', 'biish__2', 'sahab_369',
+    'ghada_a0', 'mahaview0', 'shtha098', 'al_jawharuh7', 'salom76777',
+    'aboaidman', 'lololroo', 'heificai4oc', 'orayb_2', 'lolia.82'
+  ];
+  const matchedUsernames = new Set([
+    'h77hs', 'sahaab.rev', 'mmo..43', 'ooop__3', 'elham14131',
+    'sahab_369', 'ghada_a0', 'mahaview0', 'shtha098', 'al_jawharuh7',
+    'heificai4oc', 'orayb_2', 'lolia.82'
+  ]);
+  const accountFields = ['Username I', 'Username T', 'Username'];
+  const influencerIdsForUpload = [];
+  const legacyAliasIds = [];
+  const extraInfluencerIds = [];
+  const extraCatalogIds = [];
+  const matrix = [];
+  let catalogId = '';
+  let browser;
+  try {
+    for (const [index, username] of [...matchedUsernames].entries()) {
+      const influencer = await mustCall('/api/influencers', {
+        method: 'POST',
+        body: {
+          Name: `Synthetic 20-row shortlist creator ${index + 1}`,
+          [accountFields[index % accountFields.length]]: username
+        }
+      });
+      influencerIdsForUpload.push(influencer.record.id);
+    }
+
+    const legacyAliasDb = new DatabaseSync(databasePath);
+    try {
+      legacyAliasDb.function('account_username', { deterministic: true }, (value) =>
+        String(value ?? '').normalize('NFKC').replace(/[\p{Cf}\s@]+/gu, '').toLocaleLowerCase('en-US'));
+      const insertLegacyAlias = legacyAliasDb.prepare('INSERT INTO influencers (id, record_json) VALUES (?, ?)');
+      for (const [index, username] of [...matchedUsernames].entries()) {
+        const id = randomBytes(16).toString('hex');
+        insertLegacyAlias.run(id, JSON.stringify({
+          Name: `Synthetic legacy alias collision ${index + 1}`,
+          Main_Username: `legacy_main_alias_${index + 1}`,
+          Instagram: username
+        }));
+        legacyAliasIds.push(id);
+      }
+    } finally {
+      legacyAliasDb.close();
+    }
+
+    const offer = await mustCall('/api/client-catalogs', {
+      method: 'POST',
+      body: {
+        brandId: 'fkretk', offerType: 'prospective',
+        offerName: 'Synthetic 20-row shortlist upload',
+        companyName: 'Synthetic shortlist client', offerStatus: 'draft',
+        influencerIds: [influencerIds[0]]
+      }
+    });
+    catalogId = offer.catalog.id;
+    const createFixtureInfluencer = async (record) => {
+      const created = await mustCall('/api/influencers', { method: 'POST', body: record });
+      extraInfluencerIds.push(created.record.id);
+      return created.record.id;
+    };
+    const createOffer = async (offerType, offerName) => {
+      const created = await mustCall('/api/client-catalogs', {
+        method: 'POST',
+        body: {
+          brandId: 'fkretk', offerType, offerName, companyName: 'Synthetic sheet client',
+          offerStatus: 'draft', influencerIds: [influencerIds[0]]
+        }
+      });
+      extraCatalogIds.push(created.catalog.id);
+      return created.catalog.id;
+    };
+    await createFixtureInfluencer({
+      Name: 'Synthetic normalized upload uppercase', 'Username I': 'mixed_upper_fixture'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic normalized upload URL', 'Username I': 'linked_fixture'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic normalized upload whitespace', 'Username I': 'spaced_fixture'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic comma CSV upload', 'Username T': 'comma_fixture'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic semicolon CSV upload', 'Username S': 'semi_fixture'
+    });
+    const mainOnlyId = await createFixtureInfluencer({
+      Name: 'Synthetic main-only upload', Main_Username: 'main_only_fixture',
+      'Username I': 'different_social_fixture'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic duplicate main owner one', Main_Username: 'ambiguous_main_fixture',
+      'Username I': 'ambiguous_social_one'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic duplicate main owner two', Main_Username: 'ambiguous_main_fixture',
+      'Username T': 'ambiguous_social_two'
+    });
+    const extraColumnId = await createFixtureInfluencer({
+      Name: 'Synthetic delivery extra column upload', 'Username T': 'extra_column_fixture'
+    });
+    await createFixtureInfluencer({
+      Name: 'Synthetic pasted username upload', 'Username I': 'paste_fixture'
+    });
+    const visitsCatalogId = await createOffer('visits', 'Synthetic visits sheet');
+    const deliveryCatalogId = await createOffer('delivery', 'Synthetic delivery sheet');
+    const workbook = await readFile(join(process.cwd(), 'tests', 'fixtures', 'local',
+      'fikratak-offer-usernames-fixed.xlsx'));
+    const influencerIdByUsername = new Map(
+      [...matchedUsernames].map((username, index) => [username, influencerIdsForUpload[index]])
+    );
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.locator('#login-username').fill('portal-admin');
+    await page.locator('#login-password').fill('Portal-admin-pass-2026!');
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await page.locator('#client-prep-tab').click();
+    await page.locator(`#catalog-edit-target option[value="${catalogId}"]`).waitFor({ state: 'attached' });
+    await page.locator('#catalog-edit-target').selectOption(catalogId);
+    await page.locator('#app-language-toggle').click();
+    const previewResponsePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/client-catalogs/usernames-preview');
+    await page.locator('#catalog-excel-file').setInputFiles({
+      name: '20-offer-usernames.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: workbook
+    });
+    const uiPreviewResponse = await previewResponsePromise;
+    assert.equal(uiPreviewResponse.status(), 200);
+    const uiPreview = await uiPreviewResponse.json();
+    assert.equal(uiPreview.rows.length, 20);
+    assert.equal(uiPreview.counts.matched, 13, JSON.stringify(uiPreview));
+    assert.equal(uiPreview.counts.unmatched, 7);
+    assert.equal(uiPreview.usernameColumn, 'A');
+    assert.deepEqual(uiPreview.rows.map((row) => row.username), usernames);
+    assert.deepEqual(uiPreview.rows.map((row) => row.influencerId),
+      usernames.map((username) => influencerIdByUsername.get(username) || ''));
+    const previewText = await page.locator('#catalog-import-preview').innerText();
+    assert.match(previewText, /matched: 13/i);
+    assert.match(previewText, /need matching: 7/i);
+    assert.match(previewText, /column A/i);
+    assert.match(previewText, /Showing 8 of 20 rows/i);
+    assert.equal(await page.locator('#catalog-import-preview tbody tr').count(), 8);
+    assert.deepEqual(await page.locator('#catalog-import-preview thead th').allInnerTexts(),
+      ['File row', 'Username', 'Matched advertiser', 'Status', 'Reason / matching accounts']);
+    const firstPreviewRow = await page.locator('#catalog-import-preview tbody tr').first().locator('td').allInnerTexts();
+    assert.equal(firstPreviewRow[0], String(uiPreview.rows[0].rowNumber));
+    assert.equal(firstPreviewRow[1], usernames[0]);
+    assert.equal(firstPreviewRow[2], 'Synthetic 20-row shortlist creator 1');
+    assert.equal(firstPreviewRow[3], 'Matched');
+    assert.match(firstPreviewRow[4], /Possible matches/i);
+    const unmatchedPreviewRow = await page.locator('#catalog-import-preview tbody tr')
+      .filter({ hasText: 'so_i49' }).locator('td').allInnerTexts();
+    assert.equal(unmatchedPreviewRow[3], 'Needs match');
+    assert.match(unmatchedPreviewRow[4], /Main_Username/i);
+    for (const username of usernames.slice(0, 8)) assert.ok(previewText.includes(username), username);
+    const reportDownloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download full match report (XLSX)' }).click();
+    const reportDownload = await reportDownloadPromise;
+    assert.equal(reportDownload.suggestedFilename(), 'fikratak-offer-username-match-report.xlsx');
+    const reportRows = readXlsxFirstWorksheetRows(await readFile(await reportDownload.path()));
+    assert.deepEqual(reportRows[0], ['صف الملف', 'اليوزر', 'المعلن المطابق', 'الحالة', 'السبب / الحسابات المطابقة']);
+    assert.equal(reportRows.length, 21);
+    assert.deepEqual(reportRows.slice(1).map((row) => row[1]), usernames);
+    assert.equal(reportRows[3][3], 'يحتاج مطابقة');
+    assert.match(reportRows[3][4], /Main_Username/i);
+    matrix.push(['a · الملف المرفق', '20 صفًا؛ 13 مطابقًا', `${uiPreview.rows.length} صفًا؛ ${uiPreview.counts.matched} مطابقًا`]);
+    const screenshotDir = join(process.cwd(), 'screenshots');
+    await mkdir(screenshotDir, { recursive: true });
+    await page.setViewportSize({ width: 1440, height: 2000 });
+    await page.locator('#catalog-import-preview').screenshot({
+      path: join(screenshotDir, 'catalog-username-upload-preview.png')
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobilePreviewLayout = await page.locator('#catalog-import-preview').evaluate((host) => {
+      const table = host.querySelector('table');
+      const row = table?.querySelector('tbody tr');
+      return {
+        rowCount: table?.querySelectorAll('tbody tr').length || 0,
+        tableWidth: table?.getBoundingClientRect().width || 0,
+        hostWidth: host.clientWidth,
+        rowDisplay: row ? getComputedStyle(row).display : ''
+      };
+    });
+    assert.equal(mobilePreviewLayout.rowCount, 8);
+    assert.equal(mobilePreviewLayout.rowDisplay, 'grid');
+    assert.ok(mobilePreviewLayout.tableWidth <= mobilePreviewLayout.hostWidth + 1,
+      JSON.stringify(mobilePreviewLayout));
+    await page.setViewportSize({ width: 1440, height: 1000 });
+
+    const uploadUi = async (name, buffer, targetCatalog = catalogId) => {
+      const target = page.locator('#catalog-edit-target');
+      if (await target.inputValue() !== targetCatalog) await target.selectOption(targetCatalog);
+      const responsePromise = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === '/api/client-catalogs/usernames-preview');
+      await page.locator('#catalog-excel-file').setInputFiles({
+        name,
+        mimeType: name.endsWith('.csv') ? 'text/csv'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer
+      });
+      const response = await responsePromise;
+      return { status: response.status(), body: await response.json() };
+    };
+
+    const columnA = await uploadUi('column-a.xlsx', createXlsx([['h77hs']]));
+    assert.equal(columnA.status, 200);
+    assert.equal(columnA.body.rows.length, 1);
+    assert.equal(columnA.body.usernameColumn, 'A');
+    assert.equal(columnA.body.counts.matched, 1);
+    matrix.push(['b · اليوزرات في A', '1 مطابق', `${columnA.body.rows.length} صف؛ ${columnA.body.counts.matched} مطابق`]);
+
+    const titleAtRowThree = createXlsx([
+      ['Campaign title', ''],
+      ['Example description', 'Username', 'المعاد', 'Notes'],
+      ['Example username is described here', 'h77hs', '2030-07-14 16:30', 'ignored'],
+      ['', 'example_username', '', 'sample row'],
+      ['', 'sahaab.rev', '2030-07-15 17:00', 'ignored']
+    ]);
+    const visitSheet = await uploadUi('visit-sheet.xlsx', titleAtRowThree, visitsCatalogId);
+    assert.equal(visitSheet.status, 200);
+    assert.equal(visitSheet.body.rows.length, 2);
+    assert.equal(visitSheet.body.usernameColumn, 'B');
+    assert.deepEqual(visitSheet.body.rows.map((row) => row.rowNumber), [3, 5]);
+    assert.equal(visitSheet.body.counts.matched, 2);
+    assert.equal(visitSheet.body.rows[0].details.visitDate, '2030-07-14');
+    assert.ok(visitSheet.body.ignoredColumns.includes('Example description'));
+    matrix.push(['c · عنوان الصف الثالث / زيارات', '2 يوزر؛ تجاهل example', `${visitSheet.body.rows.length} صف؛ ${visitSheet.body.counts.matched} مطابق؛ B؛ الصفان 3 و5`]);
+
+    const multipleSheets = createXlsx([], {
+      worksheets: [
+        { name: 'Blank', rows: [] },
+        { name: 'Campaign', rows: [['Username'], ['h77hs']] }
+      ]
+    });
+    const secondSheet = await uploadUi('multiple-sheets.xlsx', multipleSheets);
+    assert.equal(secondSheet.status, 200);
+    assert.equal(secondSheet.body.rows.length, 1);
+    assert.equal(secondSheet.body.counts.matched, 1);
+    matrix.push(['d · أكثر من ورقة', 'قراءة أول ورقة غير فارغة', `${secondSheet.body.rows.length} صف؛ ${secondSheet.body.counts.matched} مطابق`]);
+
+    const normalizedHandles = createXlsx([
+      ['Username'],
+      [' @MIXED_UPPER_FIXTURE '],
+      [' https://www.instagram.com/linked_fixture/ '],
+      [' @ SPACED_FIXTURE ']
+    ]);
+    const normalizedPreview = await uploadUi('normalized-handles.xlsx', normalizedHandles);
+    assert.equal(normalizedPreview.status, 200);
+    assert.equal(normalizedPreview.body.rows.length, 3);
+    assert.equal(normalizedPreview.body.counts.matched, 3);
+    assert.deepEqual(normalizedPreview.body.rows.map((row) => row.status), ['matched', 'matched', 'matched']);
+    matrix.push(['e · أحرف كبيرة و@ وروابط ومسافات', '3 مطابقات', `${normalizedPreview.body.rows.length} صف؛ ${normalizedPreview.body.counts.matched} مطابق`]);
+
+    const commaCsv = await uploadUi('comma.csv', Buffer.from(
+      '\uFEFFUsername,Notes\r\ncomma_fixture,ignored', 'utf8'
+    ));
+    assert.equal(commaCsv.status, 200);
+    assert.equal(commaCsv.body.counts.matched, 1);
+    matrix.push(['f1 · CSV بفاصلة وBOM', '1 مطابق', `${commaCsv.body.rows.length} صف؛ ${commaCsv.body.counts.matched} مطابق`]);
+    const semicolonCsv = await uploadUi('semicolon.csv', Buffer.from(
+      'Username;Extra\r\nsemi_fixture;ignored', 'utf8'
+    ));
+    assert.equal(semicolonCsv.status, 200);
+    assert.equal(semicolonCsv.body.counts.matched, 1);
+    assert.ok(semicolonCsv.body.ignoredColumns.includes('Extra'));
+    matrix.push(['f2 · CSV بفاصلة منقوطة', '1 مطابق؛ Extra متجاهل', `${semicolonCsv.body.rows.length} صف؛ ${semicolonCsv.body.counts.matched} مطابق`]);
+
+    const pasteResponsePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/client-catalogs/usernames-preview');
+    await page.locator('#catalog-usernames-paste').fill('Username\tExtra\npaste_fixture\tignored');
+    await page.locator('#catalog-paste-preview').click();
+    const pasteResponse = await pasteResponsePromise;
+    const pasted = await pasteResponse.json();
+    assert.equal(pasteResponse.status(), 200);
+    assert.equal(pasted.rows.length, 1);
+    assert.equal(pasted.counts.matched, 1);
+    assert.deepEqual(pasted.ignoredColumns, ['Extra']);
+    matrix.push(['k · لصق جدول Excel', '1 مطابق؛ Extra متجاهل', `${pasted.rows.length} صف؛ ${pasted.counts.matched} مطابق`]);
+
+    const mainUsernameSheet = await uploadUi('main-username.xlsx', createXlsx([
+      ['Main_Username'], ['main_only_fixture']
+    ]));
+    assert.equal(mainUsernameSheet.status, 200);
+    assert.equal(mainUsernameSheet.body.counts.matched, 1);
+    assert.equal(mainUsernameSheet.body.rows[0].influencerId, mainOnlyId);
+    matrix.push(['g · Main_Username فقط', '1 مطابق', `${mainUsernameSheet.body.rows.length} صف؛ ${mainUsernameSheet.body.counts.matched} مطابق`]);
+
+    const ambiguousMain = await uploadUi('ambiguous-main.xlsx', createXlsx([
+      ['Main_Username'], ['ambiguous_main_fixture']
+    ]));
+    assert.equal(ambiguousMain.status, 200);
+    assert.equal(ambiguousMain.body.counts.ambiguous, 1);
+    assert.ok(ambiguousMain.body.rows[0].influencerId);
+    assert.equal(ambiguousMain.body.rows[0].influencerId,
+      ambiguousMain.body.rows[0].autoSelectedInfluencerId);
+    assert.equal(ambiguousMain.body.rows[0].candidateAccounts.length, 2);
+    matrix.push(['h · يوزر مشترك بين معلنين', 'ملتبس مع ترشيح تلقائي قابل للتغيير', `${ambiguousMain.body.rows.length} صف؛ ${ambiguousMain.body.counts.ambiguous} ملتبس؛ سجل مرشّح`]);
+
+    const recordsBeforeMissingReport = new DatabaseSync(databasePath, { readOnly: true });
+    const influencerCountBeforeMissingReport = recordsBeforeMissingReport
+      .prepare('SELECT COUNT(*) AS count FROM influencers').get().count;
+    recordsBeforeMissingReport.close();
+    const reportPreview = await uploadUi('ambiguous-and-unmatched.xlsx', createXlsx([
+      ['Main_Username'], ['ambiguous_main_fixture'], ['not_found_report_fixture']
+    ]));
+    assert.equal(reportPreview.status, 200);
+    assert.equal(reportPreview.body.counts.ambiguous, 1);
+    assert.equal(reportPreview.body.counts.unmatched, 1);
+    const reviewReportDownloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download full match report (XLSX)' }).click();
+    const reviewReportDownload = await reviewReportDownloadPromise;
+    const reviewReportRows = readXlsxFirstWorksheetRows(await readFile(await reviewReportDownload.path()));
+    assert.equal(reviewReportRows.length, 3);
+    assert.deepEqual(reviewReportRows.slice(1).map((row) => row[3]), ['ملتبس', 'يحتاج مطابقة']);
+    assert.match(reviewReportRows[1][4], /Synthetic duplicate main owner/);
+    assert.match(reviewReportRows[2][4], /غير متاح في الداتا/);
+    assert.match(reviewReportRows[2][4], /قاعدة البيانات/);
+    const recordsAfterMissingReport = new DatabaseSync(databasePath, { readOnly: true });
+    const influencerCountAfterMissingReport = recordsAfterMissingReport
+      .prepare('SELECT COUNT(*) AS count FROM influencers').get().count;
+    recordsAfterMissingReport.close();
+    assert.equal(influencerCountAfterMissingReport, influencerCountBeforeMissingReport);
+
+    const deliveryCsv = await uploadUi('delivery-extra-columns.csv', Buffer.from(
+      `Influencer ID,Username,Extra One,Extra Two\r\n${extraColumnId},extra_column_fixture,ignored,ignored`,
+      'utf8'
+    ), deliveryCatalogId);
+    assert.equal(deliveryCsv.status, 200);
+    assert.equal(deliveryCsv.body.counts.matched, 1);
+    assert.deepEqual(deliveryCsv.body.ignoredColumns, ['Extra One', 'Extra Two']);
+    assert.equal(deliveryCsv.body.rows[0].influencerId, extraColumnId);
+    matrix.push(['i · توصيل ومعرف داخلي وأعمدة إضافية', '1 مطابق؛ عمودان متجاهلان', `${deliveryCsv.body.rows.length} صف؛ ${deliveryCsv.body.counts.matched} مطابق؛ ${deliveryCsv.body.ignoredColumns.length} متجاهل`]);
+
+    const emptyWorkbook = await uploadUi('empty-usernames.xlsx', createXlsx([], {
+      worksheets: [{ name: 'Blank', rows: [] }]
+    }));
+    assert.equal(emptyWorkbook.status, 400);
+    assert.match(emptyWorkbook.body.error, /فارغ/);
+    matrix.push(['j · XLSX فارغ', 'رفض واضح بلا صفوف', `HTTP ${emptyWorkbook.status}؛ ${emptyWorkbook.body.error}`]);
+
+    t.diagnostic([
+      'الحالة | المتوقع | الفعلي',
+      ...matrix.map((columns) => columns.join(' | '))
+    ].join('\n'));
+
+    const confirmationPreview = await uploadUi('confirm-original-list.xlsx', workbook, catalogId);
+    assert.equal(confirmationPreview.status, 200);
+    assert.equal(confirmationPreview.body.counts.matched, 13);
+    const confirmResponsePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/client-catalogs/import-confirm');
+    await page.getByRole('button', { name: 'Add matched influencers' }).click();
+    const confirmResponse = await confirmResponsePromise;
+    assert.equal(confirmResponse.status(), 200);
+    assert.equal((await confirmResponse.json()).added, 13);
+    await page.waitForFunction((count) =>
+      document.querySelectorAll('#catalog-selected .catalog-selected-item').length === count,
+    influencerIdsForUpload.length + 1);
+    const stagedOfferInfluencers = await page.locator('#catalog-selected .catalog-selected-item')
+      .evaluateAll((items) => items.map((item) => item.dataset.id));
+    assert.ok(influencerIdsForUpload.every((id) => stagedOfferInfluencers.includes(id)),
+      'confirmed sheet usernames are staged as selected chips');
+    const offerInfluencers = await mustCall(`/api/client-catalogs/${catalogId}/influencers`);
+    assert.deepEqual(offerInfluencers.influencerIds, [influencerIds[0]],
+      'sheet confirmation stages selections without saving catalog changes');
+    await page.close();
+  } finally {
+    if (browser) await browser.close();
+    if (catalogId) await mustCall(`/api/client-catalogs/${catalogId}`, { method: 'DELETE' });
+    for (const extraCatalogId of extraCatalogIds) {
+      await mustCall(`/api/client-catalogs/${extraCatalogId}`, { method: 'DELETE' });
+    }
+    const cleanupDb = new DatabaseSync(databasePath);
+    try {
+      const deleteInfluencer = cleanupDb.prepare('DELETE FROM influencers WHERE id = ?');
+      for (const legacyAliasId of legacyAliasIds) deleteInfluencer.run(legacyAliasId);
+      for (const influencerId of influencerIdsForUpload) deleteInfluencer.run(influencerId);
+      for (const influencerId of extraInfluencerIds) deleteInfluencer.run(influencerId);
+    } finally {
+      cleanupDb.close();
+    }
+  }
+});
+
+test('Campaign offer sheets prepare, stage, and save usernames for all three offer types', {
+  concurrency: false
+}, async () => {
+  const usernames = [
+    'lolo3queen', 'riyadhdaily2', 'raghad_05949', 'i6i77',
+    's.ehz', 'hn77mm', '_7i17'
+  ];
+  const missingUsername = 'campaign_missing_in_database';
+  const accountFields = ['Username I', 'Username T', 'Username'];
+  const influencerIdsForUpload = [];
+  const ambiguousCandidateIds = [];
+  const catalogIds = [];
+  let influencerCountAfterSeed = 0;
+  let catalogCountBeforeUploads = 0;
+  let browser;
+  try {
+    for (const [index, username] of usernames.entries()) {
+      const created = await mustCall('/api/influencers', {
+        method: 'POST',
+        body: {
+          Name: `Synthetic offer upload account ${index + 1}`,
+          Main_Username: `offer_upload_synthetic_${index + 1}`,
+          'Best Platform': ['Instagram', 'TikTok', 'Snapchat'][index % 3],
+          [accountFields[index % accountFields.length]]: username
+        }
+      });
+      influencerIdsForUpload.push(created.record.id);
+    }
+    const seededRecords = new DatabaseSync(databasePath, { readOnly: true });
+    influencerCountAfterSeed = seededRecords.prepare('SELECT COUNT(*) AS count FROM influencers').get().count;
+    catalogCountBeforeUploads = seededRecords.prepare('SELECT COUNT(*) AS count FROM client_catalogs').get().count;
+    seededRecords.close();
+
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.locator('#login-username').fill('portal-admin');
+    await page.locator('#login-password').fill('Portal-admin-pass-2026!');
+    await page.locator('#login-form button[type="submit"]').click();
+    await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await page.locator('#client-prep-tab').click();
+
+    const scenarios = [
+      {
+        type: 'prospective',
+        label: 'prospect',
+        headers: ['Username'],
+        appointment: '',
+        address: '',
+        gift: ''
+      },
+      {
+        type: 'visits',
+        label: 'visit',
+        headers: ['Username', 'المعاد'],
+        appointment: '2030-07-14 16:30',
+        editAppointment: '2030-07-15 17:30',
+        address: '',
+        gift: ''
+      },
+      {
+        type: 'delivery',
+        label: 'delivery',
+        headers: ['Username', 'العنوان', 'الهدية'],
+        appointment: '',
+        address: 'عنوان اختبار',
+        editAddress: 'عنوان محدث',
+        gift: 'هدية اختبار',
+        editGift: 'هدية محدثة'
+      }
+    ];
+
+    const uploadCampaignSheet = async (fileName, buffer, catalogId = '') => {
+      const responsePromise = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === '/api/client-catalogs/usernames-preview');
+      await page.locator('#catalog-excel-file').setInputFiles({
+        name: fileName,
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer
+      });
+      const response = await responsePromise;
+      assert.equal(response.status(), 200);
+      assert.equal(response.request().postDataJSON().catalogId, catalogId);
+      return response.json();
+    };
+    const campaignWorkbook = (scenario, { editing = false, usernamesToAdd = usernames, includeMissing = true } = {}) => {
+      const appointment = editing ? scenario.editAppointment || scenario.appointment : scenario.appointment;
+      const address = editing ? scenario.editAddress || scenario.address : scenario.address;
+      const gift = editing ? scenario.editGift || scenario.gift : scenario.gift;
+      const rows = usernamesToAdd.map((username, index) => [
+        username,
+        ...scenario.headers.slice(1).map((header) => header === 'المعاد'
+          ? appointment
+          : header === 'العنوان' ? `${address} ${index + 1}`
+            : header === 'الهدية' ? `${gift} ${index + 1}` : '')
+      ]);
+      if (includeMissing) {
+        rows.push([missingUsername, ...scenario.headers.slice(1).map(() => '')]);
+      }
+      return createXlsx([], {
+        worksheets: [{ name: 'Campaign', rows: [scenario.headers, ...rows] }]
+      });
+    };
+
+    for (const scenario of scenarios) {
+      await page.locator('#catalog-edit-target').selectOption('');
+      await page.locator(`[data-catalog-type="${scenario.type}"]`).click();
+      await page.waitForFunction((type) =>
+        document.querySelector('#catalog-offer-type')?.value === type, scenario.type);
+      const originalOfferName = `Synthetic ${scenario.label} sheet offer`;
+      await page.locator('#catalog-company-name').fill(`Synthetic ${scenario.label} sheet client`);
+      await page.locator('#catalog-offer-name').fill(originalOfferName);
+      const downloadPromise = page.waitForEvent('download');
+      await page.locator('#catalog-template-button').click();
+      const templateDownload = await downloadPromise;
+      assert.equal(templateDownload.suggestedFilename(), 'fikratak-offer-usernames-template.xlsx');
+      const templatePath = await templateDownload.path();
+      const headers = readXlsxFirstWorksheetHeaders(await readFile(templatePath));
+      assert.deepEqual(headers, scenario.headers, `${scenario.label} template headers`);
+
+      const filledWorkbook = campaignWorkbook(scenario);
+      const preview = await uploadCampaignSheet(`${scenario.label}-campaign.xlsx`, filledWorkbook);
+      assert.equal(preview.rows.length, usernames.length + 1, `${scenario.label} row count`);
+      assert.equal(preview.counts.matched, usernames.length, `${scenario.label} matched`);
+      assert.equal(preview.counts.unmatched, 1, `${scenario.label} missing username`);
+      assert.equal(preview.counts['already-in-offer'] || 0, 0, `${scenario.label} already present`);
+      assert.deepEqual(preview.rows.map((row) => row.username), [...usernames, missingUsername]);
+      assert.deepEqual(preview.rows.filter((row) => row.influencerId).map((row) => row.influencerId),
+        influencerIdsForUpload);
+
+      const confirmResponsePromise = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === '/api/client-catalogs/import-confirm');
+      await page.getByRole('button', { name: 'إضافة المؤثرين المطابقين' }).click();
+      const confirmResponse = await confirmResponsePromise;
+      assert.equal(confirmResponse.status(), 200);
+      const confirmation = await confirmResponse.json();
+      assert.equal(confirmation.added, usernames.length, `${scenario.label} staged`);
+      assert.equal(confirmation.alreadyInOffer || 0, 0, `${scenario.label} already present`);
+      assert.deepEqual(confirmation.influencerIds, influencerIdsForUpload);
+
+      await page.waitForFunction((count) =>
+        document.querySelectorAll('#catalog-selected .catalog-selected-item').length === count, usernames.length);
+      assert.equal(await page.locator('#catalog-offer-type').inputValue(), scenario.type);
+      assert.deepEqual(await page.locator('#catalog-selected .catalog-selected-item')
+        .evaluateAll((items) => items.map((item) => item.dataset.id)), influencerIdsForUpload);
+      assert.equal(await page.locator('#catalog-selected [data-action="move-client-selection"]').count(), usernames.length * 2);
+      assert.equal(await page.locator('#catalog-selected [data-action="remove-client-selection"]').count(), usernames.length);
+      assert.match(await page.locator('#catalog-selection-count').innerText(), /[٧7].*مؤثر محدد/);
+      await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('تمت مطابقة 7 مؤثرًا')
+        && document.querySelector('#toast')?.textContent.includes('لم يُعثر على 1'));
+      assert.equal(await page.locator('#catalog-import-preview .catalog-import-report-button').isVisible(), true,
+        'the match report stays available after staging the upload');
+      if (scenario.type === 'visits') {
+        await page.waitForFunction((count) =>
+          document.querySelectorAll('#catalog-visit-rows [data-influencer-id]').length === count, usernames.length);
+        assert.equal(await page.locator('#catalog-visit-rows [data-field="visitDate"]').first().inputValue(), '2030-07-14');
+        assert.equal(await page.locator('#catalog-visit-rows [data-field="startTime"]').first().inputValue(), '16:30');
+      }
+      if (scenario.type === 'delivery') {
+        await page.waitForFunction((count) =>
+          document.querySelectorAll('#catalog-delivery-rows [data-influencer-id]').length === count, usernames.length);
+        assert.equal(await page.locator('#catalog-delivery-rows [data-field="nationalAddress"]').first().inputValue(),
+          'عنوان اختبار 1');
+        assert.equal(await page.locator('#catalog-delivery-rows [data-field="gift"]').first().inputValue(),
+          'هدية اختبار 1');
+      }
+
+      if (scenario.type === 'prospective') {
+        const zeroMatch = await uploadCampaignSheet('campaign-no-matches.xlsx',
+          campaignWorkbook(scenario, { usernamesToAdd: [missingUsername], includeMissing: false }));
+        assert.equal(zeroMatch.counts.matched, 0);
+        assert.equal(zeroMatch.counts.unmatched, 1);
+        const zeroConfirmResponsePromise = page.waitForResponse((response) =>
+          new URL(response.url()).pathname === '/api/client-catalogs/import-confirm');
+        await page.getByRole('button', { name: 'إضافة المؤثرين المطابقين' }).click();
+        const zeroConfirmation = await zeroConfirmResponsePromise;
+        assert.equal(zeroConfirmation.status(), 200);
+        assert.deepEqual((await zeroConfirmation.json()).influencerIds, []);
+        await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('لم تتم مطابقة أي مؤثر')
+          && document.querySelector('#toast')?.textContent.includes('قاعدة البيانات (0)')
+          && document.querySelector('#toast')?.textContent.includes('تقرير المطابقة'));
+        assert.equal(await page.locator('#catalog-selected .catalog-selected-item').count(), usernames.length);
+        assert.equal(await page.locator('#catalog-import-preview .catalog-import-report-button').isVisible(), true);
+      }
+
+      const beforeCreate = new DatabaseSync(databasePath, { readOnly: true });
+      assert.equal(beforeCreate.prepare('SELECT COUNT(*) AS count FROM client_catalogs').get().count,
+        catalogCountBeforeUploads, 'upload confirmation does not create an offer');
+      assert.equal(beforeCreate.prepare('SELECT COUNT(*) AS count FROM influencers').get().count,
+        influencerCountAfterSeed, 'upload confirmation does not create influencers');
+      beforeCreate.close();
+
+      await page.locator('#catalog-save-draft').click();
+      await page.waitForFunction((offerName) =>
+        [...document.querySelectorAll('#catalog-list .catalog-item')]
+          .some((item) => item.textContent.includes(offerName)), originalOfferName);
+      const catalogs = await mustCall('/api/client-catalogs');
+      const catalog = catalogs.catalogs.find((item) => item.offerName === originalOfferName);
+      assert.ok(catalog, `${scenario.label} offer saved from the builder`);
+      const catalogId = catalog.id;
+      catalogIds.push(catalogId);
+      catalogCountBeforeUploads += 1;
+      assert.equal(catalog.offerType, scenario.type);
+
+      let members = await mustCall(`/api/client-catalogs/${catalogId}/influencers`);
+      assert.deepEqual(members.influencerIds, influencerIdsForUpload, `${scenario.label} member IDs`);
+      if (scenario.type === 'visits') {
+        assert.equal(members.visitSchedules[influencerIdsForUpload[0]].visitDate, '2030-07-14');
+      }
+      if (scenario.type === 'delivery') {
+        assert.equal(members.deliveryDetails[influencerIdsForUpload[0]].nationalAddress, 'عنوان اختبار 1');
+        assert.equal(members.deliveryDetails[influencerIdsForUpload[0]].gift, 'هدية اختبار 1');
+      }
+
+      await page.locator('#catalog-edit-target').selectOption(catalogId);
+      await page.waitForFunction((type) =>
+        document.querySelector('#catalog-offer-type')?.value === type, scenario.type);
+      await page.waitForFunction((count) =>
+        document.querySelectorAll('#catalog-selected .catalog-selected-item').length === count, usernames.length);
+      const editedOfferName = `${originalOfferName} edited`;
+      await page.locator('#catalog-offer-name').fill(editedOfferName);
+      await page.locator('#catalog-selected .catalog-selected-item').first()
+        .locator('[data-action="remove-client-selection"]').click();
+      await page.waitForFunction((count) =>
+        document.querySelectorAll('#catalog-selected .catalog-selected-item').length === count, usernames.length - 1);
+      const editWorkbook = campaignWorkbook(scenario, { editing: true });
+      const editPreview = await uploadCampaignSheet(`${scenario.label}-campaign-edit.xlsx`, editWorkbook, catalogId);
+      assert.equal(editPreview.counts.matched, 0);
+      assert.equal(editPreview.counts['already-in-offer'], usernames.length);
+      assert.equal(editPreview.counts.unmatched, 1);
+      assert.deepEqual(editPreview.rows.filter((row) => row.influencerId).map((row) => row.influencerId),
+        influencerIdsForUpload);
+      const editConfirmResponsePromise = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === '/api/client-catalogs/import-confirm');
+      await page.getByRole('button', { name: 'إضافة المؤثرين المطابقين' }).click();
+      const editConfirmationResponse = await editConfirmResponsePromise;
+      assert.equal(editConfirmationResponse.status(), 200);
+      const editConfirmation = await editConfirmationResponse.json();
+      assert.equal(editConfirmation.added, 0);
+      assert.equal(editConfirmation.alreadyInOffer, usernames.length);
+      assert.deepEqual(editConfirmation.influencerIds, influencerIdsForUpload);
+      await page.waitForFunction((count) =>
+        document.querySelectorAll('#catalog-selected .catalog-selected-item').length === count, usernames.length);
+      assert.equal(await page.locator('#catalog-offer-name').inputValue(), editedOfferName,
+        'confirming an upload must preserve unsaved form edits');
+      await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('أُضيف 1')
+        && document.querySelector('#toast')?.textContent.includes('محددًا مسبقًا'));
+
+      const beforeEditSave = await mustCall('/api/client-catalogs');
+      assert.equal(beforeEditSave.catalogs.find((item) => item.id === catalogId).offerName, originalOfferName);
+      const membersBeforeEditSave = await mustCall(`/api/client-catalogs/${catalogId}/influencers`);
+      assert.deepEqual(new Set(membersBeforeEditSave.influencerIds), new Set(influencerIdsForUpload));
+      if (scenario.type === 'visits') {
+        assert.equal(membersBeforeEditSave.visitSchedules[influencerIdsForUpload[0]].visitDate, '2030-07-14');
+        assert.equal(membersBeforeEditSave.visitSchedules[influencerIdsForUpload[0]].startTime, '16:30');
+      }
+      if (scenario.type === 'delivery') {
+        assert.equal(membersBeforeEditSave.deliveryDetails[influencerIdsForUpload[0]].nationalAddress, 'عنوان اختبار 1');
+        assert.equal(membersBeforeEditSave.deliveryDetails[influencerIdsForUpload[0]].gift, 'هدية اختبار 1');
+      }
+      const editDatabase = new DatabaseSync(databasePath, { readOnly: true });
+      assert.equal(editDatabase.prepare('SELECT COUNT(*) AS count FROM influencers').get().count,
+        influencerCountAfterSeed);
+      editDatabase.close();
+
+      await page.locator('#catalog-create-button').click();
+      await page.waitForFunction(() => document.querySelector('#catalog-builder-title')?.textContent === 'إنشاء عرض عميل');
+      const savedEdit = (await mustCall('/api/client-catalogs')).catalogs.find((item) => item.id === catalogId);
+      assert.equal(savedEdit.offerName, editedOfferName);
+      members = await mustCall(`/api/client-catalogs/${catalogId}/influencers`);
+      assert.deepEqual(new Set(members.influencerIds), new Set(influencerIdsForUpload));
+      if (scenario.type === 'visits') {
+        assert.equal(members.visitSchedules[influencerIdsForUpload[0]].visitDate, '2030-07-15');
+        assert.equal(members.visitSchedules[influencerIdsForUpload[0]].startTime, '17:30');
+      }
+      if (scenario.type === 'delivery') {
+        assert.equal(members.deliveryDetails[influencerIdsForUpload[0]].nationalAddress, 'عنوان محدث 1');
+        assert.equal(members.deliveryDetails[influencerIdsForUpload[0]].gift, 'هدية محدثة 1');
+      }
+    }
+
+    for (const [index, username] of usernames.entries()) {
+      const created = await mustCall('/api/influencers', {
+        method: 'POST',
+        body: {
+          Name: `Synthetic ambiguous resolution choice ${index + 1}`,
+          Main_Username: `ambiguous_resolution_choice_${index + 1}`,
+          [accountFields[(index + 1) % accountFields.length]]: username
+        }
+      });
+      ambiguousCandidateIds.push(created.record.id);
+    }
+    const ambiguousScenarios = [
+      { type: 'prospective', label: 'prospect', headers: ['Username'] },
+      { type: 'visits', label: 'visit', headers: ['Username', 'المعاد'] },
+      { type: 'delivery', label: 'delivery', headers: ['Username', 'العنوان', 'الهدية'] }
+    ];
+    const ambiguousCatalogIds = [];
+    for (const scenario of ambiguousScenarios) {
+      const created = await mustCall('/api/client-catalogs', {
+        method: 'POST',
+        body: {
+          brandId: 'fkretk', offerType: scenario.type,
+          offerName: `Synthetic ${scenario.label} duplicate-match offer`,
+          companyName: 'Synthetic duplicate-match client', offerStatus: 'draft',
+          influencerIds: [influencerIds[0]]
+        }
+      });
+      ambiguousCatalogIds.push(created.catalog.id);
+      catalogIds.push(created.catalog.id);
+    }
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await page.locator('#client-prep-tab').click();
+    await page.locator(`#catalog-edit-target option[value="${ambiguousCatalogIds[0]}"]`).waitFor({ state: 'attached' });
+    const beforeAmbiguousUpload = new DatabaseSync(databasePath, { readOnly: true });
+    const influencerCountBeforeAmbiguousUpload = beforeAmbiguousUpload
+      .prepare('SELECT COUNT(*) AS count FROM influencers').get().count;
+    beforeAmbiguousUpload.close();
+    for (const [scenarioIndex, scenario] of ambiguousScenarios.entries()) {
+      const catalogId = ambiguousCatalogIds[scenarioIndex];
+      await page.locator('#catalog-edit-target').selectOption(catalogId);
+      await page.waitForFunction((type) =>
+        document.querySelector('#catalog-offer-type')?.value === type, scenario.type);
+      const rows = usernames.map((username, index) => [
+        username,
+        ...scenario.headers.slice(1).map((header) => header === 'المعاد'
+          ? '2031-02-14 16:30'
+          : header === 'العنوان' ? `عنوان اختبار مكرر ${index + 1}`
+            : header === 'الهدية' ? `هدية اختبار مكرر ${index + 1}` : '')
+      ]);
+      const ambiguousResolutionPreview = await uploadCampaignSheet(
+        `${scenario.label}-ambiguous-campaign.xlsx`,
+        createXlsx([scenario.headers, ...rows]),
+        catalogId
+      );
+      assert.equal(ambiguousResolutionPreview.rows.length, usernames.length);
+      assert.equal(ambiguousResolutionPreview.counts.matched, 0);
+      assert.equal(ambiguousResolutionPreview.counts.ambiguous, usernames.length);
+      assert.deepEqual(ambiguousResolutionPreview.rows.map((row) => row.influencerId),
+        influencerIdsForUpload, `${scenario.label}: best-complete candidate is preselected`);
+      assert.deepEqual(ambiguousResolutionPreview.rows.map((row) => row.autoSelectedInfluencerId),
+        influencerIdsForUpload);
+      assert.equal(await page.locator('.catalog-import-ambiguous-row').count(), usernames.length);
+      const resolutionSelects = page.locator('.catalog-import-ambiguous-row select');
+      for (let index = 0; index < usernames.length; index += 1) {
+        const select = resolutionSelects.nth(index);
+        assert.equal(await select.inputValue(), influencerIdsForUpload[index],
+          `${scenario.label}: recommended candidate is initially selected`);
+        assert.equal(await select.locator('option').count(), 3);
+      }
+      await resolutionSelects.first().selectOption(ambiguousCandidateIds[0]);
+      const chosenCandidateIds = [ambiguousCandidateIds[0], ...influencerIdsForUpload.slice(1)];
+      const ambiguousReportDownloadPromise = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'تنزيل تقرير المطابقة الكامل (XLSX)' }).click();
+      const ambiguousReportDownload = await ambiguousReportDownloadPromise;
+      const ambiguousReportRows = readXlsxFirstWorksheetRows(
+        await readFile(await ambiguousReportDownload.path())
+      );
+      assert.equal(ambiguousReportRows.length, usernames.length + 1);
+      assert.deepEqual(ambiguousReportRows.slice(1).map((row) => row[3]),
+        Array(usernames.length).fill('ملتبس'));
+      assert.ok(/اختيار يدوي/.test(ambiguousReportRows[1][4]));
+      assert.ok(ambiguousReportRows.slice(2).every((row) => /ترشيح تلقائي/.test(row[4])));
+      ambiguousReportRows.slice(1).forEach((row, index) => {
+        const selectedId = chosenCandidateIds[index];
+        const expectedName = selectedId === ambiguousCandidateIds[index]
+          ? `Synthetic ambiguous resolution choice ${index + 1}`
+          : `Synthetic offer upload account ${index + 1}`;
+        assert.ok(row[2].includes(expectedName),
+          `${scenario.label}: report records the selected candidate for ${usernames[index]}`);
+      });
+
+      const catalogItemsBeforeConfirm = new DatabaseSync(databasePath, { readOnly: true });
+      const existingCatalogItemCount = catalogItemsBeforeConfirm
+        .prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+        .get(catalogId).count;
+      catalogItemsBeforeConfirm.close();
+      const resolveResponsePromise = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === '/api/client-catalogs/import-confirm');
+      await page.getByRole('button', { name: 'إضافة المؤثرين المطابقين' }).click();
+      const resolveResponse = await resolveResponsePromise;
+      assert.equal(resolveResponse.status(), 200);
+      const resolvedConfirmation = await resolveResponse.json();
+      assert.equal(resolvedConfirmation.resolvedAmbiguous, usernames.length);
+      assert.equal(resolvedConfirmation.autoResolvedAmbiguous, usernames.length - 1);
+      assert.equal(resolvedConfirmation.added, usernames.length);
+      assert.deepEqual(resolvedConfirmation.influencerIds, chosenCandidateIds);
+      await page.waitForFunction((count) =>
+        document.querySelectorAll('#catalog-selected .catalog-selected-item').length === count,
+      usernames.length + 1);
+      const stagedIds = await page.locator('#catalog-selected .catalog-selected-item')
+        .evaluateAll((items) => items.map((item) => item.dataset.id));
+      assert.deepEqual(stagedIds, [influencerIds[0], ...chosenCandidateIds]);
+      assert.equal(await page.locator('#catalog-selected [data-action="move-client-selection"]').count(),
+        (usernames.length + 1) * 2);
+      assert.equal(await page.locator('#catalog-selected [data-action="remove-client-selection"]').count(),
+        usernames.length + 1);
+      if (scenario.type === 'visits') {
+        const firstVisitRow = page.locator(
+          `#catalog-visit-rows [data-influencer-id="${chosenCandidateIds[0]}"]`
+        );
+        assert.equal(await firstVisitRow.locator('[data-field="visitDate"]').inputValue(), '2031-02-14');
+        assert.equal(await firstVisitRow.locator('[data-field="startTime"]').inputValue(), '16:30');
+      }
+      if (scenario.type === 'delivery') {
+        const firstDeliveryRow = page.locator(
+          `#catalog-delivery-rows [data-influencer-id="${chosenCandidateIds[0]}"]`
+        );
+        assert.equal(await firstDeliveryRow.locator('[data-field="nationalAddress"]').inputValue(),
+          'عنوان اختبار مكرر 1');
+        assert.equal(await firstDeliveryRow.locator('[data-field="gift"]').inputValue(),
+          'هدية اختبار مكرر 1');
+      }
+      await page.waitForFunction(() =>
+        document.querySelector('#toast')?.textContent.includes('رُشّح تلقائيًا: 6')
+        && document.querySelector('#toast')?.textContent.includes('غُيّر يدويًا: 1'));
+      const afterAmbiguousUpload = new DatabaseSync(databasePath, { readOnly: true });
+      assert.equal(afterAmbiguousUpload.prepare('SELECT COUNT(*) AS count FROM influencers').get().count,
+        influencerCountBeforeAmbiguousUpload, 'resolving sheet rows must not create influencer records');
+      assert.equal(afterAmbiguousUpload
+        .prepare('SELECT COUNT(*) AS count FROM client_catalog_items WHERE catalog_id = ?')
+        .get(catalogId).count, existingCatalogItemCount,
+      'resolving sheet rows only stages selections in the builder');
+      afterAmbiguousUpload.close();
+    }
+
+    const recordsAfterOfferUploads = new DatabaseSync(databasePath, { readOnly: true });
+    const actualInfluencerCount = recordsAfterOfferUploads
+      .prepare('SELECT COUNT(*) AS count FROM influencers').get().count;
+    recordsAfterOfferUploads.close();
+    assert.equal(actualInfluencerCount, influencerCountAfterSeed + ambiguousCandidateIds.length,
+      'Sheet upload may attach existing records but must never create influencers.');
+    await page.close();
+  } finally {
+    if (browser) await browser.close();
+    for (const catalogId of catalogIds) {
+      await mustCall(`/api/client-catalogs/${catalogId}`, { method: 'DELETE' });
+    }
+    const cleanupDb = new DatabaseSync(databasePath);
+    try {
+      const deleteInfluencer = cleanupDb.prepare('DELETE FROM influencers WHERE id = ?');
+      for (const influencerId of influencerIdsForUpload) deleteInfluencer.run(influencerId);
+      for (const influencerId of ambiguousCandidateIds) deleteInfluencer.run(influencerId);
+    } finally {
+      cleanupDb.close();
+    }
   }
 });
 
@@ -2517,12 +3861,14 @@ test('one-page offer editor keeps type details and saves drafts through the cata
     await page.locator('#client-prep-tab').click();
     assert.equal(await page.locator('#catalog-autosave-status').count(), 0);
     assert.equal(await page.locator('[data-catalog-step]').count(), 0);
+    await page.locator('#catalog-clear-selection').click();
     await page.locator('#catalog-company-name').fill('Seeded editor draft');
     await page.locator('[data-catalog-brand="ryfaq"]').click();
     await page.locator('[data-catalog-type="visits"]').click();
     await page.locator('#catalog-search').fill('visit_main_username');
-    await page.locator('#catalog-candidates input[type="checkbox"]').first().waitFor();
-    await page.locator('#catalog-candidates input[type="checkbox"]').first().check();
+    const initialInfluencer = page.locator(`#catalog-candidates input[type="checkbox"][value="${influencerIds[0]}"]`);
+    await initialInfluencer.waitFor();
+    await initialInfluencer.check();
     const visitRow = page.locator('#catalog-visit-rows [data-influencer-id]').first();
     await visitRow.locator('[data-field="visitDate"]').fill('2026-12-20');
     await visitRow.locator('[data-field="startTime"]').fill('14:30');
@@ -2534,21 +3880,238 @@ test('one-page offer editor keeps type details and saves drafts through the cata
     await page.locator('#catalog-visit-rows [data-field="visitDate"]').first().waitFor();
     assert.equal(await page.locator('#catalog-visit-rows [data-field="visitDate"]').first().inputValue(), '2026-12-20');
     assert.equal(await page.locator('#catalog-visit-rows [data-field="endTime"]').first().inputValue(), '15:00');
+    await page.locator('#catalog-offer-name').press('Enter');
+    const catalogsBeforeExplicitCreate = await mustCall('/api/client-catalogs');
+    assert.equal(catalogsBeforeExplicitCreate.catalogs.some((catalog) =>
+      catalog.companyName === 'Seeded editor draft'), false);
     await page.locator('#catalog-save-draft').click();
     await page.waitForFunction(() => document.querySelector('#catalog-list')?.textContent.includes('Seeded editor draft'));
     const savedCatalogs = await mustCall('/api/client-catalogs');
     const savedDraft = savedCatalogs.catalogs.find((catalog) => catalog.companyName === 'Seeded editor draft');
     assert.ok(savedDraft);
+    assert.equal(savedDraft.offerName, 'Seeded editor draft');
     assert.equal(savedDraft.offerType, 'visits');
     assert.equal(savedDraft.offerStatus, 'draft');
     assert.deepEqual(retiredDraftRequests, []);
     const after = new DatabaseSync(databasePath, { readOnly: true });
     assert.equal(after.prepare('SELECT record_json FROM influencers WHERE id = ?').get(influencerIds[0]).record_json, originalRecord);
     after.close();
+
+    const catalogItem = (title) => page.locator('#catalog-list .catalog-item').filter({ hasText: title }).first();
+    const draftItem = catalogItem('Seeded editor draft');
+    await draftItem.locator('.fk-action-menu-trigger').click();
+    await page.locator('.fk-action-menu [data-action="edit-catalog"]').click();
+    await page.getByRole('heading', { name: 'تعديل العرض', exact: true }).waitFor();
+    await page.locator('#catalog-client-name').fill('Edited draft client');
+    await page.locator('#catalog-create-button').click();
+    await page.waitForFunction(() => document.querySelector('#catalog-builder-title')?.textContent === 'إنشاء عرض عميل');
+    const savedDraftEdit = (await mustCall('/api/client-catalogs')).catalogs.find((catalog) => catalog.id === savedDraft.id);
+    assert.equal(savedDraftEdit.offerStatus, 'draft', 'saving an edit does not publish an existing draft');
+    assert.equal(savedDraftEdit.clientName, 'Edited draft client');
+
+    const draftMenuTrigger = draftItem.locator('.fk-action-menu-trigger');
+    await draftMenuTrigger.click();
+    assert.equal(await draftMenuTrigger.getAttribute('aria-expanded'), 'true');
+    const initialMenu = page.locator('.fk-action-menu');
+    await initialMenu.waitFor({ state: 'attached' });
+    const menuState = await initialMenu.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return { display: style.display, visibility: style.visibility, opacity: style.opacity, rect: rect.toJSON() };
+    });
+    assert.equal(menuState.display, 'grid', JSON.stringify(menuState));
+    assert.equal(await initialMenu.locator('[data-action="toggle-offer-status"]').count(), 1, await initialMenu.innerText());
+    await initialMenu.locator('[data-action="toggle-offer-status"]').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#catalog-list .catalog-item')]
+      .some((item) => item.textContent.includes('Seeded editor draft') && item.textContent.includes('منشور')));
+
+    const expectedActions = [
+      'تعديل العرض', 'إضافة مؤثرين', 'تحويل إلى مسودة', 'تغيير الرابط',
+      'إيقاف الرابط مؤقتًا', 'إلغاء الرابط مع الاحتفاظ بالعرض', 'حذف العرض'
+    ];
+    const openAndCheckMenu = async (width, height, dark) => {
+      await page.setViewportSize({ width, height });
+      const themeButton = page.locator('#app-theme-toggle');
+      if ((await themeButton.getAttribute('aria-pressed')) !== String(dark)) await themeButton.click();
+      const currentItem = catalogItem('Seeded editor draft');
+      await currentItem.locator('.fk-action-menu-trigger').scrollIntoViewIfNeeded();
+      await currentItem.locator('.fk-action-menu-trigger').click();
+      const menu = page.locator('.fk-action-menu');
+      for (const label of expectedActions) {
+        const action = menu.getByRole('menuitem', { name: label, exact: true });
+        assert.equal(await action.count(), 1, `${label} remains in the offer menu`);
+        assert.equal(await action.isEnabled(), true, `${label} remains clickable`);
+      }
+      assert.equal(await menu.getByRole('menuitem', { name: 'تعديل اسم العرض', exact: true }).count(), 0);
+      const bounds = await menu.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0
+        && bounds.x + bounds.width <= width && bounds.y + bounds.height <= height,
+      `action menu stays within the viewport: ${JSON.stringify(bounds)}`);
+      assert.equal(await menu.evaluate((element) => getComputedStyle(element).zIndex), '1100');
+      if (height < 500) {
+        await menu.hover();
+        await page.mouse.wheel(0, 900);
+        await page.waitForFunction(() => document.querySelector('.fk-action-menu')?.scrollTop > 0, null, { timeout: 2000 });
+        const downMetrics = await menu.evaluate((element) => ({
+          scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight
+        }));
+        assert.ok(downMetrics.scrollTop > 0, `the action menu scrolls down: ${JSON.stringify(downMetrics)}`);
+        await page.mouse.wheel(0, -900);
+        await page.waitForFunction(() => document.querySelector('.fk-action-menu')?.scrollTop === 0, null, { timeout: 2000 });
+        assert.equal(await menu.count(), 1, 'wheel scrolling back up must not close the action menu');
+        await page.mouse.wheel(0, 900);
+        await page.waitForFunction(() => {
+          const element = document.querySelector('.fk-action-menu');
+          return element && element.scrollTop >= element.scrollHeight - element.clientHeight - 1;
+        }, null, { timeout: 2000 });
+        const deleteAction = menu.getByRole('menuitem', { name: 'حذف العرض', exact: true });
+        assert.equal(await menu.count(), 1);
+        assert.equal(await deleteAction.isVisible(), true);
+        const deleteBounds = await deleteAction.boundingBox();
+        const menuBounds = await menu.boundingBox();
+        assert.ok(deleteBounds && menuBounds && deleteBounds.y >= menuBounds.y
+          && deleteBounds.y + deleteBounds.height <= menuBounds.y + menuBounds.height,
+        `delete action is fully visible at the scroll bottom: ${JSON.stringify({ deleteBounds, menuBounds })}`);
+      }
+      await page.keyboard.press('Escape');
+      assert.equal(await menu.count(), 0);
+    };
+    await openAndCheckMenu(1440, 1000, false);
+    await openAndCheckMenu(1440, 1000, true);
+    await openAndCheckMenu(390, 360, false);
+    await openAndCheckMenu(390, 360, true);
+
+    await catalogItem('Seeded editor draft').locator('.fk-action-menu-trigger').click();
+    await page.locator('.fk-action-menu [data-action="edit-catalog"]').click();
+    await page.getByRole('heading', { name: 'تعديل العرض', exact: true }).waitFor();
+    assert.equal(await page.locator('#catalog-edit-target').inputValue(), savedDraft.id);
+    assert.equal(await page.locator('#catalog-offer-name').isVisible(), true);
+    assert.equal(await page.locator('#catalog-offer-name').inputValue(), 'Seeded editor draft');
+    assert.equal(await page.locator('#catalog-save-draft').isVisible(), true);
+    assert.equal(await page.locator('#catalog-create-button').isEnabled(), true);
+    await page.locator('#catalog-offer-name').fill('Edited full offer title');
+    await page.locator('#catalog-company-name').fill('Edited brand name');
+    await page.locator('#catalog-client-name').fill('Edited client details');
+    await page.locator('#catalog-search').fill('delivery_creator');
+    const addedInfluencer = page.locator(`#catalog-candidates input[type="checkbox"][value="${influencerIds[1]}"]`);
+    await addedInfluencer.waitFor();
+    await addedInfluencer.check();
+    const secondSelectionVisible = await page.waitForFunction(() =>
+      document.querySelectorAll('#catalog-selected .catalog-selected-item').length === 2, null, { timeout: 3000 })
+      .then(() => true, () => false);
+    assert.equal(secondSelectionVisible, true, `selected rows: ${await page.locator('#catalog-selected').innerText()}, checked: ${await addedInfluencer.isChecked()}`);
+    await page.locator('#catalog-selected .catalog-selected-item').first()
+      .locator('[data-action="move-client-selection"][data-offset="1"]').click();
+    await page.waitForFunction((id) =>
+      document.querySelector('#catalog-selected .catalog-selected-item')?.dataset.id === id, influencerIds[1]);
+    const formValidity = await page.locator('#catalog-create-form').evaluate((form) => ({
+      valid: form.checkValidity(),
+      invalid: [...form.elements].filter((element) => !element.checkValidity()).map((element) => ({
+        id: element.id, name: element.name, value: element.value, message: element.validationMessage
+      }))
+    }));
+    assert.equal(formValidity.valid, true, JSON.stringify(formValidity));
+    await page.locator('#catalog-create-button').click();
+    const updatedTitleVisible = await page.waitForFunction(() =>
+      [...document.querySelectorAll('#catalog-list .catalog-item')]
+        .some((item) => item.textContent.includes('Edited full offer title')), null, { timeout: 5000 })
+      .then(() => true, () => false);
+    assert.equal(updatedTitleVisible, true, `save feedback: ${await page.locator('#toast').textContent()}`);
+    let updatedOffer = (await mustCall('/api/client-catalogs')).catalogs.find((catalog) => catalog.id === savedDraft.id);
+    assert.equal(updatedOffer.offerName, 'Edited full offer title');
+    assert.equal(updatedOffer.companyName, 'Edited brand name');
+    assert.equal(updatedOffer.clientName, 'Edited client details');
+    let editedMembers = await mustCall(`/api/client-catalogs/${savedDraft.id}/influencers`);
+    assert.deepEqual(editedMembers.influencerIds, [influencerIds[1], influencerIds[0]]);
+
+    await catalogItem('Edited full offer title').locator('.fk-action-menu-trigger').click();
+    await page.locator('.fk-action-menu [data-action="edit-catalog"]').click();
+    await page.getByRole('heading', { name: 'تعديل العرض', exact: true }).waitFor();
+    await page.locator('#catalog-selected .catalog-selected-item').first()
+      .locator('[data-action="remove-client-selection"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#catalog-selected .catalog-selected-item').length === 1);
+    await page.locator('#catalog-create-button').click();
+    await page.waitForFunction(() => document.querySelector('#catalog-builder-title')?.textContent === 'إنشاء عرض عميل');
+    editedMembers = await mustCall(`/api/client-catalogs/${savedDraft.id}/influencers`);
+    assert.deepEqual(editedMembers.influencerIds, [influencerIds[0]]);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#app-shell')?.style.display === 'grid');
+    await page.locator('#client-prep-tab').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#catalog-list .catalog-item')]
+      .some((item) => item.textContent.includes('Edited full offer title')));
+    updatedOffer = (await mustCall('/api/client-catalogs')).catalogs.find((catalog) => catalog.id === savedDraft.id);
+    assert.equal(updatedOffer.offerName, 'Edited full offer title');
+    assert.deepEqual((await mustCall(`/api/client-catalogs/${savedDraft.id}/influencers`)).influencerIds, [influencerIds[0]]);
     await page.close();
   } finally {
     await browser.close();
   }
+});
+
+test('delivery offer editing persists item details, member removal, and influencer order', async () => {
+  const currentAdminCookie = await login('portal-admin', 'Portal-admin-pass-2026!');
+  const offer = await mustCall('/api/client-catalogs', {
+    method: 'POST',
+    cookie: currentAdminCookie,
+    body: {
+      brandId: 'fkretk',
+      offerType: 'delivery',
+      companyName: 'Synthetic delivery offer',
+      offerName: 'Synthetic delivery edit',
+      offerStatus: 'draft',
+      expiresAt: '2030-05-01',
+      influencerIds,
+      details: {
+        delivery: influencerIds.map((influencerId, index) => ({
+          influencerId,
+          recipientName: `Synthetic recipient ${index + 1}`,
+          contactPhone: `Synthetic contact ${index + 1}`,
+          mapUrl: `https://maps.example.test/${index + 1}`,
+          nationalAddress: `Synthetic address ${index + 1}`,
+          street: `Synthetic street ${index + 1}`,
+          city: 'Synthetic city',
+          gift: `Synthetic gift ${index + 1}`
+        }))
+      }
+    }
+  });
+  let editor = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, { cookie: currentAdminCookie });
+  assert.deepEqual(editor.influencerIds, influencerIds);
+  assert.equal(editor.deliveryDetails[influencerIds[0]].recipientName, 'Synthetic recipient 1');
+  await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST',
+    cookie: currentAdminCookie,
+    body: {
+      influencerIds: [influencerIds[1], influencerIds[0]],
+      accountVisibility: {},
+      delivery: [{
+        influencerId: influencerIds[0],
+        recipientName: 'Updated synthetic recipient',
+        contactPhone: 'Updated synthetic contact',
+        mapUrl: 'https://maps.example.test/updated',
+        nationalAddress: 'Updated synthetic address',
+        street: 'Updated synthetic street',
+        city: 'Updated synthetic city',
+        gift: 'Updated synthetic gift'
+      }]
+    }
+  });
+  editor = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, { cookie: currentAdminCookie });
+  assert.deepEqual(editor.influencerIds, [influencerIds[1], influencerIds[0]]);
+  assert.equal(editor.deliveryDetails[influencerIds[0]].recipientName, 'Updated synthetic recipient');
+  await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, {
+    method: 'POST',
+    cookie: currentAdminCookie,
+    body: {
+      influencerIds: [influencerIds[1]],
+      removeInfluencerIds: [influencerIds[0]],
+      accountVisibility: {}
+    }
+  });
+  editor = await mustCall(`/api/client-catalogs/${offer.catalog.id}/influencers`, { cookie: currentAdminCookie });
+  assert.deepEqual(editor.influencerIds, [influencerIds[1]]);
+  assert.equal(editor.deliveryDetails[influencerIds[0]], undefined);
 });
 
 
@@ -2781,18 +4344,15 @@ test('CSV and Excel imports preserve record ownership and reject account-based i
   } });
   assert.deepEqual(
     { created: phoneOnlyMatch.created, updated: phoneOnlyMatch.updated, failed: phoneOnlyMatch.failed },
-    { created: 1, updated: 0, failed: 0 }
+    { created: 0, updated: 0, failed: 1 }
   );
+  assert.equal(phoneOnlyMatch.issues[0].reason, 'phone-match-needs-review');
   assert.equal(phoneOnlyMatch.matchedByPhone, 0);
-  assert.equal(phoneOnlyMatch.sharedPhones, 1);
   const phoneFirstDb = new DatabaseSync(databasePath, { readOnly: true });
   const phoneFirstRecord = JSON.parse(phoneFirstDb.prepare('SELECT record_json FROM influencers WHERE id = ?')
     .get(phoneConflict.record.id).record_json);
-  const phoneOnlyCreated = JSON.parse(phoneFirstDb.prepare(`SELECT record_json FROM influencers
-    WHERE json_extract(record_json, '$."Username I"') = 'qa_phone_only_identity'`).get().record_json);
   phoneFirstDb.close();
   assert.equal(phoneFirstRecord['Username I'] || '', '');
-  assert.equal(phoneOnlyCreated['Phone Shared'], 'رقم مشترك');
 
   const accountChangeFixture = await mustCall('/api/import', { method: 'POST', cookie: editorCookie, body: {
     rows: [{
@@ -3639,7 +5199,7 @@ test('SQLite-backed profile images remain available after restarting the isolate
   assert.equal(libraryAfterRestart.response.status, 401);
 });
 
-test('followers-only imports cannot update profile images and preserve all other influencer fields', async () => {
+test('legacy followers-only import requests are rejected', async () => {
   const testEditorCookie = await login('portal-editor', 'Portal-editor-pass-2026!');
   const creator = await mustCall('/api/influencers', {
     method: 'POST',
@@ -3651,124 +5211,37 @@ test('followers-only imports cannot update profile images and preserve all other
       'Followers Count I': '1000'
     }
   });
-  const originalImage = createPng(44);
-  const replacementImage = createPng(88);
-  const imageImport = await mustCall('/api/import', {
+  const legacyBody = {
+    followersOnly: true,
+    rows: [{
+      'Influencer ID': creator.record.id,
+      'Username I': 'follower_isolation_creator',
+      'Followers Count I': '2200',
+      'Update Date': '2026-11-05'
+    }]
+  };
+  const preview = await call('/api/import/preview', {
     method: 'POST',
     cookie: testEditorCookie,
-    body: {
-      rows: [{ 'Influencer ID': creator.record.id, 'Username I': 'follower_isolation_creator' }],
-      imageArchiveBase64: createZip([[`id_${creator.record.id}.png`, originalImage]]).toString('base64')
-    }
+    body: legacyBody
   });
-  assert.equal(imageImport.images.added, 1);
-
-  const preview = await mustCall('/api/import/preview', {
+  assert.equal(preview.response.status, 400);
+  assert.match(preview.body.error, /تحديث المتابعين فقط غير مدعوم/);
+  const updated = await call('/api/import', {
     method: 'POST',
     cookie: testEditorCookie,
-    body: {
-      followersOnly: true,
-      rows: [{ 'Influencer ID': creator.record.id, 'Username I': 'follower_isolation_creator', 'Followers Count I': '2200', 'Update Date': '2026-11-05' }]
-    }
+    body: legacyBody
   });
-  assert.equal(preview.preview.followersOnly, true);
-  assert.equal(preview.preview.total, 1);
-  assert.equal('integrity' in preview.preview, false);
-
-  const updated = await mustCall('/api/import', {
-    method: 'POST',
-    cookie: testEditorCookie,
-    body: {
-      followersOnly: true,
-      rows: [{
-        'Influencer ID': creator.record.id,
-        'Username I': 'follower_isolation_creator',
-        'Followers Count I': '2200',
-        'Update Date': '2026-11-05',
-        Name: 'Must Not Replace Name',
-        Main_Username: 'must_not_replace_main'
-      }]
-    }
-  });
-  assert.deepEqual(
-    { updatedAccounts: updated.updatedAccounts, invalid: updated.invalid, images: 'images' in updated },
-    { updatedAccounts: 1, invalid: 0, images: false },
-    JSON.stringify(updated.issues)
-  );
-  const missingId = await mustCall('/api/import', {
-    method: 'POST',
-    cookie: testEditorCookie,
-    body: {
-      followersOnly: true,
-      rows: [{
-        'Username I': 'follower_isolation_creator',
-        'Followers Count I': '3300',
-        'Update Date': '2026-11-05'
-      }]
-    }
-  });
-  assert.equal(missingId.updatedAccounts, 0);
-  assert.equal(missingId.ambiguous, 1);
-  assert.equal(missingId.issues[0].reason, 'missing-record-id');
-  const mismatchedId = await mustCall('/api/import', {
-    method: 'POST',
-    cookie: testEditorCookie,
-    body: {
-      followersOnly: true,
-      rows: [{
-        'Influencer ID': influencerIds[0],
-        'Username I': 'follower_isolation_creator',
-        'Followers Count I': '3300',
-        'Update Date': '2026-11-05'
-      }]
-    }
-  });
-  assert.equal(mismatchedId.updatedAccounts, 0);
-  assert.equal(mismatchedId.ambiguous, 1);
-  assert.equal(mismatchedId.issues[0].reason, 'identifiers-disagree');
-
-  const combined = await call('/api/import', {
-    method: 'POST',
-    cookie: testEditorCookie,
-    body: {
-      followersOnly: true,
-      rows: [{ 'Influencer ID': creator.record.id, 'Username I': 'follower_isolation_creator', 'Followers Count I': '3300', 'Update Date': '2026-11-05' }],
-      imageArchiveBase64: createZip([[`id_${creator.record.id}.png`, replacementImage]]).toString('base64')
-    }
-  });
-  assert.equal(combined.response.status, 400);
-  assert.match(combined.body.error, /فصل تحديث المتابعين/);
-  const imageUrlCombined = await call('/api/import/preview', {
-    method: 'POST',
-    cookie: testEditorCookie,
-    body: {
-      followersOnly: true,
-      rows: [{
-        'Influencer ID': creator.record.id,
-        'Username I': 'follower_isolation_creator',
-        'Followers Count I': '3300',
-        'Update Date': '2026-11-05',
-        'Profile Image URL': 'https://images.example.test/profile.png'
-      }]
-    }
-  });
-  assert.equal(imageUrlCombined.response.status, 400);
-
+  assert.equal(updated.response.status, 400);
+  assert.match(updated.body.error, /تحديث المتابعين فقط غير مدعوم/);
   const verify = new DatabaseSync(databasePath, { readOnly: true });
   const stored = JSON.parse(verify.prepare('SELECT record_json FROM influencers WHERE id = ?')
     .get(creator.record.id).record_json);
-  const savedImage = verify.prepare('SELECT image_data FROM influencer_profile_images WHERE influencer_id = ?')
-    .get(creator.record.id);
   const historyCount = verify.prepare(`SELECT COUNT(*) AS count FROM influencer_follower_history
     WHERE influencer_id = ? AND platform = 'Instagram'`).get(creator.record.id).count;
-  const recordedAt = verify.prepare(`SELECT recorded_at FROM influencer_follower_history
-    WHERE influencer_id = ? AND platform = 'Instagram'`).get(creator.record.id).recorded_at;
   assert.equal(stored.Name, 'Follower Isolation Creator');
-  assert.equal(stored.Main_Username, 'follower_isolation_creator');
-  assert.equal(stored['Followers Count I'], '2200');
-  assert.equal(historyCount, 1);
-  assert.equal(recordedAt, '2026-11-05T00:00:00.000Z');
-  assert.deepEqual(Buffer.from(savedImage.image_data), originalImage);
+  assert.equal(stored['Followers Count I'], '1000');
+  assert.equal(historyCount, 0);
   verify.close();
 });
 

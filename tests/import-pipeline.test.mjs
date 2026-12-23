@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -75,7 +75,7 @@ async function call(path, body, method = 'POST') {
 }
 
 function importBody(rows, fileName = 'synthetic.csv') {
-  const bytes = Buffer.from(`synthetic source: ${fileName}`);
+  const bytes = Buffer.from(JSON.stringify({ fileName, rows }));
   return { rows, fileName, fileBase64: bytes.toString('base64') };
 }
 
@@ -116,8 +116,7 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
   }], 'unknown.csv');
   const unknownPreview = await preview(unknownSource);
   assert.deepEqual(unknownPreview.unknownColumns, ['Mystery Column']);
-  assert.equal(unknownPreview.importBlocked, true);
-  assert.equal((await call('/api/import', { ...unknownSource, previewId: unknownPreview.previewId })).status, 400);
+  assert.equal(unknownPreview.importBlocked, false);
   assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 0);
 
   const whitespaceSeed = await importFile(importBody([{
@@ -205,7 +204,9 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
   const batch = firstDb.prepare('SELECT file_name, file_sha256, created_count, row_results_json FROM import_batches WHERE id = ?')
     .get(first.body.batchId);
   assert.equal(batch.file_name, 'synthetic.csv');
-  assert.equal(batch.file_sha256, createHash('sha256').update(Buffer.from(`synthetic source: synthetic.csv`)).digest('hex'));
+  assert.equal(batch.file_sha256, createHash('sha256').update(Buffer.from(JSON.stringify({
+    fileName: 'synthetic.csv', rows: source.rows
+  }))).digest('hex'));
   assert.equal(batch.created_count, 10);
   assert.equal(JSON.parse(batch.row_results_json).length, 10);
   assert.equal(JSON.parse(batch.row_results_json)[0].result, 'created');
@@ -246,11 +247,11 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
     Number: '0555010789',
     'Username I': 'phone_match_new'
   }], 'phone-match-update.csv'));
-  assert.equal(phoneMatchImport.body.updated, 1, JSON.stringify(phoneMatchImport.body));
-  assert.equal(phoneMatchImport.body.matchedByPhone, 1);
+  assert.equal(phoneMatchImport.status, 409, JSON.stringify(phoneMatchImport.body));
+  assert.equal(phoneMatchImport.body.error, 'الملف يبدو غير متوافق مع الداتا');
   const phoneMatchedRecord = JSON.parse(query(`SELECT record_json FROM influencers
     WHERE json_extract(record_json, '$.Name') = 'Synthetic Phone Match Creator'`).record_json);
-  assert.equal(phoneMatchedRecord['Username I'], 'phone_match_new');
+  assert.equal(phoneMatchedRecord['Username I'], 'phone_match_old');
   assert.equal(phoneMatchedRecord.Number, '555010789');
   assert.equal(phoneMatchedRecord['Country Code'], '+966');
   assert.deepEqual(phoneMatchedRecord.Interests, ['Travel']);
@@ -282,11 +283,12 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
   const phoneOnlyMatch = await importFile(importBody([{
     Name: 'Phone Is Not Identity', Number: '0555010123'
   }], 'phone-is-not-identity.csv'), { confirmAllNew: true });
-  assert.equal(phoneOnlyMatch.body.created, 1);
+  assert.equal(phoneOnlyMatch.body.created, 0);
+  assert.equal(phoneOnlyMatch.body.failed, 1);
+  assert.equal(phoneOnlyMatch.body.needsReview, 1);
   assert.equal(phoneOnlyMatch.body.matchedByAccount, 0);
-  assert.equal(phoneOnlyMatch.body.sharedPhones, 1);
   assert.equal(query(`SELECT COUNT(*) AS count FROM influencers
-    WHERE phone_key = '+966555010123'`).count, 3);
+    WHERE phone_key = '+966555010123'`).count, 2);
 
   const phoneLater = await importFile(importBody([{
     Name: 'Phone Added Later', 'Username Instagram': 'phone_added_later'
@@ -299,7 +301,7 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
     'Username Instagram': 'PHONE_ADDED_LATER', Number: '0555010456'
   }], 'phone-later-added.csv'));
   assert.equal(phoneAdded.body.updated, 1);
-  assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 16);
+  assert.equal(query('SELECT COUNT(*) AS count FROM influencers').count, 15);
   assert.equal(query('SELECT phone_key FROM influencers WHERE id = ?', phoneLaterId).phone_key, '+966555010456');
 
   const adjacentRows = importBody([
@@ -364,10 +366,8 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
 
   const allNew = importBody([{ Name: 'All New Guard', Number: '0555010008', 'Username Instagram': 'all_new_guard' }], 'all-new.csv');
   const allNewPreview = await preview(allNew);
-  assert.equal(allNewPreview.allNewConfirmationRequired, true);
-  const blockedAllNew = await call('/api/import', { ...allNew, previewId: allNewPreview.previewId });
-  assert.equal(blockedAllNew.status, 409);
-  const allNewCommit = await importFile(allNew, { confirmAllNew: true });
+  assert.equal(Object.hasOwn(allNewPreview, 'allNewConfirmationRequired'), false);
+  const allNewCommit = await importFile(allNew);
   assert.equal(allNewCommit.body.created, 1);
   const allNewId = query(`SELECT id FROM influencers WHERE json_extract(record_json, '$.Name') = 'All New Guard'`).id;
   assert.equal((await call(`/api/influencers/${allNewId}`, {}, 'DELETE')).status, 200);
@@ -375,16 +375,12 @@ test('normalized account matching, shared phones, conflicts, batch undo, and acc
     Full_Mobile_Number: '+966555010008', 'Username Instagram': 'all_new_guard', City: 'Restored City'
   }], 'archived-match.csv');
   const archivedPreview = await preview(archivedMatch);
-  assert.equal(archivedPreview.restoreArchivedMatches, 1);
+  assert.equal(Object.hasOwn(archivedPreview, 'restoreArchivedMatches'), false);
   assert.equal(archivedPreview.integrity.issues[0].reason, 'archived-match-needs-restore');
-  const archivedBlocked = await call('/api/import', {
-    ...archivedMatch, previewId: archivedPreview.previewId, confirmAllNew: true
-  });
-  assert.equal(archivedBlocked.body.created, 0);
-  assert.equal(archivedBlocked.body.failed, 1);
-  const restored = await importFile(archivedMatch, { restoreArchivedMatches: true });
-  assert.equal(restored.body.updated, 1, JSON.stringify(restored.body));
-  assert.equal(query('SELECT archived_at FROM influencers WHERE id = ?', allNewId).archived_at, null);
+  const archivedSkipped = await importFile(archivedMatch);
+  assert.equal(archivedSkipped.body.created, 0);
+  assert.equal(archivedSkipped.body.failed, 1);
+  assert.ok(query('SELECT archived_at FROM influencers WHERE id = ?', allNewId).archived_at);
 
   const noIdentityFile = importBody([{ Name: '' }], 'empty-identity.csv');
   const emptyPreview = await preview(noIdentityFile);
@@ -670,7 +666,7 @@ test('a unique account match takes precedence over a shared phone across repeate
     WHERE json_extract(record_json, '$."Username I"') = 'account_without_phone'`).shared, 'رقم مشترك');
 });
 
-test('Campaign Ref is ignored while other unknown import columns remain blocked', { concurrency: false }, async () => {
+test('Campaign Ref is ignored while unknown CSV/XLSX columns are preserved', { concurrency: false }, async () => {
   const accepted = importBody([{
     Name: 'Synthetic Campaign Ref Creator',
     'Username I': 'campaign_ref_creator',
@@ -690,11 +686,92 @@ test('Campaign Ref is ignored while other unknown import columns remain blocked'
     Name: 'Synthetic Unknown Column Creator',
     'Username I': 'unknown_column_creator',
     'Campaign Ref': 'synthetic-campaign-reference',
-    'Unrecognized Fixture Column': 'must-block'
+    'Unrecognized Fixture Column': 'preserve-this'
   }], 'campaign-ref-with-unknown.csv');
   const unknownPreview = await preview(unknown);
   assert.deepEqual(unknownPreview.unknownColumns, ['Unrecognized Fixture Column']);
-  assert.equal(unknownPreview.importBlocked, true);
+  assert.equal(unknownPreview.importBlocked, false);
+  const importedUnknown = await importFile(unknown, { confirmAllNew: true });
+  assert.equal(importedUnknown.status, 200, JSON.stringify(importedUnknown.body));
+  assert.equal(importedUnknown.body.created, 1);
+  const savedUnknown = query(`SELECT id, record_json FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Synthetic Unknown Column Creator'`);
+  assert.equal(JSON.parse(savedUnknown.record_json)['Unrecognized Fixture Column'], 'preserve-this');
+  const exported = await call('/api/export', {
+    confirmationUsername: 'import-admin',
+    confirmationPassword: 'Import-test-password-2026!'
+  });
+  assert.equal(exported.status, 200, JSON.stringify(exported.body));
+  assert.equal(exported.body.rows.find((row) => row.id === savedUnknown.id)['Unrecognized Fixture Column'], 'preserve-this');
+
+  const workbook = createXlsxWorkbook(
+    ['Name', 'Username I', 'Unrecognized XLSX Column'],
+    [['Synthetic XLSX Extra Creator', 'xlsx_extra_creator', 'keep-this-too']]
+  );
+  const xlsxImport = await importFile({
+    fileName: 'extra-columns.xlsx',
+    fileBase64: workbook.toString('base64')
+  }, { confirmAllNew: true });
+  assert.equal(xlsxImport.status, 200, JSON.stringify(xlsxImport.body));
+  assert.equal(xlsxImport.body.created, 1);
+  const savedXlsxExtra = query(`SELECT record_json FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Synthetic XLSX Extra Creator'`);
+  assert.equal(JSON.parse(savedXlsxExtra.record_json)['Unrecognized XLSX Column'], 'keep-this-too');
+});
+
+test('system IDs update records while numeric sheet IDs remain non-unique references', { concurrency: false }, async () => {
+  const firstSheetRow = await importFile(importBody([{
+    'Influencer ID': '1',
+    Name: 'Synthetic Sheet Reference One',
+    'Username I': 'sheet_reference_one',
+    'Followers Count I': '34.6K',
+    'Followers Count T': '1.2M',
+    Date: '05/06/2025'
+  }], 'sheet-reference-one.csv'));
+  assert.equal(firstSheetRow.body.created, 1);
+  const first = query(`SELECT id, record_json FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Synthetic Sheet Reference One'`);
+  const firstRecord = JSON.parse(first.record_json);
+  assert.equal(firstRecord['Sheet Influencer ID'], '1');
+  assert.equal(firstRecord['Followers Count I'], '34600');
+  assert.equal(firstRecord['Followers Count T'], '1200000');
+  assert.equal(firstRecord.Date, '2025-05-06');
+  assert.ok(firstSheetRow.preview.integrity.warnings.some((warning) =>
+    warning.reason === 'ambiguous-date-mm-dd' && warning.interpretedAs === '2025-05-06'));
+
+  const secondSheetRow = await importFile(importBody([{
+    'Influencer ID': '1',
+    Name: 'Synthetic Sheet Reference Two',
+    'Username I': 'sheet_reference_two',
+    Date: '10/22/2025'
+  }], 'sheet-reference-two.csv'));
+  assert.equal(secondSheetRow.body.created, 1);
+  assert.equal(query(`SELECT COUNT(*) AS count FROM influencers
+    WHERE json_extract(record_json, '$."Sheet Influencer ID"') = '1'`).count, 2);
+  assert.equal(query(`SELECT json_extract(record_json, '$.Date') AS date FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Synthetic Sheet Reference Two'`).date, '2025-10-22');
+  assert.equal(secondSheetRow.preview.integrity.warnings.some((warning) =>
+    warning.reason === 'ambiguous-date-mm-dd'), false);
+
+  const systemUpdate = await importFile(importBody([{
+    'Influencer ID': first.id,
+    City: 'System ID Updated City'
+  }], 'system-id-update.csv'));
+  assert.equal(systemUpdate.body.updated, 1);
+  assert.equal(systemUpdate.body.created, 0);
+  const updated = JSON.parse(query('SELECT record_json FROM influencers WHERE id = ?', first.id).record_json);
+  assert.equal(updated.City, 'System ID Updated City');
+  assert.equal(Object.hasOwn(updated, 'Influencer ID'), false);
+
+  const missingSystemId = await preview(importBody([{
+    'Influencer ID': 'f'.repeat(32),
+    Name: 'Should Not Be Added',
+    'Username I': 'missing_system_id'
+  }], 'missing-system-id.csv'));
+  assert.equal(missingSystemId.integrity.needsReview, 1);
+  assert.equal(missingSystemId.integrity.issues[0].reason, 'unknown-record-id');
+  assert.equal(query(`SELECT COUNT(*) AS count FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Should Not Be Added'`).count, 0);
 });
 
 test('alignment preview warns for Instagram and TikTok but not Snapchat', { concurrency: false }, async () => {
@@ -765,7 +842,7 @@ test('short and country-code-only phones are missing and can be added later', { 
   phoneDb.close();
 });
 
-test('dashboard blocks unknown columns and exposes the review download before batch undo', { concurrency: false }, async () => {
+test('dashboard parses the populated large CSV template and preserves extra columns', { concurrency: false }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
@@ -775,43 +852,149 @@ test('dashboard blocks unknown columns and exposes the review download before ba
     await page.locator('#login-form button[type="submit"]').click();
     await page.locator('#app-shell .app-topbar').waitFor();
     await page.locator('#database-tab').click();
+    const template = await readFile(new URL('../fikratak-influencers-template-3000.csv', import.meta.url), 'utf8');
+    const templateRows = template.split(/\r?\n/);
+    const templateHeaders = templateRows[0].split(',').map((header) => header.replace(/^"|"$/g, ''));
+    assert.equal(templateHeaders[0], 'Name');
+    const sample = {
+      Name: 'Template Synthetic Creator',
+      Country: 'Synthetic Country',
+      City: 'Template City',
+      'Country Code': '+966',
+      Number: '555010099',
+      'Username I': 'template_synthetic_creator',
+      'Followers Count I': '12500'
+    };
+    templateRows[1] = templateHeaders.map((header) => `"${String(sample[header] || '').replace(/"/g, '""')}"`).join(',');
     await page.locator('#import-data-input').setInputFiles({
-      name: 'dashboard-import.csv',
+      name: 'fikratak-influencers-template-3000.csv',
       mimeType: 'text/csv',
-      buffer: Buffer.from('Name,Country Code,Number,Username I,Unknown Column\nDashboard Synthetic,+966,555010099,dashboard_synthetic,review-me')
-    });
-    await page.locator('#import-preview-button').click();
-    await page.locator('#import-review-download:not([hidden])').waitFor();
-    assert.equal(await page.locator('#import-start-button').isDisabled(), true);
-    const downloadPromise = page.waitForEvent('download');
-    await page.locator('#import-review-download').click();
-    await downloadPromise;
-    assert.equal(query(`SELECT COUNT(*) AS count FROM influencers
-      WHERE json_extract(record_json, '$.Name') = 'Dashboard Synthetic'`).count, 0);
-    await page.locator('#import-clear-button').click();
-    await page.locator('#import-data-input').setInputFiles({
-      name: 'dashboard-import-valid.csv',
-      mimeType: 'text/csv',
-      buffer: Buffer.from('Name,Country Code,Number,Username I\nDashboard Synthetic,+966,555010099,dashboard_synthetic')
+      buffer: Buffer.from(templateRows.join('\n'))
     });
     await page.locator('#import-preview-button').click();
     await page.locator('#import-preview:not([hidden])').waitFor();
-    const allNewGate = page.locator('#import-all-new-wrap');
-    if (await allNewGate.isVisible()) {
-      assert.equal(await page.locator('#import-start-button').isDisabled(), true);
+    assert.match(await page.locator('#import-preview-list').innerText(), /Template Synthetic Creator/);
+    assert.equal(await page.locator('#import-start-button').isDisabled(), false);
+    await page.locator('#import-start-button').click();
+    await page.locator('#import-report-dialog[open]').waitFor();
+    const templateRecord = query(`SELECT id, record_json FROM influencers
+      WHERE json_extract(record_json, '$.Name') = 'Template Synthetic Creator'`);
+    const importedTemplateRecord = JSON.parse(templateRecord.record_json);
+    assert.equal(importedTemplateRecord['Username I'], 'template_synthetic_creator');
+    assert.equal(importedTemplateRecord['Followers Count I'], '12500');
+    await page.locator('#import-undo-button').click();
+    await page.waitForFunction(() => !document.querySelector('#import-report-dialog').open);
+
+    await page.locator('#import-data-input').setInputFiles({
+      name: 'dashboard-import-extra.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('Name,Country Code,Number,Username I,Extra Dashboard Column\nDashboard Synthetic,+966,555010099,dashboard_synthetic,keep-in-export')
+    });
+    await page.locator('#import-preview-button').click();
+    await page.locator('#import-preview:not([hidden])').waitFor();
+    assert.match(await page.locator('#import-preview-summary').innerText(), /Extra Dashboard Column/);
+    if (await page.locator('#import-all-new-wrap').isVisible()) {
       await page.locator('#import-all-new-confirm').check();
     }
     assert.equal(await page.locator('#import-start-button').isDisabled(), false);
     await page.locator('#import-start-button').click();
     await page.locator('#import-report-dialog[open]').waitFor();
-    assert.equal(await page.locator('#import-undo-button').isVisible(), true);
+    const dashboardRecord = query(`SELECT id, record_json FROM influencers
+      WHERE json_extract(record_json, '$.Name') = 'Dashboard Synthetic'`);
+    assert.equal(JSON.parse(dashboardRecord.record_json)['Extra Dashboard Column'], 'keep-in-export');
     await page.locator('#import-undo-button').click();
     await page.waitForFunction(() => !document.querySelector('#import-report-dialog').open);
-    assert.equal(query(`SELECT COUNT(*) AS count FROM influencers
-      WHERE json_extract(record_json, '$.Name') = 'Dashboard Synthetic'`).count, 0);
+    assert.equal(query('SELECT COUNT(*) AS count FROM influencers WHERE id = ?', dashboardRecord.id).count, 0);
   } finally {
     await browser.close();
   }
+});
+
+test('shared phone matching updates uniquely identified creators and reviews ambiguous identity', { concurrency: false }, async () => {
+  const sharedPhone = '0555010888';
+  const seeded = await importFile(importBody([
+    {
+      Name: 'Shared Manager Creator One',
+      Country: 'Synthetic Shared Country',
+      Number: sharedPhone,
+      'Username Instagram': 'shared_manager_one_old'
+    },
+    {
+      Name: 'Shared Manager Creator Two',
+      Country: 'Synthetic Shared Country',
+      Number: sharedPhone,
+      'Username TikTok': 'shared_manager_two_old'
+    },
+    ...Array.from({ length: 40 }, (_, index) => ({
+      Name: `Shared Manager Stable ${index + 1}`,
+      Country: 'Synthetic Shared Country',
+      'Username Instagram': `shared_manager_stable_${index + 1}`
+    }))
+  ], 'shared-manager-seed.csv'), { confirmAllNew: true });
+  assert.equal(seeded.body.created, 42, JSON.stringify(seeded.body));
+
+  const creatorOne = query(`SELECT id FROM influencers
+    WHERE json_extract(record_json, '$.Name') = 'Shared Manager Creator One'`);
+  const imageDb = db();
+  imageDb.prepare(`INSERT INTO influencer_profile_images
+    (influencer_id, mime_type, image_data, content_hash, updated_at)
+    VALUES (?, 'image/png', ?, 'shared-manager-image-hash', ?)`)
+    .run(creatorOne.id, Buffer.from([1, 2, 3]), new Date().toISOString());
+  imageDb.close();
+
+  const changedHandles = importBody([
+    {
+      Name: 'Shared Manager Creator One',
+      Country: 'Synthetic Shared Country',
+      Number: sharedPhone,
+      'Username Instagram': 'shared_manager_one_new',
+      'Followers Count Instagram': '18000'
+    },
+    {
+      Name: 'Shared Manager Creator Two',
+      Country: 'Synthetic Shared Country',
+      Number: sharedPhone,
+      'Username TikTok': 'shared_manager_two_new',
+      'Followers Count TikTok': '22000'
+    },
+    ...Array.from({ length: 40 }, (_, index) => ({
+      Name: `Shared Manager Stable ${index + 1}`,
+      Country: 'Synthetic Shared Country',
+      'Username Instagram': `shared_manager_stable_${index + 1}`
+    }))
+  ], 'shared-manager-handle-updates.csv');
+  const changedPreview = await preview(changedHandles);
+  assert.equal(changedPreview.integrity.matchedByPhone, 2, JSON.stringify(changedPreview.integrity));
+  assert.equal(changedPreview.integrity.needsReview, 0);
+  const changedImport = await importFile(changedHandles);
+  assert.equal(changedImport.body.updated, 2, JSON.stringify(changedImport.body));
+  assert.equal(changedImport.body.unchanged, 40);
+  assert.equal(changedImport.body.created, 0);
+
+  const updatedOne = query(`SELECT record_json FROM influencers WHERE id = ?`, creatorOne.id);
+  assert.equal(JSON.parse(updatedOne.record_json)['Username I'], 'shared_manager_one_new');
+  assert.equal(JSON.parse(updatedOne.record_json)['Followers Count I'], '18000');
+  assert.equal(query('SELECT COUNT(*) AS count FROM influencer_profile_images WHERE influencer_id = ?', creatorOne.id).count, 1);
+  assert.equal(query(`SELECT COUNT(*) AS count FROM influencer_accounts
+    WHERE influencer_id = ? AND platform = 'Instagram' AND normalized_username = 'shared_manager_one_new'`, creatorOne.id).count, 1);
+
+  const ambiguous = await preview(importBody([{
+    Name: 'Unconfirmed Shared Manager Contact',
+    Number: sharedPhone,
+    'Username Instagram': 'unconfirmed_shared_contact'
+  }], 'ambiguous-shared-manager.csv'));
+  assert.equal(ambiguous.integrity.needsReview, 1);
+  assert.equal(ambiguous.integrity.issues[0].reason, 'phone-match-needs-review');
+  assert.equal(ambiguous.integrity.issues[0].ambiguous, true);
+
+  const conflict = await preview(importBody([{
+    Name: 'Shared Manager Creator Two',
+    Country: 'Synthetic Shared Country',
+    Number: sharedPhone,
+    'Username Instagram': 'shared_manager_one_new'
+  }], 'shared-manager-conflicting-signals.csv'));
+  assert.equal(conflict.integrity.needsReview, 1);
+  assert.equal(conflict.integrity.issues[0].reason, 'identity-conflict');
 });
 
 test('import rolls back every row when SQLite fails at row N and backs up the pre-import state', { concurrency: false }, async () => {

@@ -39,14 +39,23 @@ test('one-page editor has both brand choices', async () => {
   assert.match(html, /data-catalog-brand="ryfaq"/);
 });
 
-test('unified sheet template has Username and visit fields', async () => {
+test('offer shortlist template stays username-first with only type-specific columns', async () => {
   const html = await read('../index.html');
-  assert.match(html, /\['Username', 'تاريخ الزيارة', 'الموعد', 'وقت النهاية', 'المكان'/);
+  const start = html.indexOf('function downloadCatalogImportTemplate()');
+  const end = html.indexOf('function showGeneratedClientLink', start);
+  const template = html.slice(start, end);
+  assert.match(template, /const offerType = \$\('#catalog-offer-type'\)\.value;/);
+  assert.match(template, /const optionalHeaders = offerType === 'visits' \? \['المعاد'\]\s*: offerType === 'delivery' \? \['العنوان', 'الهدية'\] : \[\];/);
+  assert.match(template, /const headers = \['Username', \.\.\.optionalHeaders\];/);
+  assert.doesNotMatch(template, /'Platform'|'تاريخ الزيارة'|'وقت النهاية'|'المكان'|'رقم التواصل'|'الموقع'/);
+  assert.match(html, /createXlsxBlob\(headers, \[exampleRow\]\)/);
+  assert.match(html, /\.\.\.\(metadataRows\.length \? \[\[\]\] : \[\]\), headers/);
 });
 
-test('unified sheet template has delivery fields', async () => {
+test('offer creation form prevents Enter submission but keeps search handling', async () => {
   const html = await read('../index.html');
-  assert.match(html, /رقم التواصل.*الموقع.*العنوان الوطني.*الشارع.*المدينة.*الهدية/);
+  assert.match(html, /if \(input\.type === 'search'\) \{\s*event\.preventDefault\(\);[\s\S]*?renderClientCandidates\(\);/);
+  assert.match(html, /if \(\['button', 'submit', 'checkbox', 'radio', 'file', 'hidden', 'image', 'reset'\]\.includes\(input\.type\)\) return;\s*event\.preventDefault\(\);/);
 });
 
 test('sheet preview separates matched duplicate unmatched and ambiguous', async () => {
